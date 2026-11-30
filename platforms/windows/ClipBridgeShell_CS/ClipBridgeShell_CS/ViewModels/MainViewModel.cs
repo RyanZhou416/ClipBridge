@@ -14,6 +14,7 @@ using ClipBridgeShell_CS.Stores;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 namespace ClipBridgeShell_CS.ViewModels;
 
@@ -27,6 +28,9 @@ public partial class MainViewModel : ObservableRecipient
     private readonly ClipboardApplyService? _clipboardApply;
     private readonly IClipboardService? _clipboardService;
     private DispatcherTimer? _statsTimer;
+    // 统计只服务首页仪表盘：页面离开可视树后停止轮询，窗口隐藏/最小化时跳过查询。
+    // 该 ViewModel 是 Singleton，若不按可见性收口，后台会一直每 5 秒查三次 Core。
+    private bool _isHomeVisible;
     // 统计刷新单飞标记：上一轮查询未结束时丢弃本轮，避免慢核心上查询叠加。
     private int _statsRefreshInFlight;
     // 统计快照代号：停止/重启定时器时递增，用于丢弃跨核心生命周期的旧结果。
@@ -394,8 +398,9 @@ public partial class MainViewModel : ObservableRecipient
         // 加载设置并初始化RecentItems
         _ = LoadRecentItemsCountAndRefreshAsync();
 
-        // 启动统计更新定时器
-        StartStatsTimer();
+        // 统计定时器由首页可见性驱动：页面 Loaded/Unloaded 调 SetHomeVisible。
+        // 不在构造期无条件启动，否则用户从未打开过首页（或已导航离开）也会每 5 秒查 Core。
+        UpdateStatsTimer();
 
         // 获取本机device_id（异步，不阻塞）
         _ = LoadLocalDeviceIdAsync();
@@ -655,7 +660,7 @@ public partial class MainViewModel : ObservableRecipient
     {
         if (state == CoreState.Ready)
         {
-            StartStatsTimer();
+            UpdateStatsTimer();
             // Core就绪后，加载历史记录
             _ = LoadRecentItemsFromCoreAsync();
         }
@@ -663,6 +668,55 @@ public partial class MainViewModel : ObservableRecipient
         {
             StopStatsTimer();
         }
+    }
+
+    /// <summary>
+    /// 首页（仪表盘）进入/离开可视树时由 MainPage 调用。
+    /// 统计轮询只在页面可见时运行，避免 Singleton ViewModel 在用户已经离开首页后
+    /// 仍每 5 秒发起三次 Core 查询并重置三张图表；窗口不可见（最小化/托盘）时查询本身会被跳过。
+    /// </summary>
+    public void SetHomeVisible(bool visible)
+    {
+        if (_isHomeVisible == visible)
+        {
+            return;
+        }
+
+        _isHomeVisible = visible;
+        UpdateStatsTimer();
+    }
+
+    /// <summary>按“页面可见 + 核心就绪”收敛统计定时器。</summary>
+    /// <remarks>
+    /// 窗口最小化/隐藏到托盘时定时器仍会走，但 <see cref="RefreshStatsAsync"/> 会直接返回、
+    /// 不发起任何 Core 查询。不在这里按窗口可见性停表的原因：自启到托盘等场景下页面
+    /// Loaded 时窗口本来就不可见，若据此拒绝启动就再也没有入口能重新启动它。
+    /// </remarks>
+    private void UpdateStatsTimer()
+    {
+        if (_isHomeVisible && _coreHost.State == CoreState.Ready)
+        {
+            StartStatsTimer();
+        }
+        else
+        {
+            StopStatsTimer();
+        }
+    }
+
+    /// <summary>
+    /// 窗口是否真的可见：隐藏到托盘（<c>AppWindow.IsVisible == false</c>）与最小化都不算可见，
+    /// 这两种状态下用户看不到仪表盘，轮询没有意义。
+    /// </summary>
+    private static bool IsDashboardVisible()
+    {
+        var window = App.MainWindow;
+        if (window is null || !window.AppWindow.IsVisible)
+        {
+            return false;
+        }
+
+        return window.AppWindow.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Minimized };
     }
 
     private void StartStatsTimer()
@@ -697,7 +751,9 @@ public partial class MainViewModel : ObservableRecipient
     /// </summary>
     private async Task RefreshStatsAsync()
     {
-        if (_coreHost.State != CoreState.Ready) return;
+        // 页面已卸载 / 窗口隐藏或最小化：不查询、不提交。窗口状态在两次刷新之间可能变化，
+        // 因此这里再判一次，而不是只依赖页面 Loaded/Unloaded。
+        if (!_isHomeVisible || !IsDashboardVisible() || _coreHost.State != CoreState.Ready) return;
 
         // 定时器 Tick 与 Ready 时的立即刷新不会并发进入查询。
         if (Interlocked.CompareExchange(ref _statsRefreshInFlight, 1, 0) != 0)
@@ -815,12 +871,15 @@ public partial class MainViewModel : ObservableRecipient
 
         if (snapshot.CacheBytes is long cacheBytes)
             CurrentCacheBytes = cacheBytes;
+        // 数据没有变化时不做 Reset：否则每 5 秒都会触发三张图表清空重绘，纯属浪费。
         if (snapshot.CacheSeries is { } cacheSeries)
-            _cacheSeries.ReplaceAll(cacheSeries);
+            _cacheSeries.ReplaceAllIfChanged(cacheSeries, static (a, b) => a.TsMs == b.TsMs && a.CacheBytes == b.CacheBytes);
         if (snapshot.NetworkSeries is { } networkSeries)
-            _networkSeries.ReplaceAll(networkSeries);
+            _networkSeries.ReplaceAllIfChanged(networkSeries, static (a, b) =>
+                a.TsMs == b.TsMs && a.BytesSent == b.BytesSent && a.BytesRecv == b.BytesRecv);
         if (snapshot.ActivitySeries is { } activitySeries)
-            _activitySeries.ReplaceAll(activitySeries);
+            _activitySeries.ReplaceAllIfChanged(activitySeries, static (a, b) =>
+                a.TsMs == b.TsMs && a.TextCount == b.TextCount && a.ImageCount == b.ImageCount && a.FilesCount == b.FilesCount);
 
         OutboundPeerCount = snapshot.OutboundPeerCount;
         InboundPeerCount = snapshot.InboundPeerCount;

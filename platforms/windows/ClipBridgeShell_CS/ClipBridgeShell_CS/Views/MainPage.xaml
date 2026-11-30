@@ -117,11 +117,21 @@
                             VerticalAlignment="Stretch">
                             <Image
                                 x:Name="HeroImage"
-                                Source="ms-appx:///Assets/background.jpg"
                                 Opacity="{ThemeResource HeaderImageOpacity}"
                                 Stretch="UniformToFill"
                                 HorizontalAlignment="Center"
-                                VerticalAlignment="Center"/>
+                                VerticalAlignment="Center">
+                                <!--
+                                  首次加载也按 1280 宽下采样解码：原图 3840x2160，全尺寸 BGRA 约 33MB，
+                                  1280x720x4 约 3.5MB。hero 高 600，且这层只作为被遮罩的装饰背景，
+                                  放大后的糊化不可察觉（与 MainPage.xaml.cs 的 BackgroundDecodePixelWidth
+                                  保持一致；用户自定义图走 SetSourceAsync 时用同一个常量）。
+                                  此前 Source="ms-appx:///..." 的写法绕过 DecodePixelWidth，首屏会整图解码。
+                                -->
+                                <Image.Source>
+                                    <BitmapImage UriSource="ms-appx:///Assets/background.jpg" DecodePixelWidth="1280" />
+                                </Image.Source>
+                            </Image>
                         </Grid>
                     </controls:OpacityMaskView>
                     

@@ -113,8 +113,8 @@ public sealed partial class MainPage : Page
     // 3840x2160 的原始背景图按 1280 宽解码（约 1/9 像素量）；hero 区约 600 高，
     // 1280 仍高于 hero 的可见高度，UniformToFill 放大后的糊化在“背景图是装饰性虚化层”的前提下不可察觉。
     // 内存：1280x720x4 ≈ 3.5MB，比 1600x900x4 ≈ 5.5MB 少约 2MB 的常驻原生位图。
-    // 注意：XAML 里 Image.Source 声明的默认背景图不经过这里（首次加载不会重复解码），
-    // 因此该常量只影响“用户自定义背景 / 回退重载”路径。
+    // 注意：MainPage.xaml 的默认背景图现在也用 <BitmapImage DecodePixelWidth>（同一数值），
+    // 首次加载不会整图解码；修改本常量时必须同步 XAML 里的数值。
     private const int BackgroundDecodePixelWidth = 1280;
 
     /// <summary>
@@ -192,6 +192,9 @@ public sealed partial class MainPage : Page
             }
 
             StartRelativeTimeRefresh();
+
+            // 统计轮询只在本页可见时运行（Singleton ViewModel 不会随页面卸载而消失）。
+            ViewModel.SetHomeVisible(true);
 
             // 运行时帧时序诊断（默认完全关闭）：把“逐帧滚动一步”的驱动交给 FrameTrace，
             // 并告知主页面已就绪（idle 场景会等它就绪后再开始）。未设置环境变量时两个调用立即返回。
@@ -283,6 +286,9 @@ public sealed partial class MainPage : Page
     {
         try
         {
+            // 页面离开可视树：停止统计轮询（含在途快照作废），避免后台每 5 秒查 Core。
+            ViewModel.SetHomeVisible(false);
+
             _relativeTimeTimer?.Stop();
             _relativeTimeTimer = null;
 
