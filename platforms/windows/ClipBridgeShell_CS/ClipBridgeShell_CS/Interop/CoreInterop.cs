@@ -89,7 +89,9 @@ internal static class CoreInterop
     internal delegate void CbOnEventFn(IntPtr json_utf8, IntPtr user_data);
 
     // CB_API const char* cb_init(const char* cfg_json, cb_on_event_fn on_event, void* user_data);
-    // 返回值是 JSON Envelope 指针 (const char*)
+    // 返回值是 JSON Envelope 指针 (const char*)：
+    //   {"ok":true,"data":{"handle":"<u64 十进制字符串>","instance_id":"uuid","event_seq":0}}
+    // 句柄是世代索引（4.8.4），不是指针：外壳只做透传，绝不解引用/持久化。
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
     internal static extern IntPtr cb_init(
         [MarshalAs(UnmanagedType.LPUTF8Str)] string cfg_json,
@@ -97,9 +99,10 @@ internal static class CoreInterop
         IntPtr user_data
     );
 
-    // CB_API const char* cb_shutdown(cb_handle* h);
+    // CB_API const char* cb_shutdown(cb_handle h);
+    // 幂等；返回 envelope。句柄失效后任何入口返回 CORE_SHUTTING_DOWN。
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern IntPtr cb_shutdown(IntPtr h);
+    internal static extern IntPtr cb_shutdown(ulong h);
 
     // CB_API void cb_free_string(const char* s);
     // 用于释放所有返回 const char* 的 API 产生的内存
@@ -110,79 +113,93 @@ internal static class CoreInterop
     // 2. 剪贴板采集 (Ingest)
     // ==========================================================
 
-    // CB_API const char* cb_plan_local_ingest(cb_handle* h, const char* snapshot_json);
+    // CB_API const char* cb_plan_local_ingest(cb_handle h, const char* snapshot_json);
+    // 废弃保留（4.8.7）：语义为空操作，外壳不再调用。
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern IntPtr cb_plan_local_ingest(IntPtr h, [MarshalAs(UnmanagedType.LPUTF8Str)] string snapshot_json);
+    internal static extern IntPtr cb_plan_local_ingest(ulong h, [MarshalAs(UnmanagedType.LPUTF8Str)] string snapshot_json);
 
-    // CB_API const char* cb_ingest_local_copy(cb_handle* h, const char* snapshot_json);
+    // CB_API const char* cb_ingest_local_copy(cb_handle h, const char* snapshot_json);
+    // 命令：立即返回 {"ok":true,"data":{"request_id":"uuid"}}；结果走事件。
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern IntPtr cb_ingest_local_copy(IntPtr h, [MarshalAs(UnmanagedType.LPUTF8Str)] string snapshot_json);
+    internal static extern IntPtr cb_ingest_local_copy(ulong h, [MarshalAs(UnmanagedType.LPUTF8Str)] string snapshot_json);
 
     // ==========================================================
     // 3. 状态与设备 (Status & Peers)
     // ==========================================================
 
-    // CB_API const char* cb_list_peers(cb_handle* h);
+    // CB_API const char* cb_list_peers(cb_handle h, const char* query_json);
+    // query_json: {after_seq?:u64}；data: {peers:[PeerStatus], next_seq:u64}
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern IntPtr cb_list_peers(IntPtr h);
+    internal static extern IntPtr cb_list_peers(ulong h, [MarshalAs(UnmanagedType.LPUTF8Str)] string query_json);
 
-    // CB_API const char* cb_get_status(cb_handle* h);
+    // CB_API const char* cb_get_status(cb_handle h);
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern IntPtr cb_get_status(IntPtr h);
+    internal static extern IntPtr cb_get_status(ulong h);
 
-    // CB_API const char* cb_set_peer_policy(cb_handle* h, const char* policy_json);
+    // CB_API const char* cb_set_peer_policy(cb_handle h, const char* policy_json);
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern IntPtr cb_set_peer_policy(IntPtr h, [MarshalAs(UnmanagedType.LPUTF8Str)] string policy_json);
+    internal static extern IntPtr cb_set_peer_policy(ulong h, [MarshalAs(UnmanagedType.LPUTF8Str)] string policy_json);
 
-    // CB_API const char* cb_clear_peer_fingerprint(cb_handle* h, const char* peer_id_json);
+    // CB_API const char* cb_clear_peer_fingerprint(cb_handle h, const char* peer_id_json);
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern IntPtr cb_clear_peer_fingerprint(IntPtr h, [MarshalAs(UnmanagedType.LPUTF8Str)] string peer_id_json);
+    internal static extern IntPtr cb_clear_peer_fingerprint(ulong h, [MarshalAs(UnmanagedType.LPUTF8Str)] string peer_id_json);
 
-    // CB_API const char* cb_clear_local_cert(cb_handle* h);
+    // CB_API const char* cb_clear_local_cert(cb_handle h);
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern IntPtr cb_clear_local_cert(IntPtr h);
+    internal static extern IntPtr cb_clear_local_cert(ulong h);
+
+    // CB_API const char* cb_clear_cache(cb_handle h);
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern IntPtr cb_clear_cache(ulong h);
+
+    // CB_API const char* cb_run_gc(cb_handle h, const char* reason_json);
+    // reason_json: "Manual" | "CacheLimit" | "HistoryLimit"
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern IntPtr cb_run_gc(ulong h, [MarshalAs(UnmanagedType.LPUTF8Str)] string reason_json);
 
     // ==========================================================
     // 4. 传输与内容 (Transfer & Content)
     // ==========================================================
 
-    // CB_API const char* cb_ensure_content_cached(cb_handle* h, const char* req_json);
+    // CB_API const char* cb_ensure_content_cached(cb_handle h, const char* req_json);
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern IntPtr cb_ensure_content_cached(IntPtr h, [MarshalAs(UnmanagedType.LPUTF8Str)] string req_json);
+    internal static extern IntPtr cb_ensure_content_cached(ulong h, [MarshalAs(UnmanagedType.LPUTF8Str)] string req_json);
 
-    // CB_API const char* cb_cancel_transfer(cb_handle* h, const char* transfer_id_json);
+    // CB_API const char* cb_cancel_transfer(cb_handle h, const char* transfer_id_json);
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern IntPtr cb_cancel_transfer(IntPtr h, [MarshalAs(UnmanagedType.LPUTF8Str)] string transfer_id_json);
+    internal static extern IntPtr cb_cancel_transfer(ulong h, [MarshalAs(UnmanagedType.LPUTF8Str)] string transfer_id_json);
 
     // ==========================================================
     // 5. 历史记录 (History)
     // ==========================================================
 
-    // CB_API const char* cb_list_history(cb_handle* h, const char* query_json);
+    // CB_API const char* cb_list_history(cb_handle h, const char* query_json);
+    // query_json: {after_seq?:u64, before_seq?:u64, limit?:u32}（两个游标互斥，一次只选一个方向）
+    // data: {items:[ItemMeta], deleted:[item_id], next_seq:u64, prev_seq:u64|null, has_more:bool}
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern IntPtr cb_list_history(IntPtr h, [MarshalAs(UnmanagedType.LPUTF8Str)] string query_json);
+    internal static extern IntPtr cb_list_history(ulong h, [MarshalAs(UnmanagedType.LPUTF8Str)] string query_json);
 
-    // CB_API const char* cb_get_item_meta(cb_handle* h, const char* item_id_json);
+    // CB_API const char* cb_get_item_meta(cb_handle h, const char* item_id_json);
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern IntPtr cb_get_item_meta(IntPtr h, [MarshalAs(UnmanagedType.LPUTF8Str)] string item_id_json);
+    internal static extern IntPtr cb_get_item_meta(ulong h, [MarshalAs(UnmanagedType.LPUTF8Str)] string item_id_json);
 
-    // CB_API const char* cb_delete_item_local(cb_handle* h, const char* item_id_json);
+    // CB_API const char* cb_delete_item_local(cb_handle h, const char* item_id_json);
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern IntPtr cb_delete_item_local(IntPtr h, [MarshalAs(UnmanagedType.LPUTF8Str)] string item_id_json);
+    internal static extern IntPtr cb_delete_item_local(ulong h, [MarshalAs(UnmanagedType.LPUTF8Str)] string item_id_json);
 
-    // CB_API const char* cb_delete_item_global(cb_handle* h, const char* item_id_json);
+    // CB_API const char* cb_delete_item_global(cb_handle h, const char* item_id_json);
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern IntPtr cb_delete_item_global(IntPtr h, [MarshalAs(UnmanagedType.LPUTF8Str)] string item_id_json);
+    internal static extern IntPtr cb_delete_item_global(ulong h, [MarshalAs(UnmanagedType.LPUTF8Str)] string item_id_json);
 
     // 统计查询接口
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern IntPtr cb_query_cache_stats(IntPtr h, [MarshalAs(UnmanagedType.LPUTF8Str)] string query_json);
+    internal static extern IntPtr cb_query_cache_stats(ulong h, [MarshalAs(UnmanagedType.LPUTF8Str)] string query_json);
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern IntPtr cb_query_net_stats(IntPtr h, [MarshalAs(UnmanagedType.LPUTF8Str)] string query_json);
+    internal static extern IntPtr cb_query_net_stats(ulong h, [MarshalAs(UnmanagedType.LPUTF8Str)] string query_json);
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern IntPtr cb_query_activity_stats(IntPtr h, [MarshalAs(UnmanagedType.LPUTF8Str)] string query_json);
+    internal static extern IntPtr cb_query_activity_stats(ulong h, [MarshalAs(UnmanagedType.LPUTF8Str)] string query_json);
 
     // ==========================================================
     // 6. 日志系统 (Logs) - 补充部分
@@ -192,7 +209,7 @@ internal static class CoreInterop
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int cb_logs_write(
-        IntPtr h,
+        ulong h,
         int level,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string component,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string category,
@@ -205,7 +222,7 @@ internal static class CoreInterop
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int cb_logs_query_latest(
-        IntPtr h,
+        ulong h,
         int level_min,
         IntPtr like_or_null, int limit,
         IntPtr lang_or_null,
@@ -213,7 +230,7 @@ internal static class CoreInterop
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int cb_logs_query_after_id(
-        IntPtr h,
+        ulong h,
         long after_id, int level_min,
         IntPtr like_or_null, int limit,
         IntPtr lang_or_null,
@@ -221,7 +238,7 @@ internal static class CoreInterop
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int cb_logs_query_before_id(
-        IntPtr h,
+        ulong h,
         long before_id, int level_min,
         IntPtr like_or_null, int limit,
         IntPtr lang_or_null,
@@ -229,7 +246,7 @@ internal static class CoreInterop
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int cb_logs_query_range(
-        IntPtr h,
+        ulong h,
         long start_ms, long end_ms, int level_min,
         IntPtr like_or_null, int limit, int offset,
         IntPtr lang_or_null,
@@ -237,38 +254,36 @@ internal static class CoreInterop
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int cb_logs_delete_before(
-        IntPtr h,
+        ulong h,
         long cutoff_ms, out long out_deleted);
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int cb_logs_delete_by_ids(
-        IntPtr h,
+        ulong h,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string ids_json,
         out long out_deleted);
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern int cb_logs_stats(IntPtr h, out IntPtr out_json);
+    internal static extern int cb_logs_stats(ulong h, out IntPtr out_json);
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern int cb_logs_source_stats(IntPtr h, out IntPtr out_json);
+    internal static extern int cb_logs_source_stats(ulong h, out IntPtr out_json);
 
     // 数据库清空接口
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern IntPtr cb_clear_core_db(IntPtr h);
+    internal static extern IntPtr cb_clear_core_db(ulong h);
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern IntPtr cb_clear_logs_db(IntPtr h);
+    internal static extern IntPtr cb_clear_logs_db(ulong h);
 
+    // 废弃保留（4.8.7）：stats.db 子系统已删除，符号仍在，语义为空操作。
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern IntPtr cb_clear_stats_db(IntPtr h);
+    internal static extern IntPtr cb_clear_stats_db(ulong h);
 
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern IntPtr cb_clear_cache(IntPtr h);
-
-    // CB_API const char* cb_export_backup(cb_handle* h, const char* request_json);
+    // CB_API const char* cb_export_backup(cb_handle h, const char* request_json);
     // 单向导出备份；request_json: {"dest_dir":"...","include_content":false}
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern IntPtr cb_export_backup(IntPtr h, [MarshalAs(UnmanagedType.LPUTF8Str)] string request_json);
+    internal static extern IntPtr cb_export_backup(ulong h, [MarshalAs(UnmanagedType.LPUTF8Str)] string request_json);
 
     // 释放非 string 类型的指针 (如 logs 返回的 json 数组可能需要通用 free)
     // 如果头文件中 cb_free_string 是通用的 free，则使用 cb_free_string 即可。
@@ -313,7 +328,7 @@ internal static class CoreInterop
     /// <summary>
     /// 调用 cb_logs_write，负责可空字符串指针的封送与释放，返回原始 rc。
     /// </summary>
-    internal static int LogsWriteRaw(IntPtr handle, int level, string component, string category, string messageEn,
+    internal static int LogsWriteRaw(ulong handle, int level, string component, string category, string messageEn,
         string? messageZhCn, string? exception, string? propsJson, long tsUtc, out long id)
     {
         // 手动处理可空字符串指针
@@ -333,7 +348,7 @@ internal static class CoreInterop
         }
     }
 
-    internal static int LogsQueryLatestRaw(IntPtr handle, int levelMin, string? like, int limit, string? lang, out IntPtr jsonPtr)
+    internal static int LogsQueryLatestRaw(ulong handle, int levelMin, string? like, int limit, string? lang, out IntPtr jsonPtr)
     {
         var likePtr = like != null ? Marshal.StringToCoTaskMemUTF8(like) : IntPtr.Zero;
         var langPtr = lang != null ? Marshal.StringToCoTaskMemUTF8(lang) : IntPtr.Zero;
@@ -348,7 +363,7 @@ internal static class CoreInterop
         }
     }
 
-    internal static int LogsQueryAfterIdRaw(IntPtr handle, long afterId, int levelMin, string? like, int limit, string? lang, out IntPtr jsonPtr)
+    internal static int LogsQueryAfterIdRaw(ulong handle, long afterId, int levelMin, string? like, int limit, string? lang, out IntPtr jsonPtr)
     {
         var likePtr = like != null ? Marshal.StringToCoTaskMemUTF8(like) : IntPtr.Zero;
         var langPtr = lang != null ? Marshal.StringToCoTaskMemUTF8(lang) : IntPtr.Zero;
@@ -363,7 +378,7 @@ internal static class CoreInterop
         }
     }
 
-    internal static int LogsQueryBeforeIdRaw(IntPtr handle, long beforeId, int levelMin, string? like, int limit, string? lang, out IntPtr jsonPtr)
+    internal static int LogsQueryBeforeIdRaw(ulong handle, long beforeId, int levelMin, string? like, int limit, string? lang, out IntPtr jsonPtr)
     {
         var likePtr = like != null ? Marshal.StringToCoTaskMemUTF8(like) : IntPtr.Zero;
         var langPtr = lang != null ? Marshal.StringToCoTaskMemUTF8(lang) : IntPtr.Zero;
@@ -378,7 +393,7 @@ internal static class CoreInterop
         }
     }
 
-    internal static int LogsQueryRangeRaw(IntPtr handle, long startMs, long endMs, int levelMin, string? like, int limit, int offset, string? lang, out IntPtr jsonPtr)
+    internal static int LogsQueryRangeRaw(ulong handle, long startMs, long endMs, int levelMin, string? like, int limit, int offset, string? lang, out IntPtr jsonPtr)
     {
         var likePtr = like != null ? Marshal.StringToCoTaskMemUTF8(like) : IntPtr.Zero;
         var langPtr = lang != null ? Marshal.StringToCoTaskMemUTF8(lang) : IntPtr.Zero;

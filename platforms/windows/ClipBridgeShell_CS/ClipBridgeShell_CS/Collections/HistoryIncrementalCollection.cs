@@ -11,7 +11,10 @@ public class HistoryIncrementalCollection : ObservableCollection<ItemMetaPayload
 {
     private readonly ICoreHostService _coreService;
 
-    private long? _currentCursor = null;
+    // 增量水位（下一次“增量刷新”的 after_seq）。只服务 RefreshNewerAsync，绝不参与“加载更多”。
+    private long? _afterSeq = null;
+    // 历史浏览水位（下一次“加载更多”的 before_seq）。null = 首拉（最新一页，倒序）。
+    private long? _beforeSeq = null;
     private bool _hasMoreItems = true;
     private bool _isLoading = false;
     private HistoryFilter? _activeFilter = null;
@@ -19,10 +22,7 @@ public class HistoryIncrementalCollection : ObservableCollection<ItemMetaPayload
     // 增量插入时的上限，避免长时间运行后集合无限增长
     private const int MaxIncrementalItems = 2000;
 
-    public string? PinnedItemId
-    {
-        get; set;
-    }
+    public string? PinnedItemId => _pinnedItem?.ItemId;
 
     public bool HasMoreItems => _hasMoreItems;
 
@@ -32,70 +32,131 @@ public class HistoryIncrementalCollection : ObservableCollection<ItemMetaPayload
     }
 
     /// <summary>
-    /// 当 ListView 滚动到底部时，WinUI 会自动调用此方法
+    /// 当 ListView 滚动到底部时，WinUI 会自动调用此方法：向更旧方向翻页（before_seq/prev_seq）。
     /// </summary>
     public Windows.Foundation.IAsyncOperation<LoadMoreItemsResult> LoadMoreItemsAsync(uint count)
     {
         // 使用 AsyncInfo.Run 将 Task 转为 WinRT 需要的 IAsyncOperation
         return AsyncInfo.Run(async c =>
         {
-            if (_isLoading || !_hasMoreItems)
+            var added = await LoadPageAsync(count, incremental: false);
+            return new LoadMoreItemsResult { Count = (uint)added };
+        });
+    }
+
+    /// <summary>
+    /// 增量刷新（after_seq）：拉取上一次 <see cref="HistoryPage.NextSeq"/> 之后的新条目并插到正确位置。
+    /// 事件只是“有新数据”的唤醒信号（§4.5.6），真正数据以本方法为准；与“加载更多”
+    /// （before_seq 向更旧浏览）互斥，两个游标永不混在同一个请求里。
+    /// </summary>
+    internal Task<int> RefreshNewerAsync(uint count = 20) => LoadPageAsync(count, incremental: true);
+
+    /// <summary>
+    /// 分页/增量查询的共用入口，返回实际新增条目数。方向互斥：浏览只带 <c>before_seq</c>，
+    /// 增量只带 <c>after_seq</c>，首拉（刚 Refresh 过）两者都不带。
+    /// </summary>
+    internal async Task<int> LoadPageAsync(uint count, bool incremental)
+    {
+        if (_isLoading)
+        {
+            return 0;
+        }
+
+        // “加载更多”到底后不再向 Core 发请求；增量刷新不受浏览方向是否到底影响。
+        if (!incremental && !_hasMoreItems)
+        {
+            return 0;
+        }
+
+        _isLoading = true;
+
+        try
+        {
+            // 1. 构造查询参数
+            var query = new HistoryQuery
             {
-                return new LoadMoreItemsResult { Count = 0 };
-            }
+                // 限制最大请求数量，防止 UI 一次请求过多导致卡顿
+                Limit = Math.Clamp((int)count, 20, 50),
+                // 两个游标互斥（FFI 同时给非 0 → INVALID_MESSAGE）：增量只带 after_seq，
+                // 浏览只带 before_seq；首拉（刷新后）两者都为 null。
+                AfterSeq = incremental ? _afterSeq : null,
+                BeforeSeq = incremental ? null : _beforeSeq,
+                Filter = _activeFilter
+            };
 
-            _isLoading = true;
+            // 2. 调用 Core API (我们在第一步封装的方法)；await 保持在后台线程
+            var page = await _coreService.ListHistoryAsync(query);
 
-            try
+            // 3. ObservableCollection 不是线程安全的：集合修改与水位更新统一回到 UI 线程
+            var added = 0;
+            await RunOnUiThreadAsync(() =>
             {
-                // 1. 构造查询参数
-                var query = new HistoryQuery
+                if (incremental)
                 {
-                    // 限制最大请求数量，防止 UI 一次请求过多导致卡顿
-                    Limit = Math.Clamp((int)count, 20, 50),
-                    Cursor = _currentCursor,
-                    Filter = _activeFilter
-                };
-
-                // 2. 调用 Core API (我们在第一步封装的方法)；await 保持在后台线程
-                var page = await _coreService.ListHistoryAsync(query);
-
-                // 3. ObservableCollection 不是线程安全的：集合修改与游标更新统一回到 UI 线程
-                var added = 0;
-                await RunOnUiThreadAsync(() =>
-                {
+                    // 增量页是升序（旧→新）：逐条按 CreatedTsMs 降序插到正确位置（去重/上限同 InsertItem）。
                     foreach (var item in page.Items)
                     {
-                        if (!string.IsNullOrEmpty(PinnedItemId) && item.ItemId == PinnedItemId)
-                            continue;
-                        Add(item);
-                        added++;
+                        if (InsertOrUpdate(item))
+                        {
+                            added++;
+                        }
                     }
 
-                    // 4. 更新游标状态
-                    _currentCursor = page.NextCursor;
+                    // §4.5.6：增量水位只由 next_seq 推进，且只在增量方向推进。
+                    _afterSeq = page.NextSeq;
 
-                    // 如果 NextCursor 为 null，或者返回条目数为 0，说明到底了
-                    if (page.NextCursor == null || page.Items.Count == 0)
+                    // 尚无浏览页（Refresh 后先走增量）：本请求等价首拉，顺带建立浏览水位，
+                    // 否则之后的“加载更多”会把第一页再拉一遍。
+                    if (_beforeSeq is null)
                     {
-                        _hasMoreItems = false;
+                        _beforeSeq = page.PrevSeq;
+                        _hasMoreItems = page.HasMore;
                     }
-                });
 
-                // Count 反映实际添加到集合中的条目数（跳过锁定项）
-                return new LoadMoreItemsResult { Count = (uint)added };
-            }
-            catch (Exception ex)
-            {
-                // 实际生产中可能需要通知 UI 显示错误条
-                System.Diagnostics.Debug.WriteLine($"Error loading history: {ex}");
-                return new LoadMoreItemsResult { Count = 0 };
-            }
-            finally
-            {
-                _isLoading = false;
-            }
-        });
+                    return;
+                }
+
+                // 浏览页是倒序（新→旧），直接追加到列表尾部（列表本身按时间降序）。
+                // 首拉（_beforeSeq == null）也走这里，返回的就是最新一页。
+                foreach (var item in page.Items)
+                {
+                    if (_pinnedItem is not null && item.ItemId == _pinnedItem.ItemId)
+                    {
+                        _pinnedInHistory = true;
+                        continue;
+                    }
+                    Add(item);
+                    added++;
+                }
+
+                var previousBeforeSeq = _beforeSeq;
+                _beforeSeq = page.PrevSeq;
+
+                // 浏览页返回的 next_seq 是账号 MAX(change_seq)（v6 起；浏览不会推低水位），顺手同步增量水位，
+                // 供后续事件驱动的增量刷新使用；它不参与本次请求。
+                _afterSeq = page.NextSeq;
+
+                // 4. 分页终止：该方向没有下一页（has_more == false）即到底；
+                //    兜底：本页 0 条、或 prev_seq 没有推进（再拉只会重复同一页）也终止。
+                if (!page.HasMore || page.Items.Count == 0 || page.PrevSeq == previousBeforeSeq)
+                {
+                    _hasMoreItems = false;
+                }
+            });
+
+            // Count 反映实际添加到集合中的条目数（跳过锁定项、原地更新不计入）
+            return added;
+        }
+        catch (Exception ex)
+        {
+            // 实际生产中可能需要通知 UI 显示错误条
+            System.Diagnostics.Debug.WriteLine($"Error loading history: {ex}");
+            return 0;
+        }
+        finally
+        {
+            _isLoading = false;
+        }
     }
 
     public void Refresh(HistoryFilter? newFilter = null)
@@ -105,7 +166,8 @@ public class HistoryIncrementalCollection : ObservableCollection<ItemMetaPayload
             _activeFilter = newFilter;
         }
 
-        _currentCursor = null;
+        _afterSeq = null;
+        _beforeSeq = null;
         _hasMoreItems = true;
         _isLoading = false;
 
@@ -113,6 +175,7 @@ public class HistoryIncrementalCollection : ObservableCollection<ItemMetaPayload
         RunOnUiThread(() =>
         {
             Clear();
+            _pinnedInHistory = false;
 
             // Insert pinned item at position 0 before incremental loading starts
             if (_pinnedItem != null)
@@ -130,40 +193,49 @@ public class HistoryIncrementalCollection : ObservableCollection<ItemMetaPayload
     {
         if (item == null) return;
 
-        RunOnUiThread(() =>
+        RunOnUiThread(() => InsertOrUpdate(item));
+    }
+
+    /// <summary>
+    /// UI 线程内执行：按 CreatedTsMs 降序插入（已有同 ID 则原地更新，锁定项固定在第 0 位）。
+    /// 返回 true 表示真正新增了一条；锁定项跳过与原地更新都返回 false。
+    /// </summary>
+    private bool InsertOrUpdate(ItemMetaPayload item)
+    {
+        // 锁定项固定在第 0 位，不重复插入
+        if (_pinnedItem is not null && item.ItemId == PinnedItemId)
         {
-            // 锁定项固定在第 0 位，不重复插入
-            if (!string.IsNullOrEmpty(PinnedItemId) && item.ItemId == PinnedItemId)
-            {
-                return;
-            }
+            _pinnedInHistory = true;
+            return false;
+        }
 
-            // 已存在则原地更新，保持现有位置
-            var existing = IndexOfItem(item.ItemId);
-            if (existing >= 0)
-            {
-                this[existing] = item;
-                return;
-            }
+        // 已存在则原地更新，保持现有位置
+        var existing = IndexOfItem(item.ItemId);
+        if (existing >= 0)
+        {
+            this[existing] = item;
+            return false;
+        }
 
-            var startIndex = !string.IsNullOrEmpty(PinnedItemId) && Count > 0 && this[0].ItemId == PinnedItemId
-                ? 1
-                : 0;
+        var startIndex = !string.IsNullOrEmpty(PinnedItemId) && Count > 0 && this[0].ItemId == PinnedItemId
+            ? 1
+            : 0;
 
-            var index = startIndex;
-            while (index < Count && this[index].CreatedTsMs >= item.CreatedTsMs)
-            {
-                index++;
-            }
+        var index = startIndex;
+        while (index < Count && this[index].CreatedTsMs >= item.CreatedTsMs)
+        {
+            index++;
+        }
 
-            Insert(index, item);
+        Insert(index, item);
 
-            // 上限保护：超出时裁掉最旧的尾部项
-            while (Count > MaxIncrementalItems)
-            {
-                RemoveAt(Count - 1);
-            }
-        });
+        // 上限保护：超出时裁掉最旧的尾部项
+        while (Count > MaxIncrementalItems)
+        {
+            RemoveAt(Count - 1);
+        }
+
+        return true;
     }
 
     /// <summary>按 ItemId 移除单条项（历史项删除时使用）。</summary>
@@ -238,10 +310,48 @@ public class HistoryIncrementalCollection : ObservableCollection<ItemMetaPayload
     }
 
     private ItemMetaPayload? _pinnedItem;
+    private bool _pinnedInHistory;
 
     public void SetPinnedItem(ItemMetaPayload? item)
     {
-        _pinnedItem = item;
-        PinnedItemId = item?.ItemId;
+        RunOnUiThread(() =>
+        {
+            var previous = _pinnedItem;
+            if (previous?.ItemId == item?.ItemId) return;
+
+            var returnPrevious = _pinnedInHistory;
+            _pinnedItem = item;
+            _pinnedInHistory = false;
+
+            var oldIndex = IndexOfItem(previous?.ItemId);
+            if (oldIndex >= 0)
+            {
+                if (returnPrevious)
+                {
+                    // Restore the normal timestamp order without resetting the loaded page or either watermark.
+                    var target = oldIndex;
+                    while (target + 1 < Count && this[target + 1].CreatedTsMs >= this[oldIndex].CreatedTsMs)
+                        target++;
+                    if (target != oldIndex) Move(oldIndex, target);
+                }
+                else
+                {
+                    // This row bypassed the current filter/window only because it was pinned.
+                    RemoveAt(oldIndex);
+                }
+            }
+
+            if (item is null) return;
+            var existing = IndexOfItem(item.ItemId);
+            if (existing < 0)
+            {
+                Insert(0, item);
+            }
+            else
+            {
+                _pinnedInHistory = true;
+                if (existing != 0) Move(existing, 0);
+            }
+        });
     }
 }

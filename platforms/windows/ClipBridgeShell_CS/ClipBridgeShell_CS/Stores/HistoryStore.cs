@@ -35,6 +35,15 @@ public class HistoryStore
         });
     }
 
+    /// <summary>
+    /// 清空本地投影：Core <c>instance_id</c> 变化（账号切换/重启）时必须整体丢弃旧实例数据
+    /// （核心文档 4.8.1），再由增量查询重新对齐。
+    /// </summary>
+    public void Clear()
+    {
+        TryEnqueue(() => Items.Clear());
+    }
+
     private void TryEnqueue(DispatcherQueueHandler handler)
     {
         Microsoft.UI.Dispatching.DispatcherQueue? dispatcher = null;

@@ -302,12 +302,12 @@
                             <StackPanel Spacing="4">
                                 <TextBlock>
                                     <Run l:Uids.Uid="MainPage_Outbound"/>
-                                    <Run Text="{x:Bind ViewModel.OutboundPeerCount}" FontWeight="SemiBold"/>
+                                    <Run Text="{x:Bind ViewModel.OutboundPeerCount, Mode=OneWay}" FontWeight="SemiBold"/>
                                     <Run l:Uids.Uid="MainPage_Devices"/>
                                 </TextBlock>
                                 <TextBlock>
                                     <Run l:Uids.Uid="MainPage_Inbound"/>
-                                    <Run Text="{x:Bind ViewModel.InboundPeerCount}" FontWeight="SemiBold"/>
+                                    <Run Text="{x:Bind ViewModel.InboundPeerCount, Mode=OneWay}" FontWeight="SemiBold"/>
                                     <Run l:Uids.Uid="MainPage_Devices"/>
                                 </TextBlock>
                             </StackPanel>
@@ -322,11 +322,11 @@
                             <StackPanel Spacing="4">
                                 <TextBlock>
                                     <Run l:Uids.Uid="MainPage_Cache"/>
-                                    <Run Text="{x:Bind ViewModel.CurrentCacheBytesFormatted}" FontWeight="SemiBold"/>
+                                    <Run Text="{x:Bind ViewModel.CurrentCacheBytesFormatted, Mode=OneWay}" FontWeight="SemiBold"/>
                                 </TextBlock>
                                 <TextBlock>
                                     <Run l:Uids.Uid="MainPage_ActiveTransfers"/>
-                                    <Run Text="{x:Bind ViewModel.ActiveTransfersCount}" FontWeight="SemiBold"/>
+                                    <Run Text="{x:Bind ViewModel.ActiveTransfersCount, Mode=OneWay}" FontWeight="SemiBold"/>
                                 </TextBlock>
                             </StackPanel>
                         </StackPanel>

@@ -13,6 +13,7 @@ public sealed partial class LogsLevelFilterFlyout : UserControl
     }
 
     private bool _isRestoringState = false;
+    private bool _eventsAttached;
 
     public LogsLevelFilterFlyout()
     {
@@ -25,8 +26,8 @@ public sealed partial class LogsLevelFilterFlyout : UserControl
         if (ViewModel == null) return;
 
         var currentFilter = ViewModel.FilterLevels;
-        // 如果过滤条件为空或包含所有级别，表示全部选中
-        var allSelected = currentFilter.Count == 0 || currentFilter.Count == 6;
+        // 空集合表示没有选择任何级别，不能在重新打开面板时恢复成全选。
+        var allSelected = currentFilter.Count == 6;
 
         // 暂时禁用事件，避免恢复状态时触发过滤
         _isRestoringState = true;
@@ -55,6 +56,8 @@ public sealed partial class LogsLevelFilterFlyout : UserControl
 
     private void AttachLevelEvents()
     {
+        if (_eventsAttached) return;
+        _eventsAttached = true;
         LevelTraceCheckBox.Checked += OnLevelChecked;
         LevelTraceCheckBox.Unchecked += OnLevelUnchecked;
         LevelDebugCheckBox.Checked += OnLevelChecked;

@@ -1,0 +1,36 @@
+// t25 cas.rs -> content/ 拆分证据（由 tools/refactor/split-content.ps1 产出）
+
+源 cb_core/src/cas.rs 1555 行 -> content/{mod,blob,fsync,sweep,safety}.rs
+  mod.rs      116 行
+  blob.rs     499 行
+  fsync.rs    490 行
+  sweep.rs    457 行
+  safety.rs   112 行
+
+安全调用点重写（同一函数、同一参数，只换入口；命中数）：
+   1x  Sha256Hex::try_from(sha256)?
+   1x  validate_component(filename)?
+   1x  safe_join(&self.tmp_dir, transfer_id)
+   2x  self.ensure_within_cache(&target_path)?
+   1x  validate_component(transfer_id)?
+   1x  if Sha256Hex::try_from(name).is_err() {
+   1x  Sha256Hex::try_from(sha256_hex)?
+
+可见性调整（仅加关键字）：files_dir/downloads_dir、FileId/file_id -> pub(super)；DurabilityQueue 字段 -> pub(super)。
+content 内除 safety.rs 外不再出现 Sha256Hex::try_from / ensure_within_root / validate_component / safe_join（脚本断言）。
+cas.rs -> 兼容壳：15 个 pub use（crate::cas::* 路径不变）。
+测试：#\[test\] 15 个、辅助 5 个，全部就近分配。
+
+## apply 前校验记录（对拆分前 cas.rs 执行；源 sha256=AC611A415A95211453804D54BC5F0C05B9CDDD625424954E6B1291518A92D7D3，1555 行）
+行级多重集合比对的「源里有、生成里没有」= 29 行，逐类可解释：
+  - 8 行 = 7 处安全调用点重写（ensure_within_cache ×2、parse sha ×2、validate_component ×2、safe_join ×1、sweep 判定 ×1）
+  - 4 行 = DurabilityQueue 字段 tx/rx/started/stop_tx → pub(super)（父模块构造期需要）
+  - 4 行 = FileId(1) + file_id(3) → pub(super)（blob 复用硬链接身份）
+  - 2 行 = files_dir/downloads_dir → pub(super)（sweep 的空间核算需要）
+  - 3 行 = `Cas::ensure_within_cache`（doc + fn + body）→ 等价迁入 safety::ensure_within_cache
+  - 7 行 = 顶部 import 重新分配（多行 std::sync use 拆分 + crate::util::* 三个按需下放）
+  - 1 行 = 被移走方法的闭合 `}`
+生成侧多出 111 行 = 文件头/use/mod/pub use/impl Cas/mod tests 包装。
+测试区（源 L1108–1555）零丢失：15 个 #[test] 用例体逐字保留（丢失行全部 < L1108），#[ignore] 0→0。
+拆分后断言计数：assert 73、assert_eq 37（与拆分前一致——测试区无任何行被改写）。
+行数预算：mod 116 / blob 499 / fsync 490 / sweep 457 / safety 112，全部 ≤600。

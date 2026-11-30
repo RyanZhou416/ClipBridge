@@ -13,6 +13,7 @@
 
 ### Windows
 
+- 日志页的交互、中英文本地化与实时显示验证见 [Windows 日志说明](<docs/windows-logging.md>)。
 - 需要 .NET 10 SDK（目标框架 `net10.0-windows10.0.26100.0`）和 Rust 工具链。
 - `ClipBridgeShell_CS.csproj` 的 `BuildCoreFfi` 目标会在构建前执行 `cargo build -p core-ffi-windows --release --target x86_64-pc-windows-msvc`，并把 `core_ffi_windows.dll` 复制到输出目录。
 - `cargo` 不可用时 C# 构建只会告警并继续；Release 缺少 DLL 也会告警，但应用运行时会因找不到 DLL 失败。

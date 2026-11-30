@@ -126,6 +126,26 @@ public sealed class ContentFetchAwaiter
     public void NotifyContentCached(LocalContentRef local) => Resolve(local.TransferId, local);
 
     /// <summary>
+    /// Core 实例变化（instance_id 变化/关停）时调用：旧实例的 transfer 不会再有结果事件，
+    /// 必须让所有等待者立即失败，并丢弃缓存的 pending 结果，避免旧引用泄漏到新实例。
+    /// </summary>
+    public void Reset(string reason)
+    {
+        var failure = new InvalidOperationException(reason);
+
+        foreach (var pair in _waiters)
+        {
+            if (_waiters.TryRemove(pair.Key, out var waiter))
+            {
+                waiter.TrySetException(failure);
+            }
+        }
+
+        _pendingLocal.Clear();
+        _pendingFailures.Clear();
+    }
+
+    /// <summary>
     /// 仅在字典里仍是本 TCS 时才移除；并发复用同一 TCS 时恢复条目，避免影响其他等待者。
     /// </summary>
     private bool RemoveWaiter(string transferId, TaskCompletionSource<LocalContentRef> tcs)

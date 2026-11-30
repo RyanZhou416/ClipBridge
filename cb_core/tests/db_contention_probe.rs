@@ -387,7 +387,7 @@ fn db_contention_probe() {
 	let purged = {
 		let mut guard = store.lock().expect("store lock");
 		guard
-			.purge_history_oldest_excess(ACCOUNT_UID, LONG_TX_PURGE_ROWS)
+			.purge_history_oldest_excess(ACCOUNT_UID, LONG_TX_PURGE_ROWS, 0)
 			.expect("purge history")
 	};
 	let purge_elapsed = purge_started.elapsed();

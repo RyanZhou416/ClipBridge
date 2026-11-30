@@ -383,6 +383,147 @@
   <data name="LogsPage_ExceptionPrefix" xml:space="preserve">
     <value> | 异常: </value>
   </data>
+  <data name="LogsPage_CsvFileType" xml:space="preserve"><value>CSV 文件</value></data>
+  <data name="LogsPage_AllFileTypes" xml:space="preserve"><value>所有文件</value></data>
+  <data name="LogsPage_ErrorCopyFailed" xml:space="preserve"><value>无法复制日志，请重试。</value></data>
+  <data name="LogsPage_Title" xml:space="preserve">
+    <value>日志</value>
+  </data>
+  <data name="LogsPage_ColumnTime" xml:space="preserve">
+    <value>时间</value>
+  </data>
+  <data name="LogsPage_ColumnLevel" xml:space="preserve">
+    <value>级别</value>
+  </data>
+  <data name="LogsPage_ColumnComponent" xml:space="preserve">
+    <value>来源</value>
+  </data>
+  <data name="LogsPage_ColumnCategory" xml:space="preserve">
+    <value>分类</value>
+  </data>
+  <data name="LogsPage_ColumnMessage" xml:space="preserve">
+    <value>消息</value>
+  </data>
+  <data name="LogsPage_Pause" xml:space="preserve">
+    <value>暂停</value>
+  </data>
+  <data name="LogsPage_Resume" xml:space="preserve">
+    <value>继续</value>
+  </data>
+  <data name="LogsPage_Follow" xml:space="preserve">
+    <value>跟随最新</value>
+  </data>
+  <data name="LogsPage_Refresh" xml:space="preserve">
+    <value>刷新</value>
+  </data>
+  <data name="LogsPage_Copy" xml:space="preserve">
+    <value>复制</value>
+  </data>
+  <data name="LogsPage_CopyTooltip" xml:space="preserve">
+    <value>复制选中记录；未选中时复制当前可见日志。</value>
+  </data>
+  <data name="LogsPage_CopySelectionTooltip" xml:space="preserve">
+    <value>优先复制选中的文字，其次复制选中行；均未选中时复制可见日志。</value>
+  </data>
+  <data name="LogsPage_CopySelectedText" xml:space="preserve">
+    <value>复制选中文字</value>
+  </data>
+  <data name="LogsPage_CopyFullRecords" xml:space="preserve">
+    <value>复制完整记录</value>
+  </data>
+  <data name="LogsPage_EditorUnavailable" xml:space="preserve">
+    <value>日志视图未能加载。请确认 WebView2 Runtime 可用，然后点击刷新重试。日志采集不受影响。</value>
+  </data>
+  <data name="LogsPage_CopySelectedRows" xml:space="preserve">
+    <value>复制选中行</value>
+  </data>
+  <data name="LogsPage_CopyRow" xml:space="preserve">
+    <value>复制此行</value>
+  </data>
+  <data name="LogsPage_ExportCsv" xml:space="preserve">
+    <value>导出可见日志</value>
+  </data>
+  <data name="LogsPage_ClearView" xml:space="preserve">
+    <value>清空视图</value>
+  </data>
+  <data name="LogsPage_LoadOlder" xml:space="preserve">
+    <value>加载更早日志</value>
+  </data>
+  <data name="LogsPage_DeleteSelected" xml:space="preserve">
+    <value>删除选中</value>
+  </data>
+  <data name="LogsPage_DeleteAll" xml:space="preserve">
+    <value>删除已存日志</value>
+  </data>
+  <data name="LogsPage_Details" xml:space="preserve">
+    <value>日志详情</value>
+  </data>
+  <data name="LogsPage_DetailsEmpty" xml:space="preserve">
+    <value>选中一条日志以查看完整消息、异常和附加属性。</value>
+  </data>
+  <data name="LogsPage_DetailMessage" xml:space="preserve">
+    <value>消息</value>
+  </data>
+  <data name="LogsPage_DetailException" xml:space="preserve">
+    <value>异常</value>
+  </data>
+  <data name="LogsPage_DetailProperties" xml:space="preserve">
+    <value>附加属性</value>
+  </data>
+  <data name="LogsPage_NoLogs" xml:space="preserve">
+    <value>已载入范围内没有匹配的日志。</value>
+  </data>
+  <data name="LogsPage_PendingFormat" xml:space="preserve">
+    <value>{0:N0} 条新日志 — 跳至最新</value>
+  </data>
+  <data name="LogsPage_DeleteAllTitle" xml:space="preserve">
+    <value>删除已存日志？</value>
+  </data>
+  <data name="LogsPage_DeleteAllContent" xml:space="preserve">
+    <value>这会永久删除本机日志数据库中的记录。如只想隐藏当前内容而保留记录，请使用“清空视图”。</value>
+  </data>
+  <data name="LogsPage_DeleteSelectedTitle" xml:space="preserve">
+    <value>删除选中的日志？</value>
+  </data>
+  <data name="LogsPage_DeleteSelectedContent" xml:space="preserve">
+    <value>选中记录将从本机日志数据库中永久删除。</value>
+  </data>
+  <data name="LogsPage_DeleteConfirm" xml:space="preserve">
+    <value>删除</value>
+  </data>
+  <data name="LogsPage_Cancel" xml:space="preserve">
+    <value>取消</value>
+  </data>
+  <data name="LogsPage_ErrorLoadFailed" xml:space="preserve">
+    <value>无法加载日志，请尝试刷新。</value>
+  </data>
+  <data name="LogsPage_ErrorDeleteFailed" xml:space="preserve">
+    <value>无法删除日志，视图未被标记为已清除。</value>
+  </data>
+  <data name="LogsPage_ErrorExportFailed" xml:space="preserve">
+    <value>无法导出日志。</value>
+  </data>
+  <data name="LogsLevel_Trace" xml:space="preserve">
+    <value>跟踪</value>
+  </data>
+  <data name="LogsLevel_Debug" xml:space="preserve">
+    <value>调试</value>
+  </data>
+  <data name="LogsLevel_Info" xml:space="preserve">
+    <value>信息</value>
+  </data>
+  <data name="LogsLevel_Warn" xml:space="preserve">
+    <value>警告</value>
+  </data>
+  <data name="LogsLevel_Error" xml:space="preserve">
+    <value>错误</value>
+  </data>
+  <data name="LogsLevel_Critical" xml:space="preserve">
+    <value>严重</value>
+  </data>
+  <data name="LogsLevel_Unknown" xml:space="preserve">
+    <value>未知</value>
+  </data>
   <data name="DevicesPage_SharingSummary.Text" xml:space="preserve">
     <value>共享摘要</value>
   </data>

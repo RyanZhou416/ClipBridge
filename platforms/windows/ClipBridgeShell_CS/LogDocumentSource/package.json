@@ -1,0 +1,26 @@
+{
+  "name": "clipbridge-log-document",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Offline Monaco document assets for the ClipBridge Windows log view",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test",
+    "verify": "node build.mjs --verify",
+    "audit": "npm audit --audit-level=low"
+  },
+  "dependencies": {
+    "dompurify": "3.4.18",
+    "monaco-editor": "0.57.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  },
+  "overrides": {
+    "dompurify": "3.4.18"
+  }
+}

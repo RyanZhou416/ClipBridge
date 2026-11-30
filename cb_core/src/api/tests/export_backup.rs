@@ -24,11 +24,14 @@ fn count(path: &Path, table: &str) -> i64 {
 }
 
 fn source_count(core: &crate::api::Core, table: &str) -> i64 {
-	let store = core.inner.store.lock().unwrap();
-	store
-		.conn
-		.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
-			row.get(0)
+	let sql = format!("SELECT COUNT(*) FROM {table}");
+	core.inner
+		.store()
+		.run_write(move |store| {
+			store
+				.conn
+				.query_row(&sql, [], |row| row.get::<_, i64>(0))
+				.map_err(anyhow::Error::from)
 		})
 		.expect("count source rows")
 }
@@ -41,7 +44,7 @@ fn partial_path(dest: &Path) -> std::path::PathBuf {
 }
 
 fn ingest_text(core: &crate::api::Core, text: &str) {
-	core.ingest_local_copy(ClipboardSnapshot::Text {
+	core.ingest_local_copy_blocking(ClipboardSnapshot::Text {
 		text_utf8: text.to_string(),
 		ts_ms: now_ms(),
 	})
@@ -149,13 +152,13 @@ fn include_content_copies_cas_blobs_but_not_tmp() {
 	let (core, dirs) = mk_core("export-backup-content", 50_000, 1024 * 1024 * 1024);
 	let text = "content that must survive in the backup";
 	let meta = core
-		.ingest_local_copy(ClipboardSnapshot::Text {
+		.ingest_local_copy_blocking(ClipboardSnapshot::Text {
 			text_utf8: text.to_string(),
 			ts_ms: now_ms(),
 		})
 		.expect("ingest text");
 	let sha = meta.content.sha256.clone();
-	let src_blob = core.inner.cas.blob_path(&sha).expect("blob path");
+	let src_blob = core.inner.cas().blob_path(&sha).expect("blob path");
 	assert!(src_blob.exists());
 
 	let dest = dirs.root.join("backup-content");
@@ -165,7 +168,7 @@ fn include_content_copies_cas_blobs_but_not_tmp() {
 	assert!(info.content_bytes > 0, "CAS bytes must be reported");
 
 	let relative = src_blob
-		.strip_prefix(core.inner.cas.cache_dir())
+		.strip_prefix(core.inner.cas().cache_dir())
 		.expect("blob lives under cache dir");
 	let dst_blob = dest.join("cache").join(relative);
 	assert!(dst_blob.exists(), "CAS blob must be copied");

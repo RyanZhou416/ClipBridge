@@ -3,7 +3,7 @@
 //! 这是原先三个平台各自 `bridge.rs` 的唯一实现。平台 crate 的 `bridge.rs` 仅保留
 //! 一行 `pub use cb_core_ffi::marshal::*;` 兼容 shim，以维持文档中的目录布局。
 
-use anyhow::Context;
+use crate::errors::FfiError;
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
 use cb_core::api::{AppConfig, CoreConfig, GlobalPolicy};
@@ -13,11 +13,15 @@ use serde::Deserialize;
 use std::os::raw::c_char;
 
 /// 把 C 侧 NUL 结尾字符串借成 `&str`。
+///
+/// 失败一律是“参数层”错误 → `INVALID_MESSAGE`（§4.8.6 A 表第一行）。
 pub(crate) fn cstr_to_str<'a>(p: *const c_char) -> anyhow::Result<&'a str> {
 	if p.is_null() {
-		anyhow::bail!("null c string");
+		return Err(FfiError::invalid_msg("null c string"));
 	}
-	let s = unsafe { std::ffi::CStr::from_ptr(p) }.to_str()?;
+	let s = unsafe { std::ffi::CStr::from_ptr(p) }
+		.to_str()
+		.map_err(FfiError::invalid)?;
 	Ok(s)
 }
 
@@ -149,13 +153,27 @@ struct ClipboardSnapshotDto {
 	files: Vec<ClipboardFileEntry>,
 }
 
-/// `cb_list_history` 查询 DTO。
+/// `cb_list_history` 查询 DTO
+/// （头文件的 `query_json` 投影：`{after_seq?, before_seq?, limit?}`）。
+///
+/// 两个游标**互斥**：`after_seq` 向前增量、`before_seq` 向后浏览（见
+/// [`crate::exports::cb_list_history`] 的入口校验）。`0` 与缺省同义，两个字段都按这个
+/// 编码处理，避免外壳把 `0` 当成“合法游标”而触发误判。
+///
+/// 头文件从未声明基于 `cursor` 的倒序翻页，因此这里没有 `cursor` 字段：未知字段由
+/// serde 忽略，不会出现“两套分页游标”的分叉。
 #[derive(Deserialize)]
 pub(crate) struct HistoryQueryDto {
 	#[serde(default = "default_limit")]
 	pub(crate) limit: usize,
+	/// 增量水位（`history.history_id`）：`None` / `Some(0)` 都是“未指定”，由
+	/// `Core::list_history_page` 解释首拉，FFI 不做第二套首拉逻辑。
 	#[serde(default)]
-	pub(crate) cursor: Option<i64>, // 分页游标，可选
+	pub(crate) after_seq: Option<u64>,
+	/// 历史浏览水位（`history.history_id`）：`Some(n)` = “取比 `n` 更旧的倒序一页”
+	/// （LoadMore），与 `after_seq` 互斥；`None` / `Some(0)` 都表示“未指定”。
+	#[serde(default)]
+	pub(crate) before_seq: Option<u64>,
 }
 
 fn default_limit() -> usize {
@@ -196,7 +214,8 @@ pub(crate) fn parse_item_id(json_str: &str) -> anyhow::Result<String> {
 	if let Ok(s) = serde_json::from_str::<String>(json_str) {
 		Ok(s)
 	} else {
-		let obj: ItemIdDto = serde_json::from_str(json_str).context("invalid item_id json")?;
+		let obj: ItemIdDto = serde_json::from_str(json_str)
+			.map_err(|e| FfiError::invalid_msg(format!("invalid item_id json: {e}")))?;
 		Ok(obj.item_id)
 	}
 }
@@ -263,14 +282,15 @@ fn password_weakness_reason(password: &str, uid: &str) -> Option<&'static str> {
 
 pub fn parse_cfg(json: &str) -> anyhow::Result<cb_core::api::CoreConfig> {
 	// 1. 使用 InitConfigDto 进行反序列化 (支持 app_config 嵌套和数字类型的 GC 配置)
-	let dto: InitConfigDto = serde_json::from_str(json).context("invalid cfg_json")?;
+	let dto: InitConfigDto = serde_json::from_str(json)
+		.map_err(|e| FfiError::invalid_msg(format!("invalid cfg_json: {e}")))?;
 
 	// 1.1 拒绝空/纯空白密码（审计 F11，纵深防御）。
 	// 空密码会让 core 注册一个“空密码即可认证”的 OPAQUE 账号，任何 LAN peer 都能通过
 	// 握手并被自动 TOFU 固定。复杂度策略仍由壳侧负责，这里只做“绝不接受空凭据”的兜底，
 	// 且在 Core::init / OPAQUE setup / 证书初始化之前失败。
 	if dto.account_password.expose().trim().is_empty() {
-		anyhow::bail!("account_password must not be empty");
+		return Err(FfiError::invalid_msg("account_password must not be empty"));
 	}
 
 	// 1.2 弱密码只告警、不拒绝（审计 F3 的兼容性妥协；parse_cfg 每次初始化只调用一次）。
@@ -321,28 +341,35 @@ pub fn parse_cfg(json: &str) -> anyhow::Result<cb_core::api::CoreConfig> {
 }
 
 pub fn parse_snapshot(json: &str) -> anyhow::Result<(ClipboardSnapshot, ShareMode)> {
-	let dto: ClipboardSnapshotDto = serde_json::from_str(json).context("invalid snapshot_json")?;
+	let dto: ClipboardSnapshotDto = serde_json::from_str(json)
+		.map_err(|e| FfiError::invalid_msg(format!("invalid snapshot_json: {e}")))?;
 
 	// type 字段：建议严格
 	if dto.ty.as_deref() != Some("ClipboardSnapshot") {
-		anyhow::bail!("invalid snapshot.type: expected ClipboardSnapshot");
+		return Err(FfiError::invalid_msg(
+			"invalid snapshot.type: expected ClipboardSnapshot",
+		));
 	}
 
 	let ts_ms = dto.ts_ms;
 
 	let snap = match dto.kind {
 		SnapshotKind::Text => {
-			let t = dto.text.context("kind=text requires .text")?;
+			let t = dto
+				.text
+				.ok_or_else(|| FfiError::invalid_msg("kind=text requires .text"))?;
 			ClipboardSnapshot::Text {
 				text_utf8: t.utf8,
 				ts_ms,
 			}
 		}
 		SnapshotKind::Image => {
-			let i = dto.image.context("kind=image requires .image")?;
+			let i = dto
+				.image
+				.ok_or_else(|| FfiError::invalid_msg("kind=image requires .image"))?;
 			let bytes = B64
 				.decode(i.bytes_b64.as_bytes())
-				.context("invalid image.bytes_b64")?;
+				.map_err(|e| FfiError::invalid_msg(format!("invalid image.bytes_b64: {e}")))?;
 			ClipboardSnapshot::Image {
 				bytes,
 				mime: i.mime,
@@ -351,7 +378,9 @@ pub fn parse_snapshot(json: &str) -> anyhow::Result<(ClipboardSnapshot, ShareMod
 		}
 		SnapshotKind::FileList => {
 			if dto.files.is_empty() {
-				anyhow::bail!("kind=file_list requires non-empty files[]");
+				return Err(FfiError::invalid_msg(
+					"kind=file_list requires non-empty files[]",
+				));
 			}
 			ClipboardSnapshot::FileList {
 				files: dto.files,

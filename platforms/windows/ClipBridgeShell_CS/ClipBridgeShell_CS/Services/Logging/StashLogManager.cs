@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -14,9 +15,11 @@ namespace ClipBridgeShell_CS.Services.Logging;
 /// </summary>
 public sealed class StashLogManager
 {
-    private readonly string _stashFilePath;
+    private readonly Lazy<string> _stashFilePath;
     private readonly object _lock = new();
     private readonly List<LogEntry> _inMemoryLogs = new();
+    private readonly ConcurrentQueue<LogEntry> _pendingWrites = new();
+    private int _writerRunning;
 
     public StashLogManager()
         : this(new DefaultDataRootProvider())
@@ -31,20 +34,12 @@ public sealed class StashLogManager
     {
         ArgumentNullException.ThrowIfNull(dataRootProvider);
 
-        string localFolder;
-        if (ClipBridgeShell_CS.Helpers.RuntimeHelper.IsMSIX)
-        {
-            localFolder = ApplicationData.Current.LocalFolder.Path;
-        }
-        else
-        {
-            // 与 core 使用同一个注入根：便携模式/测试临时根下日志也落在该根内的 logs/。
-            localFolder = dataRootProvider.Current.Root;
-        }
-
-        var logsDir = Path.Combine(localFolder, "logs");
-        if (!Directory.Exists(logsDir)) Directory.CreateDirectory(logsDir);
-        _stashFilePath = Path.Combine(logsDir, "stash.log");
+        // Resolving portable paths may probe the disk. Do not resolve them while creating the logger on the UI thread.
+        _stashFilePath = new Lazy<string>(() => Path.Combine(
+            ClipBridgeShell_CS.Helpers.RuntimeHelper.IsMSIX
+                ? ApplicationData.Current.LocalFolder.Path
+                : dataRootProvider.Current.Root,
+            "logs", "stash.log"));
     }
 
     /// <summary>
@@ -52,21 +47,60 @@ public sealed class StashLogManager
     /// </summary>
     public void WriteLog(LogEntry entry)
     {
-        lock (_lock)
-        {
-            // 添加到内存列表（用于立即显示）
-            _inMemoryLogs.Add(entry);
+        _pendingWrites.Enqueue(entry);
+        ScheduleWriter();
+    }
 
-            // 写入文件（JSON Lines格式）
+    private void ScheduleWriter()
+    {
+        if (Interlocked.CompareExchange(ref _writerRunning, 1, 0) != 0)
+        {
+            return;
+        }
+
+        _ = Task.Run(() =>
+        {
             try
             {
-                // 使用默认命名策略（PascalCase），与LogEntry属性名匹配
+                lock (_lock)
+                {
+                    DrainWritesLocked();
+                }
+            }
+            finally
+            {
+                Volatile.Write(ref _writerRunning, 0);
+                if (!_pendingWrites.IsEmpty)
+                {
+                    ScheduleWriter();
+                }
+            }
+        });
+    }
+
+    internal Task FlushAsync() => Task.Run(() =>
+    {
+        lock (_lock)
+        {
+            DrainWritesLocked();
+        }
+    });
+
+    private void DrainWritesLocked()
+    {
+        while (_pendingWrites.TryDequeue(out var entry))
+        {
+            _inMemoryLogs.Add(entry);
+            try
+            {
+                var path = _stashFilePath.Value;
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                 var json = JsonSerializer.Serialize(entry);
-                File.AppendAllText(_stashFilePath, json + Environment.NewLine);
+                File.AppendAllText(path, json + Environment.NewLine);
             }
             catch (Exception ex)
             {
-                // 如果写入失败，至少保留在内存中
+                // 如果写入失败，至少保留在内存中。
                 System.Diagnostics.Debug.WriteLine($"[StashLogManager] Failed to write to file: {ex.Message}");
             }
         }
@@ -79,17 +113,19 @@ public sealed class StashLogManager
     {
         lock (_lock)
         {
+            DrainWritesLocked();
             var logs = new List<LogEntry>();
 
             // 从内存读取
             logs.AddRange(_inMemoryLogs);
 
             // 从文件读取（如果文件存在）
-            if (File.Exists(_stashFilePath))
+            try
             {
-                try
+                var path = _stashFilePath.Value;
+                if (File.Exists(path))
                 {
-                    var lines = File.ReadAllLines(_stashFilePath);
+                    var lines = File.ReadAllLines(path);
                     foreach (var line in lines)
                     {
                         if (string.IsNullOrWhiteSpace(line)) continue;
@@ -112,10 +148,10 @@ public sealed class StashLogManager
                         }
                     }
                 }
-                catch (Exception ex)
-                {
-                    System.Diagnostics.Debug.WriteLine($"[StashLogManager] Failed to read file: {ex.Message}");
-                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[StashLogManager] Failed to read file: {ex.Message}");
             }
 
             // 按时间戳排序
@@ -130,13 +166,11 @@ public sealed class StashLogManager
     {
         lock (_lock)
         {
+            DrainWritesLocked();
             _inMemoryLogs.Clear();
             try
             {
-                if (File.Exists(_stashFilePath))
-                {
-                    File.Delete(_stashFilePath);
-                }
+                File.Delete(_stashFilePath.Value);
             }
             catch (Exception ex)
             {
@@ -152,7 +186,13 @@ public sealed class StashLogManager
     {
         lock (_lock)
         {
-            return _inMemoryLogs.Count > 0 || (File.Exists(_stashFilePath) && new FileInfo(_stashFilePath).Length > 0);
+            if (!_pendingWrites.IsEmpty || _inMemoryLogs.Count > 0)
+            {
+                return true;
+            }
+
+            var path = _stashFilePath.Value;
+            return File.Exists(path) && new FileInfo(path).Length > 0;
         }
     }
 }

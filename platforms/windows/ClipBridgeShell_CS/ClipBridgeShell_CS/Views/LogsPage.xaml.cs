@@ -1,391 +1,617 @@
-//platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS/Views/LogsPage.xaml.cs
 using System;
 using System.Collections.Generic;
-using System.Collections.Specialized;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
 using System.Linq;
-using System.Numerics;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
-using ClipBridgeShell_CS.Helpers;
+using ClipBridgeShell_CS.Models;
 using ClipBridgeShell_CS.ViewModels;
-using CommunityToolkit.WinUI.Animations;
-using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
-using Microsoft.UI.Xaml.Documents;
-using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Navigation;
 using Windows.ApplicationModel.DataTransfer;
-using Windows.UI;
-using Windows.UI.Core;
+using Windows.System;
+using WinUI3Localizer;
 
 namespace ClipBridgeShell_CS.Views;
 
 public sealed partial class LogsPage : Page
 {
+    private static readonly string[] LevelKeys = ["Trace", "Debug", "Info", "Warn", "Error", "Critical", "Unknown"];
+    private readonly ILocalizer _localizer;
+    private readonly Action<string> _writeClipboard;
+    private readonly CancellationTokenSource _lifetime = new();
+    private readonly string _profileDirectory;
+    private LogDocumentHost? _host;
+    private LogDocumentProjection _document = LogDocumentProjection.Empty;
+    private LogDocumentInteraction? _pendingInteraction;
+    private bool _detached;
+    private bool _starting;
+    private bool _ready;
+    private bool _publishing;
+    private bool _documentFailed;
+    private bool _webHeld;
+    private bool _detailHeld;
+    private bool _confirming;
+    private int _start;
+    private int _end;
+    private int _caret;
+    private long? _anchorId;
+    private int _anchorLine;
+    private double _anchorOffset;
+    private LogRow? _detailsRow;
+    private string? _detailsLanguage;
+
     public LogsViewModel VM
     {
         get;
     }
-    private const double ScrollThreshold = 10.0; // 底部吸附阈值（像素）
-    private bool _isLoadingOlderLogs = false; // 防止重复加载
 
-    private bool _isFirstLayout = true; // 标记是否是首次布局
-    private bool _detached; // 防止 OnNavigatedFrom 与 Unloaded 重复释放
-#pragma warning disable CS0414
-    private readonly bool _hasScrolledToBottom = false; // 标记是否已经滚动到底部（防止重复滚动）
-#pragma warning restore CS0414
-    private bool _userScrolledAway = false; // 标记用户是否主动向上滚动离开了底部
-    private double _lastScrollOffset = 0; // 记录上次滚动位置，用于判断滚动方向
-    private readonly HashSet<long> _animatedItemIds = new(); // 记录已动画过的日志项ID，避免重复动画
-
-    public LogsPage()
+    public LogsPage() : this(App.GetService<LogsViewModel>())
     {
-        VM = App.GetService<LogsViewModel>();
+    }
+
+    internal LogsPage(LogsViewModel viewModel) : this(viewModel, WriteSystemClipboard)
+    {
+    }
+
+    internal LogsPage(LogsViewModel viewModel, Action<string> writeClipboard, string? profileDirectory = null)
+    {
+        VM = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
+        _writeClipboard = writeClipboard ?? throw new ArgumentNullException(nameof(writeClipboard));
+        _profileDirectory = profileDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "ClipBridge", "WebView2", "Logs");
         InitializeComponent();
-        DataContext = VM;
-
-        // 订阅新日志事件（只有在滚动到底部时才自动滚动）
-        VM.TailRequested += OnTailRequested;
-
-        // 订阅滚动到底部请求
-        VM.ScrollToBottomRequested += OnScrollToBottomRequested;
-
-        // 订阅加载更早日志请求
-        VM.LoadOlderLogsRequested += OnLoadOlderLogsRequested;
-
-        // 页面加载完成后设置初始状态
+        _localizer = Localizer.Get();
+        LevelFilterFlyout.ViewModel = VM;
+        ComponentFilterFlyout.ViewModel = VM;
+        CategoryFilterFlyout.ViewModel = VM;
+        TimestampFilterFlyout.ViewModel = VM;
+        VM.AttachDocumentPublisher(PublishDocumentAsync);
+        VM.PropertyChanged += OnViewModelChanged;
+        _localizer.LanguageChanged += OnLanguageChanged;
         Loaded += OnPageLoaded;
-
-        // ScrollViewer 加载完成后，订阅滚动事件
-        LogsScrollViewer.Loaded += OnScrollViewerLoaded;
-
-        // ItemsRepeater 元素准备完成时，为新项添加动画
-        LogsItemsRepeater.ElementPrepared += OnLogItemElementPrepared;
-
-        // 监听 Items 集合变化，清空时重置动画记录
-        VM.Items.CollectionChanged += OnItemsCollectionChanged;
-
-        // 页面离开/卸载时释放 ViewModel（Transient，每次导航都会新建）
         Unloaded += OnPageUnloaded;
+        SizeChanged += OnPageSizeChanged;
+        ActualThemeChanged += OnActualThemeChanged;
+        PreviewKeyDown += OnPreviewKeyDown;
+        ApplyLocalizedText();
     }
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         base.OnNavigatedFrom(e);
-        DetachViewModel();
+        Detach();
     }
 
-    private void OnPageUnloaded(object sender, RoutedEventArgs e)
+    private async void OnPageLoaded(object sender, RoutedEventArgs e)
     {
-        DetachViewModel();
+        if (await EnsureHostAsync())
+        {
+            await VM.StartTrackingAsync();
+        }
     }
 
-    /// <summary>
-    /// 取消页面与 ViewModel 的事件订阅并释放 ViewModel，
-    /// 避免每次进入日志页都残留一个仍在查询日志的 tailer。
-    /// </summary>
-    private void DetachViewModel()
+    private void OnPageUnloaded(object sender, RoutedEventArgs e) => Detach();
+
+    private void Detach()
     {
         if (_detached) return;
         _detached = true;
-
-        VM.TailRequested -= OnTailRequested;
-        VM.ScrollToBottomRequested -= OnScrollToBottomRequested;
-        VM.LoadOlderLogsRequested -= OnLoadOlderLogsRequested;
-        VM.Items.CollectionChanged -= OnItemsCollectionChanged;
-
+        _lifetime.Cancel();
+        VM.PropertyChanged -= OnViewModelChanged;
+        _localizer.LanguageChanged -= OnLanguageChanged;
         VM.Dispose();
+        CloseHost();
+        _lifetime.Dispose();
     }
 
-    private void InitializeFilterFlyouts()
+    private void CloseHost()
     {
-        // 设置各个过滤 Flyout 的 ViewModel
-        LevelFilterFlyout.ViewModel = VM;
-        ComponentFilterFlyout.ViewModel = VM;
-        CategoryFilterFlyout.ViewModel = VM;
-        TimestampFilterFlyout.ViewModel = VM;
+        _ready = false;
+        if (_host is not null)
+        {
+            _host.InteractionReceived -= OnDocumentInteraction;
+            _host.IntentReceived -= OnDocumentIntent;
+            _host.ErrorReceived -= OnDocumentError;
+            _host.Dispose();
+            _host = null;
+        }
+        DocumentSlot.Children.Clear();
+        _document = LogDocumentProjection.Empty;
+        ClearSelection();
+        _anchorId = null;
+        _anchorLine = 0;
+        _anchorOffset = 0;
+        _detailsRow = null;
+        _detailsLanguage = null;
+    }
 
+    private async Task<bool> EnsureHostAsync()
+    {
+        if (_ready) return true;
+        if (_detached || _starting) return false;
+        _starting = true;
+        _documentFailed = false;
+        CloseHost();
+        UpdateStatus();
+        try
+        {
+            var browser = new WebView2();
+            var host = new LogDocumentHost(browser, Path.Combine(AppContext.BaseDirectory, "Assets", "LogDocument"), _profileDirectory);
+            _host = host;
+            host.InteractionReceived += OnDocumentInteraction;
+            host.IntentReceived += OnDocumentIntent;
+            host.ErrorReceived += OnDocumentError;
+            var loaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            void OnBrowserLoaded(object sender, RoutedEventArgs args) => loaded.TrySetResult();
+            browser.Loaded += OnBrowserLoaded;
+            try
+            {
+                DocumentSlot.Children.Add(browser);
+                if (!browser.IsLoaded)
+                {
+                    await loaded.Task.WaitAsync(TimeSpan.FromSeconds(10), _lifetime.Token);
+                }
+            }
+            finally
+            {
+                browser.Loaded -= OnBrowserLoaded;
+            }
+
+            await host.InitializeAsync(_lifetime.Token);
+            _ready = !_detached && ReferenceEquals(host, _host);
+            return _ready;
+        }
+        catch (OperationCanceledException) when (_detached)
+        {
+            return false;
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Log document startup failed: {ex.GetType().Name} (0x{ex.HResult:X8})");
+            if (!_detached) SetDocumentFailure();
+            return false;
+        }
+        finally
+        {
+            _starting = false;
+            if (!_detached) UpdateStatus();
+        }
+    }
+
+    private async Task<LogProjectionResult> PublishDocumentAsync(LogDocumentPublication publication, CancellationToken token)
+    {
+        var host = _host;
+        if (host is null || !_ready || _detached || _documentFailed) return LogProjectionResult.Unavailable;
+        var old = _document;
+        var initialized = host.IsDocumentInitialized;
+        var anchorId = _anchorId;
+        var levels = LevelKeys.Select(key => L("LogsLevel_" + key)).ToArray();
+        _publishing = true;
+        try
+        {
+            var prepared = await Task.Run(() =>
+            {
+                var projection = LogDocumentProjection.Build(publication.Target, publication.Language, levels, old);
+                if (initialized && publication.Live && old.TryGetTailPatch(projection, out var trim, out var append))
+                    return (Projection: projection, Lines: append, Patch: true, Trim: trim, AnchorLine: 0);
+                return (Projection: projection, Lines: projection.GetLines(), Patch: false, Trim: 0,
+                    AnchorLine: anchorId is long id ? projection.FindLine(id) : 0);
+            }, token);
+            var next = prepared.Projection;
+            if (_detached || _documentFailed || !ReferenceEquals(_host, host) || !VM.IsCurrentPublication(publication))
+                return LogProjectionResult.Unavailable;
+            if (publication.Live && (_webHeld || _detailHeld || !VM.AutoScroll || !VM.IsScrolledToBottom || VM.IsPaused))
+                return LogProjectionResult.Held;
+
+            var locale = ToEditorLocale(publication.Language);
+            LogDocumentUpdate CaptureUpdate()
+            {
+                var follow = publication.Follow && VM.AutoScroll && VM.IsScrolledToBottom && !VM.IsPaused;
+                var anchorLine = follow ? 0 : prepared.AnchorLine;
+                if (!follow && anchorLine == 0 && _anchorLine != 0 && next.Count != 0)
+                    anchorLine = Math.Clamp(_anchorLine, 1, next.Count);
+
+                return !initialized
+                    ? new LogDocumentInitial(prepared.Lines, locale, EditorTheme, follow)
+                    : prepared.Patch ? new LogDocumentPatch(prepared.Trim, prepared.Lines, follow, Live: true)
+                    : new LogDocumentReplace(prepared.Lines, follow, publication.Live,
+                        anchorLine > 0 ? anchorLine : null, anchorLine > 0 ? _anchorOffset : null, locale, EditorTheme);
+            }
+
+            var ack = await host.PublishAsync(CaptureUpdate(), token, update =>
+            {
+                if (_detached || _documentFailed || !ReferenceEquals(_host, host) || !VM.IsCurrentPublication(publication))
+                    return (update, LogDocumentAck.Unavailable("publish-superseded"));
+                if (publication.Live && (_webHeld || _detailHeld || !VM.AutoScroll || !VM.IsScrolledToBottom || VM.IsPaused))
+                    return (update, LogDocumentAck.Held(host.Version, "held-before-post"));
+
+                var latest = CaptureUpdate();
+                return (latest == update ? update : latest, null);
+            });
+            if (_detached || _documentFailed || !ReferenceEquals(_host, host)) return LogProjectionResult.Unavailable;
+            if (ack.Status == LogDocumentAckStatus.Held) return LogProjectionResult.Held;
+            if (ack is { Status: LogDocumentAckStatus.Unavailable, Reason: "publish-superseded" })
+                return LogProjectionResult.Unavailable;
+            if (ack.Status != LogDocumentAckStatus.Applied)
+            {
+                SetDocumentFailure();
+                return LogProjectionResult.Unavailable;
+            }
+
+            _document = next;
+            if (!prepared.Patch) ClearSelection();
+            UpdateDetails();
+            return LogProjectionResult.Applied;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested || _detached)
+        {
+            return LogProjectionResult.Unavailable;
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Log document publish failed: {ex.GetType().Name} (0x{ex.HResult:X8})");
+            if (!_detached) SetDocumentFailure();
+            return LogProjectionResult.Unavailable;
+        }
+        finally
+        {
+            _publishing = false;
+            var pending = _pendingInteraction;
+            _pendingInteraction = null;
+            if (!_detached && ReferenceEquals(_host, host))
+            {
+                if (pending is not null && pending.Version == host.Version)
+                    OnDocumentInteraction(host, pending);
+                UpdateStatus();
+            }
+        }
+    }
+
+    private void OnDocumentError(object? sender, LogDocumentError e)
+    {
+        if (e.IsFatal) SetDocumentFailure();
+    }
+
+    private void SetDocumentFailure()
+    {
+        if (_detached) return;
+        _documentFailed = true;
+        _ready = false;
+        ClearSelection();
+        UpdateStatus();
+    }
+
+    private void OnDocumentInteraction(object? sender, LogDocumentInteraction selection)
+    {
+        if (_detached || !_ready || _documentFailed) return;
+        _webHeld = selection.Held;
+        // Install a newly reported hold before returning to the tail. When a hold
+        // ends, apply the new scroll intent before allowing catch-up.
+        if (_webHeld) ApplyHold();
+        VM.IsScrolledToBottom = selection.Following;
+        if (!_webHeld) ApplyHold();
+        if (_publishing)
+        {
+            _pendingInteraction = selection;
+            return;
+        }
+        if (!_document.IsValidSelection(selection.Start, selection.End)) return;
+        _start = selection.Start;
+        _end = selection.End;
+        _caret = selection.Caret;
+        if (_document.GetRowAtLine(selection.AnchorLine) is LogRow anchor)
+        {
+            _anchorId = anchor.Id;
+            _anchorLine = selection.AnchorLine;
+            _anchorOffset = selection.AnchorOffset;
+        }
+        UpdateStatus();
+        UpdateDetails();
+    }
+
+    private void ClearSelection()
+    {
+        _start = _end = _caret = 0;
+        _webHeld = false;
+        _detailHeld = false;
+        ApplyHold();
+    }
+
+    private void ApplyHold()
+    {
+        if (!_detached) _ = VM.SetTextSelectionHold(_webHeld || _detailHeld);
+    }
+
+    private async void OnDocumentIntent(object? sender, LogDocumentIntent intent)
+    {
+        if (!CanUseSelection || !_document.IsValidSelection(intent.Start, intent.End)) return;
+        switch (intent.Action)
+        {
+            case LogDocumentIntentAction.CopySelection:
+                CopyText(_document.GetSelectedText(intent.Start, intent.End));
+                break;
+            case LogDocumentIntentAction.CopyRecords:
+            case LogDocumentIntentAction.CopyMessages:
+                CopyRecords(_document.GetSelectedRows(intent.Start, intent.End, intent.PointerOffset ?? intent.Caret),
+                    intent.Action == LogDocumentIntentAction.CopyMessages);
+                break;
+            case LogDocumentIntentAction.Inspect:
+                DetailsExpander.IsExpanded = true;
+                UpdateDetails(force: true, pointedRecord: _document.GetRowAtCaret(intent.PointerOffset ?? intent.Caret));
+                break;
+            case LogDocumentIntentAction.DeleteSelected:
+                await ConfirmAndDeleteAsync(_document.GetSelectedRows(intent.Start, intent.End, intent.PointerOffset ?? intent.Caret));
+                break;
+        }
+    }
+
+    private bool CanUseSelection => _ready && !_documentFailed && !_publishing && !_detached;
+    private string EditorTheme => ActualTheme == ElementTheme.Dark ? "dark" : "light";
+    private static string ToEditorLocale(string locale) => locale.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ? "zh-CN" : "en-US";
+    private string L(string key) => _localizer.GetLocalizedString(key);
+
+    private void OnActualThemeChanged(FrameworkElement sender, object args)
+    {
+        if (_ready && _host is { IsDocumentInitialized: true } host)
+            host.UpdateView(theme: EditorTheme);
+    }
+
+    private void OnPageSizeChanged(object sender, SizeChangedEventArgs e) => DetailsScroll.MaxHeight = Math.Min(220, e.NewSize.Height * 0.25);
+
+    private async void OnLanguageChanged(object? sender, LanguageChangedEventArgs e)
+    {
+        if (_detached) return;
+        if (!DispatcherQueue.HasThreadAccess)
+        {
+            DispatcherQueue.TryEnqueue(() => OnLanguageChanged(sender, e));
+            return;
+        }
+        ApplyLocalizedText();
+        await VM.RefreshLanguageAsync(e.CurrentLanguage);
+    }
+
+    private void ApplyLocalizedText()
+    {
+        RefreshButton.Label = L("LogsPage_Refresh");
+        CopyButton.Label = L("LogsPage_CopySelectedText");
+        CopyRecordsButton.Label = L("LogsPage_CopyFullRecords");
+        LoadOlderButton.Label = L("LogsPage_LoadOlder");
+        ExportButton.Label = L("LogsPage_ExportCsv");
+        ClearViewButton.Label = L("LogsPage_ClearView");
+        DeleteSelectedButton.Label = L("LogsPage_DeleteSelected");
+        DeleteAllButton.Label = L("LogsPage_DeleteAll");
+        FollowButton.Content = L("LogsPage_Follow");
+        DetailsExpander.Header = L("LogsPage_Details");
+        UpdateStatus();
+        UpdateDetails(force: true);
+    }
+
+    private void OnViewModelChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_detached) return;
+        if (e.PropertyName is nameof(VM.PendingLogCount) or nameof(VM.IsPaused) or nameof(VM.IsBusy) or nameof(VM.ErrorMessage))
+            UpdateStatus();
+    }
+
+    private void UpdateStatus()
+    {
+        PauseButton.Label = L(VM.IsPaused ? "LogsPage_Resume" : "LogsPage_Pause");
+        LoadingIndicator.IsActive = _starting || VM.IsBusy;
+        LoadingIndicator.Visibility = LoadingIndicator.IsActive ? Visibility.Visible : Visibility.Collapsed;
+        EmptyText.Text = L(_documentFailed ? "LogsPage_EditorUnavailable" : "LogsPage_NoLogs");
+        EmptyText.Visibility = _documentFailed || _ready && !VM.IsBusy && _document.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        DocumentSlot.Visibility = _documentFailed ? Visibility.Collapsed : Visibility.Visible;
+        NewLogsButton.Content = string.Format(CultureInfo.CurrentCulture, L("LogsPage_PendingFormat"), VM.PendingLogCount);
+        NewLogsButton.Visibility = VM.PendingLogCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+        ShowFeedbackError(VM.ErrorMessage);
+        CopyButton.IsEnabled = CanUseSelection && _start != _end || _detailHeld;
+        CopyRecordsButton.IsEnabled = CanUseSelection && _document.Count > 0;
+        DeleteSelectedButton.IsEnabled = CanUseSelection && _document.Count > 0 && !VM.IsBusy && !_confirming;
+        DeleteAllButton.IsEnabled = !VM.IsBusy && !_confirming;
+    }
+
+    private void ShowFeedbackError(string errorKey)
+    {
+        StatusText.Text = string.IsNullOrEmpty(errorKey) ? string.Empty : L(errorKey);
+        StatusText.Visibility = StatusText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        FeedbackBar.Visibility = LoadingIndicator.IsActive || StatusText.Visibility == Visibility.Visible
+            || NewLogsButton.Visibility == Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnDetailsExpanding(Expander sender, ExpanderExpandingEventArgs args) => UpdateDetails(force: true);
+    private void OnDetailsCollapsed(Expander sender, ExpanderCollapsedEventArgs args)
+    {
+        _detailHeld = false;
+        ApplyHold();
+        UpdateStatus();
+    }
+    private void OnTextSelectionChanged(object sender, RoutedEventArgs e)
+    {
+        _detailHeld = DetailsExpander.IsExpanded && !string.IsNullOrEmpty(DetailsText.SelectedText);
+        ApplyHold();
+        UpdateStatus();
+    }
+
+    private void UpdateDetails(bool force = false, LogRow? pointedRecord = null)
+    {
+        if (!force && !DetailsExpander.IsExpanded) return;
+        var row = pointedRecord ?? _document.GetRowAtCaret(_caret);
+        var language = _document.Language;
+        if (!force && ReferenceEquals(row, _detailsRow) && language == _detailsLanguage) return;
+        _detailsRow = row;
+        _detailsLanguage = language;
+        if (row is null)
+        {
+            DetailsText.Text = L("LogsPage_DetailsEmpty");
+            return;
+        }
+        var text = new StringBuilder();
+        text.AppendLine($"{row.TimeStrFull}  {_document.GetLevelName(row)}  {row.Component}");
+        text.AppendLine($"{L("LogsPage_ColumnCategory")}: {row.Category}");
+        text.AppendLine().AppendLine(L("LogsPage_DetailMessage")).AppendLine(row.GetMessageForLanguage(language));
+        if (!string.IsNullOrWhiteSpace(row.Exception)) text.AppendLine().AppendLine(L("LogsPage_DetailException")).AppendLine(row.Exception);
+        if (!string.IsNullOrWhiteSpace(row.Props_Json))
+        {
+            text.AppendLine().AppendLine(L("LogsPage_DetailProperties"));
+            try
+            {
+                using var properties = JsonDocument.Parse(row.Props_Json);
+                text.AppendLine(JsonSerializer.Serialize(properties.RootElement, new JsonSerializerOptions { WriteIndented = true }));
+            }
+            catch (JsonException)
+            {
+                text.AppendLine(row.Props_Json);
+            }
+        }
+        DetailsText.Text = text.ToString();
+    }
+
+    private void OnCopyClick(object sender, RoutedEventArgs e)
+    {
+        if (_detailHeld) CopyText(DetailsText.SelectedText);
+        else if (CanUseSelection) CopyText(_document.GetSelectedText(_start, _end));
+    }
+
+    private void OnCopyRecordsClick(object sender, RoutedEventArgs e)
+    {
+        if (CanUseSelection) CopyRecords(_document.GetSelectedRows(_start, _end, _caret), messagesOnly: false);
+    }
+
+    private void CopyRecords(IReadOnlyList<LogRow> rows, bool messagesOnly)
+    {
+        if (rows.Count == 0) return;
+        var output = new StringBuilder();
+        foreach (var row in rows)
+        {
+            if (!messagesOnly)
+                output.Append(row.TimeStrFull).Append('\t').Append(_document.GetLevelName(row)).Append('\t')
+                    .Append(row.Component).Append('\t').Append(row.Category).Append('\t');
+            output.Append(row.GetMessageForLanguage(_document.Language));
+            if (!messagesOnly && !string.IsNullOrWhiteSpace(row.Exception))
+                output.Append('\t').Append(L("LogsPage_ExceptionPrefix")).Append(row.Exception);
+            output.AppendLine();
+        }
+        CopyText(output.ToString());
+    }
+
+    private void CopyText(string text)
+    {
+        if (text.Length == 0) return;
+        try { _writeClipboard(text); }
+        catch (Exception) { ShowFeedbackError("LogsPage_ErrorCopyFailed"); }
+    }
+
+    private static void WriteSystemClipboard(string text)
+    {
+        var data = new DataPackage();
+        data.SetText(text);
+        Clipboard.SetContent(data);
+    }
+
+    private void OnPreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != VirtualKey.F ||
+            (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control) & Windows.UI.Core.CoreVirtualKeyStates.Down) == 0) return;
+        SearchBox.Focus(FocusState.Programmatic);
+        e.Handled = true;
+    }
+
+    private async void OnRefreshClick(object sender, RoutedEventArgs e)
+    {
+        var hadHost = _ready;
+        if (!await EnsureHostAsync()) return;
+        if (!hadHost) await VM.StartTrackingAsync();
+        await VM.RefreshLogsAsync();
+    }
+
+    private void OnScrollToBottomClick(object sender, RoutedEventArgs e) => JumpToLatest();
+    private void OnFollowClick(object sender, RoutedEventArgs e)
+    {
+        if (VM.AutoScroll) JumpToLatest();
+        else
+        {
+            VM.IsScrolledToBottom = false;
+            if (_ready) _host?.UpdateView(follow: false);
+        }
+    }
+
+    private void JumpToLatest()
+    {
+        if (!_ready) return;
+        _host?.UpdateView(follow: true, clearSelection: true);
+        VM.AutoScroll = true;
+        VM.IsScrolledToBottom = true;
+        ClearSelection();
+        VM.ScrollToBottom();
+    }
+
+    private async void OnLoadOlderClick(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        VM.IsScrolledToBottom = false;
+        _host?.UpdateView(follow: false, clearSelection: true);
+        ClearSelection();
+        await VM.LoadOlderLogsAsync();
     }
 
     private void OnResetFiltersClick(object sender, RoutedEventArgs e)
     {
-        // 重置所有过滤条件
+        VM.FilterText = "";
         VM.FilterStartTime = null;
         VM.FilterEndTime = null;
-        VM.FilterLevels = new HashSet<int> { 0, 1, 2, 3, 4, 5 }; // 全部级别
-        VM.FilterComponents = new HashSet<string>(); // 空集合表示不过滤
-        VM.FilterCategories = new HashSet<string>(); // 空集合表示不过滤
-
-        // 注意：各个 Flyout 会在下次打开时自动从 ViewModel 恢复状态
-        // 因为它们都监听 ViewModel 的过滤属性变化
+        VM.FilterLevels = new HashSet<int> { 0, 1, 2, 3, 4, 5 };
+        VM.FilterComponents = [];
+        VM.FilterCategories = [];
     }
 
-    private void OnItemsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    private async void OnDeleteAllClick(object sender, RoutedEventArgs e)
     {
-        // 如果集合被清空，清空动画记录
-        if (e.Action == NotifyCollectionChangedAction.Reset)
-        {
-            ClearAnimatedItems();
-        }
+        if (await ConfirmDeleteAsync("LogsPage_DeleteAllTitle", "LogsPage_DeleteAllContent") && !_detached)
+            await VM.DeleteAllAsync();
     }
 
-    private void OnLogItemElementPrepared(ItemsRepeater sender, ItemsRepeaterElementPreparedEventArgs args)
+    private async void OnDeleteSelectedClick(object sender, RoutedEventArgs e)
     {
-        // 当新的日志项元素准备完成时，为其添加滑入动画
-        if (args.Element is Border border && border.DataContext is Models.LogRow item)
-        {
-            // 检查是否已经动画过（避免重复动画）
-            if (!_animatedItemIds.Contains(item.Id))
-            {
-                _animatedItemIds.Add(item.Id);
-
-                // 只有在用户滚动到底部时才添加动画
-                // 注意：初始加载的项不添加动画，只有新添加的项才动画
-                if (!_userScrolledAway && VM.IsScrolledToBottom && !_isFirstLayout)
-                {
-                    ApplySlideInAnimation(border);
-                }
-            }
-        }
+        if (CanUseSelection) await ConfirmAndDeleteAsync(_document.GetSelectedRows(_start, _end, _caret));
     }
 
-    private void ApplySlideInAnimation(Border element)
+    private async Task ConfirmAndDeleteAsync(IReadOnlyList<LogRow> rows)
     {
+        var ids = rows.Select(row => row.Id).Where(id => id > 0).Distinct().ToArray();
+        if (ids.Length > 0 && await ConfirmDeleteAsync("LogsPage_DeleteSelectedTitle", "LogsPage_DeleteSelectedContent") && !_detached)
+            await VM.DeleteDocumentRowsAsync(ids);
+    }
+
+    private async Task<bool> ConfirmDeleteAsync(string title, string message)
+    {
+        if (_detached || _confirming || XamlRoot is null) return false;
+        _confirming = true;
+        UpdateStatus();
         try
         {
-            // 使用 CommunityToolkit 的隐式动画
-            var showAnimations = new ImplicitAnimationSet();
-
-            // 从下方滑入动画（Y轴从30到0）
-            // 注意：TranslationAnimation 的 From 和 To 属性可能需要字符串格式
-            var slideAnimation = new TranslationAnimation
+            var dialog = new ContentDialog
             {
-                From = "0,30,0", // 从下方30像素开始（字符串格式：X,Y,Z）
-                To = "0,0,0", // 移动到最终位置
-                Duration = TimeSpan.FromMilliseconds(300),
-                EasingType = EasingType.Cubic,
-                EasingMode = EasingMode.EaseOut
+                XamlRoot = XamlRoot,
+                Title = L(title),
+                Content = L(message),
+                PrimaryButtonText = L("LogsPage_DeleteConfirm"),
+                CloseButtonText = L("LogsPage_Cancel"),
+                DefaultButton = ContentDialogButton.Close
             };
-
-            // 淡入动画
-            var fadeAnimation = new OpacityAnimation
-            {
-                From = 0.0f,
-                To = 1.0f,
-                Duration = TimeSpan.FromMilliseconds(300)
-            };
-
-            showAnimations.Add(slideAnimation);
-            showAnimations.Add(fadeAnimation);
-
-            // 应用动画
-            Implicit.SetShowAnimations(element, showAnimations);
+            return await dialog.ShowAsync() == ContentDialogResult.Primary;
         }
-        catch
+        finally
         {
-            // 动画失败时静默处理
+            _confirming = false;
+            if (!_detached) UpdateStatus();
         }
-    }
-
-    private Color GetLevelColor(int level)
-    {
-        return level switch
-        {
-            0 => Color.FromArgb(255, 128, 128, 128),    // Trace: 灰色
-            1 => Color.FromArgb(255, 0, 191, 255),       // Debug: 青色
-            2 => Color.FromArgb(255, 30, 144, 255),      // Info: 蓝色
-            3 => Color.FromArgb(255, 255, 140, 0),       // Warn: 橙色
-            4 => Color.FromArgb(255, 220, 20, 60),       // Error: 红色
-            5 => Color.FromArgb(255, 139, 0, 0),         // Critical: 深红色
-            _ => Color.FromArgb(255, 128, 128, 128)
-        };
-    }
-
-    // 清空已动画项记录（当清空日志时）
-    private void ClearAnimatedItems()
-    {
-        _animatedItemIds.Clear();
-    }
-
-    private void OnPageLoaded(object sender, RoutedEventArgs e)
-    {
-        // 页面加载时，设置初始滚动状态为底部（显示最新日志）
-        VM.IsScrolledToBottom = true;
-        _userScrolledAway = false; // 初始状态：在底部，未离开
-
-        // 初始化过滤 Flyout（在页面加载完成后）
-        InitializeFilterFlyouts();
-    }
-
-    private void OnScrollViewerLoaded(object sender, RoutedEventArgs e)
-    {
-        // 订阅滚动事件（先移除，避免重复订阅）
-        LogsScrollViewer.ViewChanged -= OnScrollViewChanged;
-        LogsScrollViewer.ViewChanged += OnScrollViewChanged;
-
-        // 首次加载时滚动到底部
-        if (_isFirstLayout && VM.Items.Count > 0)
-        {
-            _isFirstLayout = false;
-            // 延迟一点确保内容已渲染
-            _ = Task.Run(async () =>
-            {
-                await Task.Delay(150);
-                App.MainWindow?.DispatcherQueue.TryEnqueue(() =>
-                {
-                    if (_detached) return;
-                    ScrollToBottom();
-                    // 标记所有初始项已动画（避免初始加载时动画）
-                    foreach (var item in VM.Items)
-                    {
-                        _animatedItemIds.Add(item.Id);
-                    }
-                });
-            });
-        }
-    }
-
-    private void OnTailRequested(object? sender, EventArgs e)
-    {
-        // 新日志追加到底部，只有在用户没有离开底部且开启了自动滚动时才滚动
-        // VM.IsScrolledToBottom 现在只有在用户主动滚动到底部且没有离开时才为 true
-        if (VM.IsScrolledToBottom && !_userScrolledAway && VM.Items.Count > 0)
-        {
-            ScrollToBottom();
-        }
-    }
-
-    private void OnScrollToBottomRequested(object? sender, EventArgs e)
-    {
-        ScrollToBottom();
-    }
-
-    private void ScrollToBottom()
-    {
-        if (LogsScrollViewer == null) return;
-
-        // 滚动到底部（最新日志在底部）
-        if (LogsScrollViewer.ScrollableHeight > 0)
-        {
-            LogsScrollViewer.ChangeView(null, LogsScrollViewer.ScrollableHeight, null, disableAnimation: true);
-        }
-    }
-
-    private void OnLoadOlderLogsRequested(object? sender, LoadOlderLogsEventArgs e)
-    {
-        // 加载更早的日志后，需要保持滚动位置
-        // 由于是文本流，ScrollViewer 会自动保持滚动位置
-        // 这里可以记录当前滚动位置，加载后恢复（如果需要的话）
-    }
-
-    private void OnScrollViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
-    {
-        if (sender is ScrollViewer scrollViewer)
-        {
-            var verticalOffset = scrollViewer.VerticalOffset;
-            var scrollableHeight = scrollViewer.ScrollableHeight;
-            var viewportHeight = scrollViewer.ViewportHeight;
-
-            // 判断滚动方向：向上滚动（离开底部）还是向下滚动（接近底部）
-            // 注意：需要排除首次调用（_lastScrollOffset 为 0 的情况）
-            var scrollingUp = _lastScrollOffset > 0 && verticalOffset < _lastScrollOffset;
-            var scrollingDown = _lastScrollOffset > 0 && verticalOffset > _lastScrollOffset;
-            _lastScrollOffset = verticalOffset;
-
-            // 判断是否在底部（使用更严格的阈值，只有真正在底部才认为在底部）
-            bool isAtBottom;
-            if (scrollableHeight == 0)
-            {
-                // 内容还没渲染完，默认认为在底部（首次加载时）
-                isAtBottom = true;
-                _userScrolledAway = false;
-            }
-            else
-            {
-                // 计算距离底部的距离
-                var distanceFromBottom = scrollableHeight - (verticalOffset + viewportHeight);
-
-                // 如果用户向上滚动（离开底部），立即标记为已离开，不再锁定
-                if (scrollingUp && distanceFromBottom > 0)
-                {
-                    _userScrolledAway = true;
-                    isAtBottom = false;
-                }
-                // 如果用户向下滚动到底部（距离底部 <= 阈值），且之前已离开，现在重新锁定
-                else if (scrollingDown && distanceFromBottom <= ScrollThreshold)
-                {
-                    // 用户主动滚动到底部，重新锁定
-                    _userScrolledAway = false;
-                    isAtBottom = true;
-                }
-                // 如果已经在底部且没有离开过，保持锁定
-                else if (!_userScrolledAway && distanceFromBottom <= ScrollThreshold)
-                {
-                    isAtBottom = true;
-                }
-                // 如果已经离开过底部，即使现在在阈值内，也不锁定（除非用户主动滚动回来）
-                else if (_userScrolledAway)
-                {
-                    isAtBottom = false;
-                }
-                // 其他情况：不在底部
-                else
-                {
-                    isAtBottom = false;
-                }
-            }
-
-            // 更新 ViewModel 的滚动状态
-            VM.IsScrolledToBottom = isAtBottom;
-
-            // 如果滚动接近顶部，触发加载更早的日志
-            if (!_isLoadingOlderLogs && verticalOffset < ScrollThreshold && scrollableHeight > 0)
-            {
-                _isLoadingOlderLogs = true;
-                _ = Task.Run(async () =>
-                {
-                    await VM.LoadOlderLogsAsync();
-                    // 延迟重置标志，避免频繁触发
-                    await Task.Delay(500);
-                    _isLoadingOlderLogs = false;
-                });
-            }
-        }
-    }
-
-    private void OnScrollToBottomClick(object sender, RoutedEventArgs e)
-    {
-        VM.ScrollToBottom();
-    }
-
-    // 注意：列宽调整、表头点击、选择相关的方法已移除，因为文本流显示不需要这些功能
-
-    // 复制功能（复制所有格式化文本）
-    private void OnCopyClick(object sender, RoutedEventArgs e)
-    {
-        if (VM.Items.Count == 0) return;
-
-        // 构建格式化文本
-        var sb = new System.Text.StringBuilder();
-        foreach (var item in VM.Items)
-        {
-            var timeStr = item.TimeStrFull.PadRight(23);
-            var levelStr = item.LevelName.PadRight(8);
-            var componentStr = (item.Component ?? "").PadRight(12);
-            var categoryStr = (item.CategoryDisplay ?? "").PadRight(20);
-            var messageStr = item.DisplayMessage ?? "";
-            var exceptionStr = !string.IsNullOrEmpty(item.Exception) ? $"{"LogsPage_ExceptionPrefix".GetLocalized()}{item.Exception}" : "";
-
-            sb.AppendLine($"{timeStr} {levelStr} {componentStr} {categoryStr} {messageStr}{exceptionStr}");
-        }
-
-        // 复制到剪贴板
-        var dataPackage = new DataPackage();
-        dataPackage.SetText(sb.ToString());
-        Clipboard.SetContent(dataPackage);
     }
 }

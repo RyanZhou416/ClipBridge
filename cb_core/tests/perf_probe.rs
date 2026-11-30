@@ -12,6 +12,24 @@
 //! - 每个操作先 warmup 再采 N 个样本，输出 n / mean / p50 / p95 / p99 / max；
 //! - 时间统一用 `Instant`（墙钟），只在“空闲 CPU”一项读取进程级 CPU 时间；
 //! - 数字是 release 构建下的本机观测值，不是跨机器基准，别写进 CI 断言。
+//!
+//! # 测量方法学（P6：性能改动必须按它取证）
+//!
+//! 1) **“改前 N 轮 / 改后 N 轮”会骗人**：同一份代码隔一段时间能测出 ±8% 的 p50
+//!    漂移（t4 曾因此把“`apply·db` 降 31%”误判成“total 净收益 0”）。
+//! 2) **正确做法：存两份 release 二进制 + 同会话交错跑。**
+//!    - `cargo test --release -p cb_core --test perf_probe --no-run` 会产出测试
+//!      harness（`target/release/deps/perf_probe-<hash>.exe`）；改代码**前后各存
+//!      一份**（例如 `target/h1_ab/before.exe` / `after.exe`，并记录 sha256）；
+//!    - 两个二进制**交替**跑同一探针（A B A B …，各 ≥4 轮），**逐轮**比较，
+//!      每个字段取“轮间中位数”；
+//!    - 留证日志：`target/h1_ab/ab_{before,after}_{1..4}.log`。
+//! 3) **判据优先用 p50，mean 只作参考**：偶发的进程级停顿会把 mean 拉偏，它们
+//!    只值一行 `max`。
+//! 4) **先确认行标签对应的函数**：`list_history` 是单条 JOIN 的
+//!    `list_history_metas_paged`（本来就没有 N+1），`list_history_page` 才是逐行
+//!    取 meta 的分页入口（H1 去 N+1 的对象）。两条路径各自有行，别对着错误的
+//!    行做前后对比。
 
 use std::fs;
 use std::path::Path;
@@ -249,14 +267,62 @@ fn seed_meta(i: usize, created_ts_ms: i64) -> ItemMeta {
 /// 不把 1000 次 ingest 的 CAS/GC 成本混进 list_history。
 fn seed_history(core: &Core, start: usize, count: usize, base_ts: i64) {
 	let now = now_ms();
-	let mut store = core.inner.store.lock().expect("store lock");
+	// t19：写连接只在 `cb-store` 线程里；批量造行经命令面一次进入写线程。
+	core.probe_store_write(move |store| {
+		for i in start..start + count {
+			let meta = seed_meta(i, base_ts + i as i64);
+			store.insert_meta_and_history(ACCOUNT_UID, &meta, now)?;
+		}
+		Ok(())
+	})
+	.expect("seed history insert");
+}
 
-	for i in start..start + count {
-		let meta = seed_meta(i, base_ts + i as i64);
-		store
-			.insert_meta_and_history(ACCOUNT_UID, &meta, now)
-			.expect("seed history insert");
-	}
+/// H1 探针：`list_history_page` 的三条方向各一行（首拉倒序 / `before_seq` 浏览 /
+/// `after_seq` 增量），`limit=100` 取满一页。
+///
+/// 这条路径才是“每页逐行 `query_item_meta_by_id`”的 N+1 现场；`list_history` 那两行
+/// 走的是 `list_history_metas_paged`（本来就是一条 JOIN），因此不受 H1 影响、留作对照。
+fn sample_history_page_rows(rows: &mut Vec<(String, Stats)>, core: &Core, seeded_rows: usize) {
+	let first = core
+		.list_history_page(None, None, 100)
+		.expect("page first pull");
+	// 100 行时首拉就是最旧一页（`prev_seq = null`）：给一个上界游标，让浏览 SQL 的
+	// `history_id < ?` 分支仍然被测量到，且仍是满页 100 行。
+	let browse_cursor = Some(first["prev_seq"].as_i64().unwrap_or(i64::MAX));
+	let watermark = first["next_seq"].as_i64().expect("next_seq");
+	// `after_seq = Some(0)` 会被归一化回首拉；100 行时取 1（99 条变更），1000 行时
+	// 取 900（满页 100 条）。
+	let after = (watermark - 100).max(1);
+	let suffix = format!("{seeded_rows} rows");
+	println!(
+		"[perf]   list_history_page cursors @ {suffix}: watermark={watermark} browse_cursor={browse_cursor:?} after_seq={after}"
+	);
+
+	rows.push((
+		format!("list_history_page first pull limit=100 @ {suffix}"),
+		sample_us(HISTORY_SAMPLES, 20, || {
+			std::hint::black_box(core.list_history_page(None, None, 100).expect("page"));
+		}),
+	));
+	rows.push((
+		format!("list_history_page browse limit=100 @ {suffix}"),
+		sample_us(HISTORY_SAMPLES, 20, || {
+			std::hint::black_box(
+				core.list_history_page(None, browse_cursor, 100)
+					.expect("page"),
+			);
+		}),
+	));
+	rows.push((
+		format!("list_history_page incremental limit=100 @ {suffix}"),
+		sample_us(HISTORY_SAMPLES, 20, || {
+			std::hint::black_box(
+				core.list_history_page(Some(after), None, 100)
+					.expect("page"),
+			);
+		}),
+	));
 }
 
 fn ingest_stats(
@@ -266,7 +332,7 @@ fn ingest_stats(
 	n: usize,
 ) -> Stats {
 	for _ in 0..warmup {
-		core.ingest_local_copy(snaps.next().expect("warmup snapshot"))
+		core.ingest_local_copy_blocking(snaps.next().expect("warmup snapshot"))
 			.expect("warmup ingest");
 	}
 
@@ -274,7 +340,7 @@ fn ingest_stats(
 	for _ in 0..n {
 		let started = Instant::now();
 		let meta = core
-			.ingest_local_copy(snaps.next().expect("snapshot"))
+			.ingest_local_copy_blocking(snaps.next().expect("snapshot"))
 			.expect("ingest");
 		samples.push(started.elapsed().as_nanos() as f64 / 1_000.0);
 		// 防止结果被完全忽略；读一下字段即可，成本可忽略。
@@ -548,6 +614,9 @@ fn perf_probe() {
 	));
 	assert!(history_checksum > 0, "list_history returned no rows");
 
+	// H1 对照行：同规模的 `list_history_page` 三条方向（N+1 现场）。
+	sample_history_page_rows(&mut rows, &main_core, HISTORY_BASELINE_ROWS);
+
 	// ------------------------------------------------------------------
 	// 4) get_item_meta：主键直查（O(1)），N=100。
 	// ------------------------------------------------------------------
@@ -576,9 +645,10 @@ fn perf_probe() {
 	// ------------------------------------------------------------------
 	// 5) ingest 三种尺寸：120 B 文本 / 64 KiB 文本 / 256 KiB base64 图片。
 	// 输入的 JSON 解析在计时外完成（真实 FFI 入口也是先 parse 再调 ingest）；
-	// ingest 计时包含：plan、SQLite 事务、CAS 写入/去重、事件 emit，
-	// 以及 ingest_local_copy 内部 `run_gc("AfterIngest")` 的账实核算
-	// （历史计数 + CAS 目录遍历）。这就是当前公开 API 的真实成本。
+	// ingest 计时包含：plan、SQLite 事务、CAS 写入/去重、事件 emit，以及
+	// ingest_local_copy 末尾那个**按时间节流**的 `run_gc("AfterIngest")`
+	// （默认 1 s 最多一次；`CB_GC_AFTER_INGEST_MIN_INTERVAL_MS=0` 可回到
+	// “每次摄入都跑”的旧行为，用于同二进制 A/B 对照）。这就是当前公开 API 的真实成本。
 	// ------------------------------------------------------------------
 	println!("[perf] 5/9 ingest: text 120 B / text 64 KiB / image 256 KiB(b64)");
 
@@ -639,11 +709,7 @@ fn perf_probe() {
 	// ------------------------------------------------------------------
 	let rows_before_pad = usize::try_from(
 		main_core
-			.inner
-			.store
-			.lock()
-			.expect("store lock")
-			.history_count_for_account(ACCOUNT_UID)
+			.probe_store_write(|store| store.history_count_for_account(ACCOUNT_UID))
 			.expect("history count"),
 	)
 	.expect("history count fits usize");
@@ -651,11 +717,7 @@ fn perf_probe() {
 	seed_history(&main_core, HISTORY_BASELINE_ROWS, pad, seed_base_ts);
 
 	let rows_after_pad = main_core
-		.inner
-		.store
-		.lock()
-		.expect("store lock")
-		.history_count_for_account(ACCOUNT_UID)
+		.probe_store_write(|store| store.history_count_for_account(ACCOUNT_UID))
 		.expect("history count");
 	assert_eq!(
 		usize::try_from(rows_after_pad).expect("row count"),
@@ -680,6 +742,9 @@ fn perf_probe() {
 		history_1000_checksum > 0,
 		"list_history 1000 rows returned no rows"
 	);
+
+	// H1 对照行：1000 行规模下的 `list_history_page` 三条方向（N+1 现场）。
+	sample_history_page_rows(&mut rows, &main_core, HISTORY_TARGET_ROWS);
 
 	// ------------------------------------------------------------------
 	// 7) CAS：1 MiB 写入 / 读回，各 N=10；外加 run_gc 维护成本。
@@ -707,11 +772,14 @@ fn perf_probe() {
 		let data = cas_payload(i, CAS_BLOB_BYTES);
 
 		let started = Instant::now();
-		let sha = main_core.inner.cas.put_blob(&data).expect("cas put_blob");
+		let sha = main_core.probe_cas().put_blob(&data).expect("cas put_blob");
 		let write_us = started.elapsed().as_nanos() as f64 / 1_000.0;
 
 		let started = Instant::now();
-		let path = main_core.inner.cas.blob_path(&sha).expect("cas blob_path");
+		let path = main_core
+			.probe_cas()
+			.blob_path(&sha)
+			.expect("cas blob_path");
 		let got = fs::read(path.as_path()).expect("cas read blob");
 		let read_us = started.elapsed().as_nanos() as f64 / 1_000.0;
 
@@ -830,10 +898,14 @@ fn perf_probe() {
 	);
 	println!("[perf] caveats:");
 	println!("[perf]   - ingest includes plan + SQLite tx + CAS write/dedup + emit + run_gc(AfterIngest)");
+	println!("[perf]   - AfterIngest GC is time-throttled (CB_GC_AFTER_INGEST_MIN_INTERVAL_MS, 1000 ms default; 0 = every ingest)");
 	println!("[perf]   - run_gc row quantifies that maintenance walk; subtract it to read the payload-only cost");
 	println!("[perf]   - init includes logs.db/core.db open, schema check, dirs, startup reconcile/GC; no cert/net");
 	println!(
 		"[perf]   - list_history rows are seeded via store API (no CAS), so it isolates query cost"
+	);
+	println!(
+		"[perf]   - list_history (metas_paged, one JOIN) and list_history_page (per-page meta, H1) are different read paths; compare like with like"
 	);
 	println!("[perf]   - CAS writes use distinct payloads per sample (dedup would otherwise turn writes into no-ops)");
 	println!("[perf]   - idle CPU is process-wide CPU time over a 5 s window after a 1 s settle");

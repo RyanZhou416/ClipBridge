@@ -67,7 +67,7 @@ internal static class WindowExtensions
     }
 
     /// <summary>
-    /// 标题栏拖动 / 边框缩放期间临时关掉窗口的背景材料（Mica），松手后恢复原样。
+    /// 仅在确认移动窗口后临时关掉背景材料（Mica），松手后恢复原样。边框缩放走原生实时布局。
     ///
     /// 因果链：Mica 不是应用自己绘制的像素，而是由 DWM（桌面合成器）直接作用在窗口目标上的背景材料。
     /// 窗口静止时这块合成结果可以缓存；一旦窗口正在移动/缩放，窗口目标每帧都在变，DWM 就必须
@@ -84,9 +84,9 @@ internal static class WindowExtensions
     /// UI 线程只有 0.39ms/帧，p50 6.25ms（160Hz 满帧）、p99 7.12ms，只有 1 帧超过 12.5ms，
     /// DWM GPU 3D 占用 2.81%（≈空闲）—— 缩放路径本来就不慢，DWM 不需要为它逐帧重合成
     /// 整窗 Mica。继续在缩放期间挂“回退色填充 + DWMSBT_NONE”，只会让用户付出一整段手势的
-    /// 可见外观偏差，却换不到任何性能收益。所以本类在 WM_ENTERSIZEMOVE 仍按移动处理
-    /// （无法预知用户会拖标题栏还是拉边框），一旦在手势中检测到客户区尺寸变化（=缩放），
-    /// 就整段退场并 100% 还原外观（见 <see cref="BailOutOfGestureIfResized"/>）。
+    /// 可见外观偏差，却换不到任何性能收益。WM_ENTERSIZEMOVE 不区分移动与缩放，因此只登记
+    /// 新手势，等首个 WM_MOVING 才启用优化；WM_SIZING 从一开始就不使用快照或背景切换。
+    /// 已确认移动后若客户区因 DPI / Snap 等改变，仍走 <see cref="BailOutOfGestureIfResized"/>。
     ///
     /// 机制：复用 <see cref="SetMinimumSize"/> 已经使用的 comctl32 SetWindowSubclass（不同的
     /// uIdSubclass），不替换窗口过程、也不需要自己向原 WndProc 转发；同一 HWND 上的多个子类化
@@ -293,6 +293,9 @@ internal static class WindowExtensions
     /// <summary>用户开始拖动窗口 / 缩放窗口（进入 user32 的移动-缩放模态循环）。</summary>
     private const uint WM_ENTERSIZEMOVE = 0x0231;
 
+    private const uint WM_MOVING = 0x0216;
+    private const uint WM_SIZING = 0x0214;
+
     /// <summary>移动-缩放循环结束：松手、Esc 取消、Aero Snap 结束都会发这条消息。</summary>
     private const uint WM_EXITSIZEMOVE = 0x0232;
 
@@ -445,6 +448,8 @@ internal static class WindowExtensions
     /// <summary>本段手势是否已经尝试过缩放退场（无论成败），避免后续 WM_SIZE 反复恢复/切换。</summary>
     private static bool _resizeBailoutAttempted;
 
+    private static WindowMoveGesture _moveSizeGesture;
+
     /// <summary>
     /// 进入手势时记下的客户区尺寸（物理像素）。快照路径可以拿快照尺寸比对；
     /// CB_NO_DRAG_SNAPSHOT / CB_DRAG_FILL_ONLY 没有快照，必须靠它区分“纯移动”和“缩放”。
@@ -485,19 +490,35 @@ internal static class WindowExtensions
         switch (msg)
         {
             case WM_ENTERSIZEMOVE:
-                if (_forcedSnapshotActive)
+                if (!_forcedSnapshotActive && _moveSizeGesture.Enter())
                 {
-                    // CB_FORCE_DRAG_SNAPSHOT：已经固定在快照状态，真实拖动也保持不动。
-                    break;
+                    _gestureUnmanaged = false;
+                    _resizeBailoutAttempted = false;
                 }
 
-                // 新手势：上一次“缩放退场”留下的标记必须清干净，保证重新抓快照/铺填充。
-                _gestureUnmanaged = false;
-                _resizeBailoutAttempted = false;
-                SuspendBackdropForDrag(dwRefData);
+                break;
+
+            case WM_MOVING:
+                if (!_forcedSnapshotActive && !_gestureUnmanaged && _moveSizeGesture.TryStartMoving())
+                {
+                    SuspendBackdropForDrag(dwRefData);
+                }
+
+                break;
+
+            case WM_SIZING:
+                _moveSizeGesture.OnSizing();
+                if (!_forcedSnapshotActive && !_backdropSuspended && DragSnapshot.IsShowing)
+                {
+                    // A previous move's deferred cleanup may not have run yet.
+                    // Its backdrop is already restored; don't stretch its bitmap.
+                    DragSnapshot.HideNow();
+                }
+
                 break;
 
             case WM_EXITSIZEMOVE:
+                _moveSizeGesture.Exit();
                 if (_forcedSnapshotActive)
                 {
                     // 强制快照状态要一直保持到进程退出，不因一次真实拖动而恢复 Mica。
@@ -535,6 +556,7 @@ internal static class WindowExtensions
                 break;
 
             case WM_CLOSE:
+                _moveSizeGesture.Exit();
                 // 拖拽过程中关闭窗口（例如 Alt+F4）：窗口会被隐藏而不是销毁，必须先装回背景，
                 // 否则下一次显示窗口时会永久缺 Mica。非拖拽期间是无操作。
                 if (_forcedSnapshotActive)
@@ -552,6 +574,7 @@ internal static class WindowExtensions
                 break;
 
             case WM_NCDESTROY:
+                _moveSizeGesture.Exit();
                 // 窗口真的销毁了：没有可恢复的目标，只清掉托管状态，
                 // 避免同进程内重建窗口时沿用上一次残留的“已挂起”/填充记录。
                 ResetDragBackdropState();
@@ -577,7 +600,7 @@ internal static class WindowExtensions
     {
         if (_backdropSuspended)
         {
-            // 嵌套/重复的 WM_ENTERSIZEMOVE：保留第一次保存的状态，绝不能覆盖。
+            // 背景已经挂起：保留第一次保存的状态，绝不能覆盖。
             return;
         }
 

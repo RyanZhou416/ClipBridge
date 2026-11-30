@@ -1,33 +1,173 @@
-//! 全部 `#[no_mangle] pub extern "C" fn cb_*` 定义，**只写一次**。
+//! 全部 `#[no_mangle] pub extern "C" fn cb_*` 定义，**只写一次**（§4.8.7 的 35 符号）。
 //!
 //! 三个平台 cdylib（Windows / macOS / Android）都通过
-//! `pub use cb_core_ffi::exports::*;` 复用这份完整表面，因此不存在
-//! feature flag 或平台子集：34 个函数在三个平台上完全一致。
+//! `pub use cb_core_ffi::exports::*;` 复用这份完整表面，因此不存在 feature flag 或
+//! 平台子集：35 个符号在三个平台上完全一致，且与 `platforms/*/include/clipbridge_core.h`
+//! 逐条对应（头文件是本文件的规范投影，改签名必须同时改头文件）。
 //!
-//! 行为参考实现是 Windows 旧版 `lib.rs`：JSON envelope、
-//! `{"ok":true,"data":{"handle":N}}`、`CORE_BUSY` / `CORE_SHUTDOWN`、
-//! 幂等 `cb_shutdown`（不 `Box::from_raw`）、每个入口 `catch_unwind`、
-//! `cb_logs_*` 的 `i32` + 出参约定，以及 `InitConfigDto.disable_network`
-//! → `CoreConfig.disable_network`，全部逐字保留。
+//! # 三类入口（§4.5.1 / §4.8.2）
+//!
+//! | 类 | 语义 | 本文件内的入口 |
+//! |---|---|---|
+//! | 生命周期 | 版本 / 初始化 / 关闭 / 释放字符串 | [`cb_get_ffi_version`] [`cb_init`] [`cb_shutdown`] [`cb_free_string`] |
+//! | 命令 | 校验参数 → 投递 → **立即返回**，业务结果走事件 | [`cb_ingest_local_copy`] [`cb_ensure_content_cached`] [`cb_cancel_transfer`] [`cb_delete_item_local`] [`cb_delete_item_global`] [`cb_set_peer_policy`] [`cb_clear_peer_fingerprint`] [`cb_clear_local_cert`] [`cb_clear_cache`] [`cb_run_gc`] |
+//! | 查询 | 有界同步（`QUERY_DEADLINE`，默认 2s），支持 `after_seq` 增量 | [`cb_list_history`] [`cb_get_item_meta`] [`cb_list_peers`] [`cb_get_status`] [`cb_query_cache_stats`] [`cb_query_net_stats`] [`cb_query_activity_stats`] |
+//! | 日志 | 唯一的 `int` 返回 + 出参风格（需同时回传行数 / 新 ID） | [`cb_logs_write`] 等 9 个 |
+//! | 维护 / 导出 | 备份、清库 | [`cb_export_backup`] [`cb_clear_core_db`] [`cb_clear_logs_db`] |
+//! | 废弃保留 | 符号保留、语义为空操作 | [`cb_plan_local_ingest`] [`cb_clear_stats_db`] |
+//!
+//! # 本地摄入（§4.5.1：命令入口 + 异步管道）
+//!
+//! [`cb_ingest_local_copy`] 是**投递式命令**，入口层只做三件事：
+//! 硬上限预检（`CONTENT_TOO_LARGE` 直接同步失败、**不投递**、因而没有结算事件）→
+//! 在边界生成 `request_id` → 投递给 Core 的 CPU 槽位，然后立即返回
+//! `{"request_id":"<uuid>"}`。sha256 / 落库 / CAS / 广播 / 隐式 GC 全在 Core 的
+//! ingest 管道内完成，调用线程（FFI / 壳线程）绝不做哈希、绝不等落库。
+//!
+//! 业务结果走事件：`ITEM_META_ADDED{origin:"local"}`（`policy.request_id` 与命令
+//! 返回值是同一条 id，外壳不必用事件顺序推断因果）或
+//! `INGEST_REJECTED{request_id,code,message}`。
+//!
+//! # 句柄
+//!
+//! 所有入口的 `cb_handle` 都是 §4.8.4 的**世代索引**（`(index << 32) | generation`），
+//! 不是指针：空值 / 失效 / 已关闭统一由 [`enter`] 检查并返回 `CORE_SHUTTING_DOWN`，
+//! 不存在 `Box::from_raw`，也不需要壳侧串行化调用（同一句柄可多线程并发）。
+//!
+//! # 分页查询（§4.5.4 / §4.5.6）
+//!
+//! `cb_list_history` 是**双向 keyset**：`after_seq` 向前增量（升序）、`before_seq`
+//! 向后浏览（倒序）、两者都不给 = 首拉（倒序）；两个游标互斥，一次只能给一个方向。
+//! 两个游标**不同源**（CF2）：`after_seq` 是 `change_seq` 变更序（扫 append-only 的
+//! `history_changes`，所以删除/保留策略淘汰也能被增量发现），`before_seq` 是
+//! `history_id` 展示序；数值可能重合但语义不同，不可混用。
+//! 三个方向都走**同一个** `Core::list_history_page(after_seq, before_seq, limit)`
+//! （`cb_core` 侧 t30 + A4 交付），不存在“首拉一套、增量另一套”的分叉；原来的占位
+//! 失败路径（非 0 `after_seq` → `PROTOCOL_MISMATCH`）已删除。
+//!
+//! `cb_list_peers` 的 `after_seq` 走 `Core::list_peers_page(after_seq)`（内存投影，
+//! 零往返），`None` / `Some(0)` 的首拉与增量同样共用一个入口。
+//!
+//! `cb_clear_core_db` 由 `Core::clear_core_db()` 接通（t31）。
 
-use anyhow::Context;
 use cb_core::api::{Core, CoreEventSink};
-use std::ffi::CString;
 use std::os::raw::{c_char, c_void};
 use std::panic::{self, AssertUnwindSafe};
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-pub use crate::handle::cb_handle;
+pub use crate::handle::{cb_handle, OnEventFn, CB_HANDLE_INVALID};
 
 use crate::envelope::{ffi_out_i64, ffi_out_json, ffi_result, ffi_status, ok_json};
-use crate::handle::{enter, shutdown, FfiSink};
+use crate::errors::{ingest_error_to_ffi, FfiCode, FfiError};
+use crate::handle::{enter, register, shutdown, FfiSink};
 use crate::marshal::{
 	cstr_to_str, parse_cfg, parse_item_id, parse_snapshot, ActivityStatsQueryDto,
 	CacheStatsQueryDto, ClearFingerprintDto, EnsureContentDto, HistoryQueryDto, NetStatsQueryDto,
 	PeerPolicyDto, ShareMode,
 };
 
-/// 释放由本库分配的 C 字符串；空指针安全，调用后指针不得再次使用。
+/// FFI ABI major（与头文件 `CB_FFI_ABI_MAJOR` 一致；不同即不兼容）。
+pub const CB_FFI_ABI_MAJOR: u32 = 1;
+
+/// FFI ABI minor（向后兼容的增量；与头文件 `CB_FFI_ABI_MINOR` 一致）。
+pub const CB_FFI_ABI_MINOR: u32 = 0;
+
+// ============================================================================
+// 生命周期（4 个符号）
+// ============================================================================
+
+/// 获取 FFI ABI 版本，用于壳侧兼容性检查（纯本地，常数时间）。
+#[no_mangle]
+pub extern "C" fn cb_get_ffi_version(major: *mut u32, minor: *mut u32) {
+	let _ = panic::catch_unwind(AssertUnwindSafe(|| {
+		// SAFETY: 头文件契约要求出参是可写的 `uint32_t*`（允许传 NULL）。
+		unsafe {
+			if !major.is_null() {
+				*major = CB_FFI_ABI_MAJOR;
+			}
+			if !minor.is_null() {
+				*minor = CB_FFI_ABI_MINOR;
+			}
+		}
+	}));
+}
+
+/// 初始化核心并返回世代句柄（§4.8.1 / §4.8.4）。
+///
+/// 成功：`{"ok":true,"data":{"handle":"<u64 十进制字符串>","instance_id":"<uuid>","event_seq":<u64>}}`
+/// - `handle` 是**不透明整数**（`u64` 超出 JSON 安全整数范围，故用十进制字符串），
+///   外壳必须按无符号 64 位解析，不得解引用、不得持久化、不得跨进程传递；
+/// - `instance_id` 标识“这一次 Core 实例”，每次 `cb_init` 都不同；外壳持久化上次值，
+///   不一致就丢弃本地投影并全量重查（替代旧外壳手写的 `_coreLifecycleEpoch`）；
+/// - `event_seq` 是本行返回时刻的事件水位（正常 init 不产生事件，因此通常是 0）。
+///
+/// 失败：`INVALID_MESSAGE`（cfg_json 语法/字段错）或 `INTERNAL_ERROR`（路径/DB 不可用）。
+/// `INTERNAL_ERROR.message` 形如
+/// `core init failed at step \`store.open\`: ...; rollback: init-rollback.store-host, ...`
+/// （H3：`Core::try_init` 在返回前已逆序回滚已建立的执行体，外壳修好权限后可直接重试）。
+#[no_mangle]
+pub extern "C" fn cb_init(
+	cfg_json: *const c_char,
+	on_event: OnEventFn,
+	user_data: *mut c_void,
+) -> *const c_char {
+	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
+		let cfg_s = cstr_to_str(cfg_json)?;
+		let cfg = parse_cfg(cfg_s)?;
+
+		// 事件水位与句柄共享同一计数器（见 `FfiSink::emit`）。
+		let event_seq = Arc::new(AtomicU64::new(0));
+		let sink: Arc<dyn CoreEventSink> = Arc::new(FfiSink {
+			cb: on_event,
+			user: user_data,
+			event_seq: Arc::clone(&event_seq),
+		});
+		// H3：走可失败入口。`InitError` 不新增错误码，按 §4.7.1 投影成
+		// `INTERNAL_ERROR`（`ffi_result` 的 fallback），`step` / 回滚摘要只进 message。
+		let core = Core::try_init(cfg, sink).map_err(|error| anyhow::anyhow!("{error}"))?;
+
+		let (handle, instance_id) = register(core, Arc::clone(&event_seq))?;
+		// init 期间 Core 可能已经发过事件（例如 CORE_PHASE），所以这里报告真实水位
+		// 而不是写死 0：外壳用它作为“已见事件”的起点，宁大勿小。
+		let event_seq_now = event_seq.load(Ordering::Acquire);
+
+		Ok(ok_json(serde_json::json!({
+			"handle": handle.to_string(),
+			"instance_id": instance_id,
+			"event_seq": event_seq_now,
+		})))
+	}));
+
+	ffi_result(FfiCode::InternalError, run)
+}
+
+/// 关闭句柄：**幂等**（§4.8.4 规则 4）。
+///
+/// 第一次真正执行关闭并释放槽位（`generation += 1`，所有旧句柄随之失效），
+/// 之后任何调用（含空句柄 `CB_HANDLE_INVALID`）同样返回成功空 envelope：
+/// `{"ok":true,"data":{}}`。返回后不再有任何事件回调（§4.5.2）。
+///
+/// **有界同步**（§4.8.6 / t44）：返回前串完六阶段关闭（每阶段有 deadline）并等
+/// 事件泵 `Quiet`，最坏耗时小于 `sum(阶段 deadline) + Quiet`（典型 < 2 s）。
+/// 它不保证“立即返回”，但保证“一定返回”——外壳若不想阻塞自己的线程，请在
+/// 后台线程调用；不要把它当成投递式关闭。
+#[no_mangle]
+pub extern "C" fn cb_shutdown(h: cb_handle) -> *const c_char {
+	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
+		// 无效/失效/已释放的句柄返回 `false`，按幂等语义仍算成功。
+		let _transitioned = shutdown(h);
+		Ok(ok_json(serde_json::json!({})))
+	}));
+
+	ffi_result(FfiCode::InternalError, run)
+}
+
+/// 释放由本库分配的 C 字符串（纯本地）。
+///
+/// 只接受本库 `cb_*` 返回值或 `out_json` 出参；空指针安全；调用后指针不得再次使用。
+/// 禁止用 `free()` / `CoTaskMemFree()` 释放（见 §4.8.3）。
 #[no_mangle]
 pub extern "C" fn cb_free_string(s: *const c_char) {
 	// 释放本身不应 panic；万一 panic（例如指针异常触发的 drop），也不能让它越过 C ABI。
@@ -35,325 +175,454 @@ pub extern "C" fn cb_free_string(s: *const c_char) {
 		if s.is_null() {
 			return;
 		}
+		// SAFETY: 契约要求 `s` 来自本库的 `CString::into_raw`，且只释放一次。
 		unsafe {
-			drop(CString::from_raw(s as *mut c_char));
+			drop(std::ffi::CString::from_raw(s as *mut c_char));
 		}
 	}));
 }
 
-/// 初始化核心并返回句柄。
+// ============================================================================
+// 命令（10 个符号）：校验参数 → 投递 → 立即返回，业务结果走事件（§4.5.1）
+// ============================================================================
+
+/// 命令：本机复制（**投递后立即返回**，业务结果走事件）。
 ///
-/// 成功：`{"ok":true,"data":{"handle":<usize>}}`；
-/// 失败：JSON 错误 envelope（默认错误码 `INIT_FAILED`）。
-#[no_mangle]
-pub extern "C" fn cb_init(
-	cfg_json: *const c_char,
-	on_event: crate::handle::OnEventFn,
-	user_data: *mut c_void,
-) -> *const c_char {
-	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
-		let cfg_s = cstr_to_str(cfg_json)?;
-		let cfg = parse_cfg(cfg_s)?;
-
-		let sink: Arc<dyn CoreEventSink> = Arc::new(FfiSink {
-			cb: on_event,
-			user: user_data,
-		});
-		let core = Core::init(cfg, sink);
-
-		let h = Box::new(cb_handle::new(core));
-		let handle_ptr = Box::into_raw(h) as usize;
-
-		Ok(ok_json(serde_json::json!({ "handle": handle_ptr })))
-	}));
-
-	ffi_result("INIT_FAILED", run)
-}
-
-/// 关闭句柄：幂等，重复调用返回成功 envelope。
+/// 成功：`{"ok":true,"data":{"request_id":"<uuid>"}}`。入口层转发给
+/// [`Core::submit_local_ingest`]，它只做硬上限预检、在边界生成 `request_id`、
+/// 把作业投递到 Core 的 CPU 槽位，然后立刻返回：`sha256` / 落库 / CAS / 广播 /
+/// 隐式 GC 全部在 Core 的 ingest 管道内完成，**调用线程绝不算哈希、绝不等落库**。
 ///
-/// 句柄盒故意泄漏（有界泄漏），换取向安全：shutdown 之后所有入口返回
-/// `CORE_SHUTDOWN`，不会 use-after-free / double-free。
-#[no_mangle]
-pub extern "C" fn cb_shutdown(h: *mut cb_handle) -> *const c_char {
-	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
-		shutdown(h)?;
-		Ok(ok_json(serde_json::json!({})))
-	}));
-
-	ffi_result("SHUTDOWN_FAILED", run)
-}
-
-#[no_mangle]
-pub extern "C" fn cb_plan_local_ingest(
-	h: *mut cb_handle,
-	snapshot_json: *const c_char,
-) -> *const c_char {
-	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
-		let _guard = enter(h)?;
-		let snap_s = cstr_to_str(snapshot_json)?;
-		let (snap, share_mode) = parse_snapshot(snap_s)?;
-
-		let force = matches!(share_mode, ShareMode::Force);
-
-		let hh = unsafe { &mut *h };
-		let r = hh.core_mut()?.plan_local_ingest_result(&snap, force)?;
-		Ok(ok_json(serde_json::json!({
-				"plan": {
-				"meta": r.meta,
-				"needs_user_confirm": r.needs_user_confirm,
-				"strategy": r.strategy
-			}
-		})))
-	}));
-
-	ffi_result("PLAN_FAILED", run)
-}
-
+/// 业务结果走事件（§4.5.1 / §4.5.6）：
+/// - 成功：`ITEM_META_ADDED{origin:"local"}`，`policy.request_id` 与本次返回的
+///   `request_id` 是同一条 id；
+/// - 失败：`INGEST_REJECTED{request_id,code,message}`（`code` 是 §4.7.1 的稳定码）。
+///
+/// 硬上限（`CONTENT_TOO_LARGE`）是**入口层同步失败**（§4.8.6 A）：此时命令**不投递**，
+/// 因此没有任何结算事件，错误 envelope 里也没有 `request_id`；`error.code` 是
+/// §4.7.1 的 `CONTENT_TOO_LARGE`（由 `ingest_error_to_ffi` 把 Core 的稳定码投影到
+/// C ABI 码表，其余错误码的映射不变）。
 #[no_mangle]
 pub extern "C" fn cb_ingest_local_copy(
-	h: *mut cb_handle,
+	h: cb_handle,
 	snapshot_json: *const c_char,
 ) -> *const c_char {
 	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
-		let _guard = enter(h)?;
+		let entry = enter(h)?;
 		let snap_s = cstr_to_str(snapshot_json)?;
 		let (snap, share_mode) = parse_snapshot(snap_s)?;
 
 		let force = matches!(share_mode, ShareMode::Force);
 
-		let hh = unsafe { &mut *h };
-		let meta = hh.core_mut()?.ingest_local_copy_with_force(snap, force)?;
-		Ok(ok_json(serde_json::json!({ "meta": meta })))
+		// 命令语义：Core 只做硬上限预检 + 边界生成 id + 投递，随即返回。
+		// 失败时把 Core 的稳定码投影到 C ABI 码表；未覆盖的码原样透传
+		// （`ffi_result` 的既有兜底不变）。
+		let request_id = entry
+			.core()
+			.submit_local_ingest(snap, force)
+			.map_err(ingest_error_to_ffi)?;
+		Ok(ok_json(serde_json::json!({ "request_id": request_id })))
 	}));
 
-	ffi_result("INGEST_FAILED", run)
+	ffi_result(FfiCode::InternalError, run)
 }
 
-/// 获取当前在线设备列表。
+/// 命令：请求正文落地（Lazy Fetch）。
 ///
-/// 返回格式：`{"ok":true,"data":[{"device_id":"...","is_online":true,...}]}`
+/// `transfer_id` 在边界生成并立即返回；结果走 `CONTENT_CACHED` /
+/// `TRANSFER_FAILED` / `TRANSFER_CANCELLED` 事件。
 #[no_mangle]
-pub extern "C" fn cb_list_peers(h: *mut cb_handle) -> *const c_char {
+pub extern "C" fn cb_ensure_content_cached(h: cb_handle, req_json: *const c_char) -> *const c_char {
 	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
-		let _guard = enter(h)?;
-		let hh = unsafe { &mut *h };
-
-		let peers = hh.core_mut()?.list_peers()?;
-
-		Ok(ok_json(serde_json::json!(peers)))
-	}));
-
-	ffi_result("LIST_PEERS_FAILED", run)
-}
-
-/// 获取核心状态。
-///
-/// 返回格式：`{"ok":true,"data":{"status":"Running","device_id":"...",...}}`
-#[no_mangle]
-pub extern "C" fn cb_get_status(h: *mut cb_handle) -> *const c_char {
-	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
-		let _guard = enter(h)?;
-		let hh = unsafe { &mut *h };
-
-		let status = hh.core_mut()?.get_status()?;
-
-		Ok(ok_json(status))
-	}));
-
-	ffi_result("GET_STATUS_FAILED", run)
-}
-
-/// 设置单个设备的共享策略。
-///
-/// 入参格式：`{"peer_id":"device_uuid","share_to_peer":true,"accept_from_peer":false}`
-#[no_mangle]
-pub extern "C" fn cb_set_peer_policy(
-	h: *mut cb_handle,
-	policy_json: *const c_char,
-) -> *const c_char {
-	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
-		let _guard = enter(h)?;
-		let hh = unsafe { &mut *h };
-		let policy_str = cstr_to_str(policy_json)?;
-
-		let req: PeerPolicyDto = serde_json::from_str(policy_str)?;
-		hh.core_mut()?
-			.set_peer_policy(&req.peer_id, req.share_to_peer, req.accept_from_peer)?;
-
-		Ok(ok_json(serde_json::json!({ "ok": true })))
-	}));
-
-	ffi_result("SET_PEER_POLICY_FAILED", run)
-}
-
-/// 清除设备指纹（用于重新配对，解决 TLS_PIN_MISMATCH 问题）。
-///
-/// 入参格式：`{"peer_id":"device_uuid"}`
-#[no_mangle]
-pub extern "C" fn cb_clear_peer_fingerprint(
-	h: *mut cb_handle,
-	peer_id_json: *const c_char,
-) -> *const c_char {
-	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
-		let _guard = enter(h)?;
-		let hh = unsafe { &mut *h };
-		let json_str = cstr_to_str(peer_id_json)?;
-
-		let req: ClearFingerprintDto = serde_json::from_str(json_str)?;
-		hh.core_mut()?.clear_peer_fingerprint(&req.peer_id)?;
-
-		Ok(ok_json(serde_json::json!({ "ok": true })))
-	}));
-
-	ffi_result("CLEAR_PEER_FINGERPRINT_FAILED", run)
-}
-
-/// 清除本地证书（用于重新生成证书，需要重新配对所有设备）。
-#[no_mangle]
-pub extern "C" fn cb_clear_local_cert(h: *mut cb_handle) -> *const c_char {
-	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
-		let _guard = enter(h)?;
-		let hh = unsafe { &mut *h };
-		hh.core_mut()?.clear_local_cert()?;
-		Ok(ok_json(serde_json::json!({ "ok": true })))
-	}));
-
-	ffi_result("CLEAR_LOCAL_CERT_FAILED", run)
-}
-
-#[no_mangle]
-pub extern "C" fn cb_ensure_content_cached(
-	h: *mut cb_handle,
-	req_json: *const c_char,
-) -> *const c_char {
-	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
-		let _guard = enter(h)?;
-		let hh = unsafe { &mut *h };
+		let entry = enter(h)?;
 
 		let json_str = cstr_to_str(req_json)?;
-		let dto: EnsureContentDto = serde_json::from_str(json_str).context("invalid json")?;
+		let dto: EnsureContentDto = serde_json::from_str(json_str)
+			.map_err(|e| FfiError::invalid_msg(format!("invalid req_json: {e}")))?;
 
-		let transfer_id = hh
-			.core_mut()?
+		let transfer_id = entry
+			.core()
 			.ensure_content_cached(&dto.item_id, dto.file_id.as_deref())?;
 
 		Ok(ok_json(serde_json::json!({ "transfer_id": transfer_id })))
 	}));
-	ffi_result("START_FETCH_FAILED", run)
+	ffi_result(FfiCode::InternalError, run)
 }
 
+/// 命令：取消传输。`transfer_id_json` 是 JSON 字符串（如 `"uuid"`）。
 #[no_mangle]
 pub extern "C" fn cb_cancel_transfer(
-	h: *mut cb_handle,
+	h: cb_handle,
 	transfer_id_json: *const c_char,
 ) -> *const c_char {
 	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
-		let _guard = enter(h)?;
-		let hh = unsafe { &mut *h };
+		let entry = enter(h)?;
 
 		let json_str = cstr_to_str(transfer_id_json)?;
-		// 假设传入的是一个单纯的字符串 JSON，如 "uuid"
-		let tid: String = serde_json::from_str(json_str).context("invalid json string")?;
+		let tid: String = serde_json::from_str(json_str)
+			.map_err(|e| FfiError::invalid_msg(format!("invalid transfer_id_json: {e}")))?;
 
-		hh.core_mut()?.cancel_transfer(&tid);
-		Ok(ok_json(serde_json::json!({})))
+		entry.core().cancel_transfer(&tid);
+		Ok(ok_json(serde_json::json!({ "accepted": true })))
 	}));
-	ffi_result("CANCEL_FAILED", run)
+	ffi_result(FfiCode::InternalError, run)
 }
 
+/// 命令：删除条目（仅本机）。
 #[no_mangle]
-pub extern "C" fn cb_list_history(h: *mut cb_handle, query_json: *const c_char) -> *const c_char {
+pub extern "C" fn cb_delete_item_local(h: cb_handle, item_id_json: *const c_char) -> *const c_char {
 	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
-		let _guard = enter(h)?;
-		let hh = unsafe { &mut *h };
-
-		// 1. 解析入参
-		let json_str = cstr_to_str(query_json)?;
-		let dto: HistoryQueryDto = serde_json::from_str(json_str).context("invalid query json")?;
-
-		// 2. 调用 Core 获取列表
-		let items = hh.core_mut()?.list_history(dto.limit, dto.cursor)?;
-
-		// 3. 构造分页结构：若返回数量等于 limit，可能还有下一页，取最后一条时间戳做 cursor
-		let next_cursor = if items.len() >= dto.limit {
-			items.last().map(|i| i.created_ts_ms)
-		} else {
-			None
-		};
-
-		// 构造符合 C# HistoryPage 定义的 JSON 对象
-		let page_data = serde_json::json!({
-			"items": items,
-			"next_cursor": next_cursor
-		});
-
-		// 4. 包装返回
-		Ok(ok_json(page_data))
+		let entry = enter(h)?;
+		let json_str = cstr_to_str(item_id_json)?;
+		let item_id = parse_item_id(json_str)?;
+		entry.core().delete_item_local(&item_id)?;
+		Ok(ok_json(serde_json::json!({ "accepted": true })))
 	}));
-	ffi_result("LIST_HISTORY_FAILED", run)
+	ffi_result(FfiCode::InternalError, run)
 }
 
+/// 命令：删除条目（全局）。
 #[no_mangle]
-pub extern "C" fn cb_get_item_meta(
-	h: *mut cb_handle,
+pub extern "C" fn cb_delete_item_global(
+	h: cb_handle,
 	item_id_json: *const c_char,
 ) -> *const c_char {
 	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
-		let _guard = enter(h)?;
-		let hh = unsafe { &mut *h };
+		let entry = enter(h)?;
+		let json_str = cstr_to_str(item_id_json)?;
+		let item_id = parse_item_id(json_str)?;
+		entry.core().delete_item_global(&item_id)?;
+		Ok(ok_json(serde_json::json!({ "accepted": true })))
+	}));
+	ffi_result(FfiCode::InternalError, run)
+}
+
+/// 命令：设置单个设备的共享策略。
+///
+/// `policy_json`：`{"peer_id":"device_uuid","share_to_peer":true,"accept_from_peer":false}`；
+/// 成功后 Core 发 `PEER_CHANGED` 事件。
+#[no_mangle]
+pub extern "C" fn cb_set_peer_policy(h: cb_handle, policy_json: *const c_char) -> *const c_char {
+	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
+		let entry = enter(h)?;
+		let policy_str = cstr_to_str(policy_json)?;
+
+		let req: PeerPolicyDto = serde_json::from_str(policy_str)
+			.map_err(|e| FfiError::invalid_msg(format!("invalid policy_json: {e}")))?;
+		entry
+			.core()
+			.set_peer_policy(&req.peer_id, req.share_to_peer, req.accept_from_peer)?;
+
+		Ok(ok_json(serde_json::json!({ "accepted": true })))
+	}));
+
+	ffi_result(FfiCode::InternalError, run)
+}
+
+/// 命令：清除设备指纹（用于重新配对，解决 `TLS_PIN_MISMATCH`）。
+///
+/// `peer_id_json`：`{"peer_id":"device_uuid"}`
+#[no_mangle]
+pub extern "C" fn cb_clear_peer_fingerprint(
+	h: cb_handle,
+	peer_id_json: *const c_char,
+) -> *const c_char {
+	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
+		let entry = enter(h)?;
+		let json_str = cstr_to_str(peer_id_json)?;
+
+		let req: ClearFingerprintDto = serde_json::from_str(json_str)
+			.map_err(|e| FfiError::invalid_msg(format!("invalid peer_id_json: {e}")))?;
+		entry.core().clear_peer_fingerprint(&req.peer_id)?;
+
+		Ok(ok_json(serde_json::json!({ "accepted": true })))
+	}));
+
+	ffi_result(FfiCode::InternalError, run)
+}
+
+/// 命令：清除本地证书（重新生成后需要重新配对所有设备）。
+#[no_mangle]
+pub extern "C" fn cb_clear_local_cert(h: cb_handle) -> *const c_char {
+	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
+		let entry = enter(h)?;
+		entry.core().clear_local_cert()?;
+		Ok(ok_json(serde_json::json!({ "accepted": true })))
+	}));
+
+	ffi_result(FfiCode::InternalError, run)
+}
+
+/// 命令：清空缓存（CAS blobs、物化视图等）；元数据行保留，仅把 `present` 置 0。
+#[no_mangle]
+pub extern "C" fn cb_clear_cache(h: cb_handle) -> *const c_char {
+	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
+		let entry = enter(h)?;
+		entry.core().clear_cache()?;
+		Ok(ok_json(serde_json::json!({ "accepted": true })))
+	}));
+
+	ffi_result(FfiCode::InternalError, run)
+}
+
+/// 命令：主动触发一次 GC（§4.8.7 目标态新增）。
+///
+/// `reason_json`：`"Manual"` | `"CacheLimit"` | `"HistoryLimit"`（JSON 字符串，
+/// 允许传 NULL = `"Manual"`）。**现状**：`Core::run_gc` 是同步的，因此本次调用会
+/// 同步做完 GC；目标态改为投递执行体后立即返回 `{"accepted":true}`。
+#[no_mangle]
+pub extern "C" fn cb_run_gc(h: cb_handle, reason_json: *const c_char) -> *const c_char {
+	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
+		let entry = enter(h)?;
+		let reason = parse_gc_reason(reason_json)?;
+		entry.core().run_gc(&reason)?;
+		Ok(ok_json(serde_json::json!({ "accepted": true })))
+	}));
+
+	ffi_result(FfiCode::InternalError, run)
+}
+
+// ============================================================================
+// 查询（7 个符号）：有界同步，支持 after_seq 增量 / before_seq 回看（§4.5.4 C）
+// ============================================================================
+
+/// 查询：历史记录分页（`after_seq` 增量 / `before_seq` 回看，双向 keyset）。
+///
+/// `query_json`：`{after_seq?:u64, before_seq?:u64, limit?:u32}`（`limit` 缺省 20，
+/// Core 侧夹在 `1..=500`；未知字段忽略，§4.5.3）。两个游标**互斥**，一次只能给一个
+/// 方向；`0` 与缺省同义（都表示“未指定”），所以 `after_seq:0 + before_seq:n` 不算
+/// 同时给，不会被误判互斥。
+///
+/// 三个方向（§4.5.4 / A4 契约 / CF2）：
+/// - `after_seq = Some(n)`（`n != 0`）：**增量**，扫 append-only 变更日志
+///   `history_changes`，返回 `change_seq > n` 的**升序**页；
+/// - `before_seq = Some(n)`（`n != 0`）：**历史浏览**（LoadMore），返回
+///   `history_id < n` 的**倒序**页；
+/// - 两者都未给：**首拉**，返回最新一页（**倒序**）。三个方向共用
+///   `Core::list_history_page`，没有第二套路径，也不会静默退化成“每次全量重拉”。
+///
+/// **游标契约**（§4.5.6 / §4.8.8 / CF2）：增量方向下一次的 `after_seq` =
+/// 本页 `next_seq`（**`change_seq` 水位**：本页扫到的最大 `change_seq`，没有新变更
+/// 时保持调用方水位；首拉/浏览页把它取成账号 `MAX(change_seq)`，不会推低）；浏览
+/// 方向下一次的 `before_seq` = 本页 `prev_seq`（本页最小 `history_id`）。
+///
+/// **两个序列不可混用**：`change_seq` 是变更日志序号（`insert` 与 `delete` 各推进
+/// 一次），`history_id` 是插入序（删旧条目不给它分配新序号，所以**做不了增量**——
+/// “删掉 id 小于水位的旧条目”对消费者永远不可见，这正是 CF2 换掉它的原因）。
+/// 另外 `change_seq` / `history_id` 都**不是**事件信封里的 `seq`：那个只是“有新数据”
+/// 的唤醒信号（事件泵计数器，硬删除也不会推进它），**不能**当游标用。
+///
+/// 返回 `data: {items:[ItemMeta], deleted:[item_id], next_seq:u64,
+/// prev_seq:u64|null, has_more:bool}`（与头文件逐字一致）。`prev_seq` 用
+/// `number|null` 表达（**字段恒存在**，不省略）：无更旧行或增量方向为 `null`；
+/// `has_more` 是**该方向**是否还有下一页。
+///
+/// `deleted` 的覆盖面（按方向不同源）：
+/// - 增量方向：来自 `history_changes.kind=delete`，**可以包含已被保留策略硬删、
+///   `history` 里已经没有的 `item_id`**（这是“删除对增量消费者不可见”缺陷的修复）；
+///   同一 `item_id` 的多条变更在本页折叠成**当前终态**，只出现在 `items` 或
+///   `deleted` 之一，绝不同时出现在两边。
+/// - 首拉/浏览方向：仍来自 `history.is_deleted=1`（只有软删，且行仍在 `history` 里）。
+///
+/// **已知边界（TTL 窗口）**：变更日志按 `CHANGE_LOG_TTL_MS`（`cb_core::runtime::budget`，
+/// 默认 7 天）由维护线程分批裁剪，因此增量只保证**窗口内**的变更；落后超过窗口的
+/// 消费者，其水位以下的删除记录已不存在，必须做一次全量对账（首拉 + 本地差集）。
+/// `clear_core_db` 是整库重置、不逐条记变更，外壳据 `instance_id` 变化做全量重建。
+///
+/// 两个游标超出 `i64`（SQLite INTEGER）可表示范围时返回 `INVALID_MESSAGE`，不静默
+/// 截断成“等于 `i64::MAX`”那种会漏行的语义；两者同时给（都 `!= 0`）也返回
+/// `INVALID_MESSAGE`。
+#[no_mangle]
+pub extern "C" fn cb_list_history(h: cb_handle, query_json: *const c_char) -> *const c_char {
+	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
+		let entry = enter(h)?;
+
+		let json_str = cstr_to_str(query_json)?;
+		let dto: HistoryQueryDto = serde_json::from_str(json_str)
+			.map_err(|e| FfiError::invalid_msg(format!("invalid query json: {e}")))?;
+
+		let after_seq = history_cursor(dto.after_seq, "after_seq")?;
+		let before_seq = history_cursor(dto.before_seq, "before_seq")?;
+
+		// 互斥必须在 FFI 入口判定：Core 的互斥错误是普通 `anyhow::Error`，落到
+		// `ffi_result` 的兜底是 INTERNAL_ERROR；而这是**调用方参数错误**，必须是
+		// INVALID_MESSAGE（§4.8.6 A 表）。归一化（`0` → 未指定）已在前一步完成。
+		if after_seq.is_some() && before_seq.is_some() {
+			return Err(FfiError::invalid_msg(
+				"after_seq and before_seq are mutually exclusive (互斥): after_seq = incremental \
+				 (newer rows, ascending), before_seq = history browsing (older rows, descending); \
+				 specify at most one direction per call",
+			));
+		}
+
+		let page = entry
+			.core()
+			.list_history_page(after_seq, before_seq, dto.limit)?;
+		Ok(ok_json(page))
+	}));
+
+	ffi_result(FfiCode::InternalError, run)
+}
+
+/// 查询：单条元数据。
+///
+/// `item_id_json`：JSON 字符串或 `{"item_id":"..."}`；不存在时返回
+/// `{"ok":false,"error":{"code":"ITEM_NOT_FOUND",...}}`。
+#[no_mangle]
+pub extern "C" fn cb_get_item_meta(h: cb_handle, item_id_json: *const c_char) -> *const c_char {
+	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
+		let entry = enter(h)?;
 
 		// 支持直接传字符串，或者包含 item_id 的对象
 		let json_str = cstr_to_str(item_id_json)?;
 		let item_id = parse_item_id(json_str)?;
 
-		let meta = hh.core_mut()?.get_item_meta(&item_id)?;
-
-		match meta {
-			Some(m) => Ok(ok_json(m)),
-			None => Err(anyhow::anyhow!("Item not found")),
+		match entry.core().get_item_meta(&item_id)? {
+			Some(meta) => Ok(ok_json(meta)),
+			None => Err(FfiError::item_not_found()),
 		}
 	}));
 
-	ffi_result("GET_ITEM_FAILED", run)
+	ffi_result(FfiCode::InternalError, run)
 }
 
+/// 查询：当前在线设备列表（`after_seq` 增量）。
+///
+/// `query_json`：`{after_seq?:u64}`（可传 NULL / `{}` / 空串，等同首拉）。
+///
+/// 返回 `data: {peers:[PeerStatus], next_seq:u64}`（与头文件逐字一致）。`next_seq`
+/// 是设备投影的事件水位，外壳把它当作下一次的 `after_seq`；`after_seq` 之后没有
+/// 变化的设备不会出现在 `peers` 里（离线用 `state` 表达，对端没有删除语义）。
+///
+/// 增量走 `Core::list_peers_page`（只读内存投影，零 SQL / 零往返），首拉与增量共用
+/// 同一入口。Core 侧多返回的 `deleted` / `has_more` 是给未来“对端删除”语义预留的
+/// 实现字段，**不投影到 C ABI**：线格式以头文件为准，避免外壳依赖未声明字段。
 #[no_mangle]
-pub extern "C" fn cb_delete_item_local(
-	h: *mut cb_handle,
-	item_id_json: *const c_char,
-) -> *const c_char {
+pub extern "C" fn cb_list_peers(h: cb_handle, query_json: *const c_char) -> *const c_char {
 	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
-		let _guard = enter(h)?;
-		let hh = unsafe { &mut *h };
-		let json_str = cstr_to_str(item_id_json)?;
-		let item_id = parse_item_id(json_str)?;
-		hh.core_mut()?.delete_item_local(&item_id)?;
-		Ok(ok_json(true))
+		let entry = enter(h)?;
+		let after_seq = parse_after_seq(query_json)?;
+
+		let page = entry.core().list_peers_page(after_seq)?;
+		Ok(ok_json(serde_json::json!({
+			"peers": page["peers"].clone(),
+			"next_seq": page["next_seq"].clone(),
+		})))
 	}));
-	ffi_result("DELETE_ITEM_FAILED", run)
+
+	ffi_result(FfiCode::InternalError, run)
 }
 
+/// 查询：核心状态。
+///
+/// `data` 在既有字段（`status` / `device_id` / ...）之外补 §4.8.1 的实例标识：
+/// - `instance_id`：本次 `cb_init` 的实例标识（与 `cb_init` 返回值一致）；
+/// - `event_seq`：已转发给外壳的事件条数（单调递增的水位）。
+///
+/// 目标态的首部字段 `phase` / `health` / `counts` 依赖 runtime-owner 的
+/// `Core::status()`（t21/t23）；本版本**不伪造**这些字段，外壳按 §4.5.3
+/// “未识别字段必须忽略 / 缺省字段自行兜底”处理。
 #[no_mangle]
-pub extern "C" fn cb_delete_item_global(
-	h: *mut cb_handle,
-	item_id_json: *const c_char,
+pub extern "C" fn cb_get_status(h: cb_handle) -> *const c_char {
+	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
+		let entry = enter(h)?;
+
+		let mut status = entry.core().get_status()?;
+		if let Some(obj) = status.as_object_mut() {
+			obj.insert(
+				"instance_id".to_owned(),
+				serde_json::json!(entry.instance_id()),
+			);
+			obj.insert("event_seq".to_owned(), serde_json::json!(entry.event_seq()));
+		}
+
+		Ok(ok_json(status))
+	}));
+
+	ffi_result(FfiCode::InternalError, run)
+}
+
+/// 查询：缓存统计（`{start_ts_ms?, end_ts_ms?, bucket_sec?}`，0/0 表示 Core 选默认窗口）。
+#[no_mangle]
+pub extern "C" fn cb_query_cache_stats(h: cb_handle, query_json: *const c_char) -> *const c_char {
+	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
+		let entry = enter(h)?;
+		let query_str = cstr_to_str(query_json)?;
+
+		let query: CacheStatsQueryDto = serde_json::from_str(query_str)
+			.map_err(|e| FfiError::invalid_msg(format!("invalid query_json: {e}")))?;
+
+		// 统计从 core.db / content_cache 现算；JSON 形状与旧 stats_store 版本一致。
+		let data =
+			entry
+				.core()
+				.query_cache_stats(query.start_ts_ms, query.end_ts_ms, query.bucket_sec)?;
+
+		Ok(ok_json(data))
+	}));
+
+	ffi_result(FfiCode::InternalError, run)
+}
+
+/// 查询：网络统计（无线字节计数器返回显式 0 点，不伪造吞吐趋势）。
+#[no_mangle]
+pub extern "C" fn cb_query_net_stats(h: cb_handle, query_json: *const c_char) -> *const c_char {
+	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
+		let entry = enter(h)?;
+		let query_str = cstr_to_str(query_json)?;
+
+		let query: NetStatsQueryDto = serde_json::from_str(query_str)
+			.map_err(|e| FfiError::invalid_msg(format!("invalid query_json: {e}")))?;
+
+		let data =
+			entry
+				.core()
+				.query_net_stats(query.start_ts_ms, query.end_ts_ms, query.bucket_sec)?;
+
+		Ok(ok_json(data))
+	}));
+
+	ffi_result(FfiCode::InternalError, run)
+}
+
+/// 查询：活动统计（从 history 行现算，桶宽/窗口沿用请求）。
+#[no_mangle]
+pub extern "C" fn cb_query_activity_stats(
+	h: cb_handle,
+	query_json: *const c_char,
 ) -> *const c_char {
 	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
-		let _guard = enter(h)?;
-		let hh = unsafe { &mut *h };
-		let json_str = cstr_to_str(item_id_json)?;
-		let item_id = parse_item_id(json_str)?;
-		hh.core_mut()?.delete_item_global(&item_id)?;
-		Ok(ok_json(true))
+		let entry = enter(h)?;
+		let query_str = cstr_to_str(query_json)?;
+
+		let query: ActivityStatsQueryDto = serde_json::from_str(query_str)
+			.map_err(|e| FfiError::invalid_msg(format!("invalid query_json: {e}")))?;
+
+		let data = entry.core().query_activity_stats(
+			query.start_ts_ms,
+			query.end_ts_ms,
+			query.bucket_sec,
+		)?;
+
+		Ok(ok_json(data))
 	}));
-	ffi_result("DELETE_ITEM_FAILED", run)
+
+	ffi_result(FfiCode::InternalError, run)
 }
+
+// ============================================================================
+// 日志（9 个符号）：全库唯一的 `int` 返回 + 出参风格（§4.8.7）
+//
+// 约定：返回 0 = 成功（out_* 为结果），非 0 = 失败（out_json 为 error envelope）。
+// 日志**不走事件**（不做 LOG_WRITTEN，见 §4.5.6 约束 1）。
+// ============================================================================
 
 /// 写入日志（多语言版本），`out_id` 返回新日志 id。
+///
+/// `ts_utc <= 0` 时用当前时间；大于 0 时按传入时间戳写入（供暂存日志回写）。
 #[no_mangle]
 pub extern "C" fn cb_logs_write(
-	h: *mut cb_handle,
+	h: cb_handle,
 	level: i32,
 	component: *const c_char,
 	category: *const c_char,
@@ -365,17 +634,9 @@ pub extern "C" fn cb_logs_write(
 	out_id: *mut i64,
 ) -> i32 {
 	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<()> {
-		let _guard = enter(h)?;
-		let handle = unsafe { &mut *h };
+		let entry = enter(h)?;
 		let component_s = cstr_to_str(component)?;
 		let category_s = cstr_to_str(category)?;
-
-		// #region agent log
-		eprintln!(
-			"[cb_logs_write] H_A: Received component={}, category={}, level={}, ts_utc={}",
-			component_s, category_s, level, ts_utc
-		);
-		// #endregion
 		let message_en_s = cstr_to_str(message_en)?;
 		let message_zh_cn_s = if message_zh_cn.is_null() {
 			None
@@ -400,20 +661,22 @@ pub extern "C" fn cb_logs_write(
 			ts_utc
 		};
 
-		let mut log_store = handle.core_mut()?.inner.log_store.lock().unwrap();
-		let id = log_store.write_multilang(
-			ts_utc,
-			level,
-			component_s,
-			category_s,
-			message_en_s,
-			message_zh_cn_s,
-			exception_s,
-			props_json_s,
-		)?;
+		let id = entry.core().with_log_store(|log_store| {
+			log_store.write_multilang(
+				ts_utc,
+				level,
+				component_s,
+				category_s,
+				message_en_s,
+				message_zh_cn_s,
+				exception_s,
+				props_json_s,
+			)
+		})?;
 
-		unsafe {
-			if !out_id.is_null() {
+		if !out_id.is_null() {
+			// SAFETY: 头文件契约要求出参是可写的 `long long*`（允许传 NULL）。
+			unsafe {
 				*out_id = id;
 			}
 		}
@@ -423,10 +686,10 @@ pub extern "C" fn cb_logs_write(
 	ffi_status(run)
 }
 
-/// 查询增量日志 (after_id)。
+/// 查询增量日志（`after_id`）。
 #[no_mangle]
 pub extern "C" fn cb_logs_query_after_id(
-	h: *mut cb_handle,
+	h: cb_handle,
 	after_id: i64,
 	level_min: i32,
 	like: *const c_char,
@@ -435,32 +698,24 @@ pub extern "C" fn cb_logs_query_after_id(
 	out_json: *mut *const c_char,
 ) -> i32 {
 	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
-		let _guard = enter(h)?;
-		let handle = unsafe { &mut *h };
-		let like_s = if like.is_null() {
-			None
-		} else {
-			Some(cstr_to_str(like)?)
-		};
-		let lang_s = if lang.is_null() {
-			None
-		} else {
-			Some(cstr_to_str(lang)?)
-		};
+		let entry = enter(h)?;
+		let like_s = optional_cstr(like)?;
+		let lang_s = optional_cstr(lang)?;
 
-		let log_store = handle.core_mut()?.inner.log_store.lock().unwrap();
-		let entries = log_store.query_after_id(after_id, level_min, like_s, limit, lang_s)?;
+		let entries = entry.core().with_log_store(|log_store| {
+			log_store.query_after_id(after_id, level_min, like_s, limit, lang_s)
+		})?;
 
 		Ok(ok_json(entries))
 	}));
 
-	ffi_out_json("QUERY_FAILED", "Failed to query logs", out_json, run)
+	ffi_out_json(FfiCode::InternalError, out_json, run)
 }
 
 /// 查询最新的日志（从新到旧排序，用于初始加载）。
 #[no_mangle]
 pub extern "C" fn cb_logs_query_latest(
-	h: *mut cb_handle,
+	h: cb_handle,
 	level_min: i32,
 	like: *const c_char,
 	limit: i32,
@@ -468,32 +723,24 @@ pub extern "C" fn cb_logs_query_latest(
 	out_json: *mut *const c_char,
 ) -> i32 {
 	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
-		let _guard = enter(h)?;
-		let handle = unsafe { &mut *h };
-		let like_s = if like.is_null() {
-			None
-		} else {
-			Some(cstr_to_str(like)?)
-		};
-		let lang_s = if lang.is_null() {
-			None
-		} else {
-			Some(cstr_to_str(lang)?)
-		};
+		let entry = enter(h)?;
+		let like_s = optional_cstr(like)?;
+		let lang_s = optional_cstr(lang)?;
 
-		let log_store = handle.core_mut()?.inner.log_store.lock().unwrap();
-		let entries = log_store.query_latest(level_min, like_s, limit, lang_s)?;
+		let entries = entry
+			.core()
+			.with_log_store(|log_store| log_store.query_latest(level_min, like_s, limit, lang_s))?;
 
 		Ok(ok_json(entries))
 	}));
 
-	ffi_out_json("QUERY_FAILED", "Failed to query logs", out_json, run)
+	ffi_out_json(FfiCode::InternalError, out_json, run)
 }
 
-/// 查询 before_id 之前的日志（用于向上滚动加载更早的日志）。
+/// 查询 `before_id` 之前的日志（用于向上滚动加载更早的日志）。
 #[no_mangle]
 pub extern "C" fn cb_logs_query_before_id(
-	h: *mut cb_handle,
+	h: cb_handle,
 	before_id: i64,
 	level_min: i32,
 	like: *const c_char,
@@ -502,32 +749,24 @@ pub extern "C" fn cb_logs_query_before_id(
 	out_json: *mut *const c_char,
 ) -> i32 {
 	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
-		let _guard = enter(h)?;
-		let handle = unsafe { &mut *h };
-		let like_s = if like.is_null() {
-			None
-		} else {
-			Some(cstr_to_str(like)?)
-		};
-		let lang_s = if lang.is_null() {
-			None
-		} else {
-			Some(cstr_to_str(lang)?)
-		};
+		let entry = enter(h)?;
+		let like_s = optional_cstr(like)?;
+		let lang_s = optional_cstr(lang)?;
 
-		let log_store = handle.core_mut()?.inner.log_store.lock().unwrap();
-		let entries = log_store.query_before_id(before_id, level_min, like_s, limit, lang_s)?;
+		let entries = entry.core().with_log_store(|log_store| {
+			log_store.query_before_id(before_id, level_min, like_s, limit, lang_s)
+		})?;
 
 		Ok(ok_json(entries))
 	}));
 
-	ffi_out_json("QUERY_FAILED", "Failed to query logs", out_json, run)
+	ffi_out_json(FfiCode::InternalError, out_json, run)
 }
 
 /// 查询时间范围内的日志。
 #[no_mangle]
 pub extern "C" fn cb_logs_query_range(
-	h: *mut cb_handle,
+	h: cb_handle,
 	start_ms: i64,
 	end_ms: i64,
 	level_min: i32,
@@ -538,56 +777,60 @@ pub extern "C" fn cb_logs_query_range(
 	out_json: *mut *const c_char,
 ) -> i32 {
 	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
-		let _guard = enter(h)?;
-		let handle = unsafe { &mut *h };
-		let like_s = if like.is_null() {
-			None
-		} else {
-			Some(cstr_to_str(like)?)
-		};
-		let lang_s = if lang.is_null() {
-			None
-		} else {
-			Some(cstr_to_str(lang)?)
-		};
+		let entry = enter(h)?;
+		let like_s = optional_cstr(like)?;
+		let lang_s = optional_cstr(lang)?;
 
-		let log_store = handle.core_mut()?.inner.log_store.lock().unwrap();
-		let entries =
-			log_store.query_range(start_ms, end_ms, level_min, like_s, limit, offset, lang_s)?;
+		let entries = entry.core().with_log_store(|log_store| {
+			log_store.query_range(start_ms, end_ms, level_min, like_s, limit, offset, lang_s)
+		})?;
 
 		Ok(ok_json(entries))
 	}));
 
-	ffi_out_json("QUERY_FAILED", "Failed to query logs", out_json, run)
+	ffi_out_json(FfiCode::InternalError, out_json, run)
 }
 
 /// 获取日志统计。
 #[no_mangle]
-pub extern "C" fn cb_logs_stats(h: *mut cb_handle, out_json: *mut *const c_char) -> i32 {
+pub extern "C" fn cb_logs_stats(h: cb_handle, out_json: *mut *const c_char) -> i32 {
 	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
-		let _guard = enter(h)?;
-		let handle = unsafe { &mut *h };
-		let log_store = handle.core_mut()?.inner.log_store.lock().unwrap();
-		let stats = log_store.stats()?;
+		let entry = enter(h)?;
+		let stats = entry.core().with_log_store(|log_store| log_store.stats())?;
 
 		Ok(ok_json(stats))
 	}));
 
-	ffi_out_json("STATS_FAILED", "Failed to get log stats", out_json, run)
+	ffi_out_json(FfiCode::InternalError, out_json, run)
+}
+
+/// 获取来源统计（component 和 category 的列表及计数）。
+#[no_mangle]
+pub extern "C" fn cb_logs_source_stats(h: cb_handle, out_json: *mut *const c_char) -> i32 {
+	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
+		let entry = enter(h)?;
+		let stats = entry
+			.core()
+			.with_log_store(|log_store| log_store.get_source_stats())?;
+
+		Ok(ok_json(stats))
+	}));
+
+	ffi_out_json(FfiCode::InternalError, out_json, run)
 }
 
 /// 删除指定时间之前的日志，`out_deleted` 返回删除条数。
 #[no_mangle]
 pub extern "C" fn cb_logs_delete_before(
-	h: *mut cb_handle,
+	h: cb_handle,
 	cutoff_ms: i64,
 	out_deleted: *mut i64,
 ) -> i32 {
 	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<i64> {
-		let _guard = enter(h)?;
-		let handle = unsafe { &mut *h };
-		let mut log_store = handle.core_mut()?.inner.log_store.lock().unwrap();
-		let deleted = log_store.delete_before(cutoff_ms)?;
+		let entry = enter(h)?;
+		let deleted = entry
+			.core()
+			.with_log_store(|log_store| log_store.delete_before(cutoff_ms))?;
 		Ok(deleted)
 	}));
 
@@ -597,96 +840,28 @@ pub extern "C" fn cb_logs_delete_before(
 /// 按 ID 列表删除日志，`out_deleted` 返回删除条数。
 #[no_mangle]
 pub extern "C" fn cb_logs_delete_by_ids(
-	h: *mut cb_handle,
+	h: cb_handle,
 	ids_json: *const c_char,
 	out_deleted: *mut i64,
 ) -> i32 {
 	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<i64> {
-		let _guard = enter(h)?;
-		let handle = unsafe { &mut *h };
+		let entry = enter(h)?;
 		let ids_json_str = cstr_to_str(ids_json)?;
-		let ids: Vec<i64> = serde_json::from_str(ids_json_str)?;
+		let ids: Vec<i64> = serde_json::from_str(ids_json_str)
+			.map_err(|e| FfiError::invalid_msg(format!("invalid ids_json: {e}")))?;
 
-		let mut log_store = handle.core_mut()?.inner.log_store.lock().unwrap();
-		let deleted = log_store.delete_by_ids(&ids)?;
+		let deleted = entry
+			.core()
+			.with_log_store(|log_store| log_store.delete_by_ids(&ids))?;
 		Ok(deleted)
 	}));
 
 	ffi_out_i64(out_deleted, run)
 }
 
-/// 获取来源统计（component 和 category 的列表及计数）。
-#[no_mangle]
-pub extern "C" fn cb_logs_source_stats(h: *mut cb_handle, out_json: *mut *const c_char) -> i32 {
-	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
-		let _guard = enter(h)?;
-		let handle = unsafe { &mut *h };
-		let log_store = handle.core_mut()?.inner.log_store.lock().unwrap();
-		let stats = log_store.get_source_stats()?;
-
-		Ok(ok_json(stats))
-	}));
-
-	ffi_out_json("STATS_FAILED", "Failed to get source stats", out_json, run)
-}
-
-/// 清空核心数据库。
-#[no_mangle]
-pub extern "C" fn cb_clear_core_db(h: *mut cb_handle) -> *const c_char {
-	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
-		let _guard = enter(h)?;
-		let handle = unsafe { &mut *h };
-		let mut store = handle.core_mut()?.inner.store.lock().unwrap();
-		store.clear_core_db()?;
-		Ok(ok_json(serde_json::json!({ "ok": true })))
-	}));
-
-	ffi_result("CLEAR_FAILED", run)
-}
-
-/// 清空日志数据库。
-#[no_mangle]
-pub extern "C" fn cb_clear_logs_db(h: *mut cb_handle) -> *const c_char {
-	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
-		let _guard = enter(h)?;
-		let handle = unsafe { &mut *h };
-		let mut log_store = handle.core_mut()?.inner.log_store.lock().unwrap();
-		log_store.clear_logs_db()?;
-		Ok(ok_json(serde_json::json!({ "ok": true })))
-	}));
-
-	ffi_result("CLEAR_FAILED", run)
-}
-
-/// 清空统计数据库。
-///
-/// 统计已改为按需计算，`stats.db` 被彻底移除；本函数为保持 34 函数 ABI 不变而
-/// 保留：句柄有效时直接返回成功，没有可清空的持久化数据。
-#[no_mangle]
-pub extern "C" fn cb_clear_stats_db(h: *mut cb_handle) -> *const c_char {
-	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
-		let _guard = enter(h)?;
-		let handle = unsafe { &mut *h };
-		// 仍然校验句柄/core 存活，保持旧入口的 CORE_SHUTDOWN 语义。
-		let _core = handle.core_mut()?;
-		Ok(ok_json(serde_json::json!({ "ok": true })))
-	}));
-
-	ffi_result("CLEAR_FAILED", run)
-}
-
-/// 清空缓存（CAS blobs、临时文件等）。
-#[no_mangle]
-pub extern "C" fn cb_clear_cache(h: *mut cb_handle) -> *const c_char {
-	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
-		let _guard = enter(h)?;
-		let handle = unsafe { &mut *h };
-		handle.core_mut()?.clear_cache()?;
-		Ok(ok_json(serde_json::json!({ "ok": true })))
-	}));
-
-	ffi_result("CLEAR_FAILED", run)
-}
+// ============================================================================
+// 维护 / 导出（3 个符号）
+// ============================================================================
 
 /// `cb_export_backup` 请求 DTO。
 ///
@@ -700,123 +875,260 @@ struct ExportBackupDto {
 	include_content: bool,
 }
 
-/// 单向导出本机数据为备份目录（没有恢复入口）。
+/// 维护：单向导出本机数据为备份目录（没有恢复入口）。
 ///
 /// 成功：`{"ok":true,"data":{"dest":"...","core_db_bytes":...,"logs_db_bytes":...,
-/// "content_bytes":...,"items":...,"history":...,"created_at_ms":...}}`；
-/// 失败：标准错误 envelope（默认错误码 `EXPORT_BACKUP_FAILED`）。
+/// "content_bytes":...,"items":...,"history":...,"created_at_ms":...}}`。
 #[no_mangle]
-pub extern "C" fn cb_export_backup(
-	h: *mut cb_handle,
-	request_json: *const c_char,
-) -> *const c_char {
+pub extern "C" fn cb_export_backup(h: cb_handle, request_json: *const c_char) -> *const c_char {
 	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
-		let _guard = enter(h)?;
-		let handle = unsafe { &mut *h };
+		let entry = enter(h)?;
 
 		let json_str = cstr_to_str(request_json)?;
-		let req: ExportBackupDto =
-			serde_json::from_str(json_str).context("invalid backup request json")?;
+		let req: ExportBackupDto = serde_json::from_str(json_str)
+			.map_err(|e| FfiError::invalid_msg(format!("invalid backup request json: {e}")))?;
 
-		let info = handle
-			.core_mut()?
-			.export_backup(std::path::Path::new(&req.dest_dir), req.include_content)?;
+		let info = entry
+			.core()
+			.export_backup(Path::new(&req.dest_dir), req.include_content)?;
 
 		Ok(ok_json(info))
 	}));
 
-	ffi_result("EXPORT_BACKUP_FAILED", run)
+	ffi_result(FfiCode::InternalError, run)
 }
 
-/// 查询缓存统计。
+/// 维护：清空核心数据库（`history`/`items`/`content_cache`/`trusted_peers`/`peer_rules`）。
+///
+/// 走 `Core::clear_core_db()`（内部经 `StoreHandle` 命令面，§4.3.3：FFI 不触碰
+/// `Inner`）。语义：**设备需重新配对**（身份表按设计清空），与 v2 的“整库重建”
+/// 相比只清行、不重建 schema。
 #[no_mangle]
-pub extern "C" fn cb_query_cache_stats(
-	h: *mut cb_handle,
-	query_json: *const c_char,
+pub extern "C" fn cb_clear_core_db(h: cb_handle) -> *const c_char {
+	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
+		// 句柄语义优先：失效句柄仍然是 CORE_SHUTTING_DOWN。
+		let entry = enter(h)?;
+		entry.core().clear_core_db()?;
+		Ok(ok_json(serde_json::json!({ "ok": true })))
+	}));
+
+	ffi_result(FfiCode::InternalError, run)
+}
+
+/// 维护：清空日志数据库。
+#[no_mangle]
+pub extern "C" fn cb_clear_logs_db(h: cb_handle) -> *const c_char {
+	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
+		let entry = enter(h)?;
+		entry
+			.core()
+			.with_log_store(|log_store| log_store.clear_logs_db())?;
+		Ok(ok_json(serde_json::json!({ "ok": true })))
+	}));
+
+	ffi_result(FfiCode::InternalError, run)
+}
+
+// ============================================================================
+// 废弃保留（2 个符号）：符号仍在，语义为**空操作**（§4.8.7）
+//
+// 实现必须返回 {"ok":true,"data":{"deprecated":true}}，不得报错、不得执行任何
+// 副作用。唯一例外是句柄语义：空/失效句柄仍按 §4.8.4 规则 3 返回
+// CORE_SHUTTING_DOWN（“失效句柄不 panic”优先于“废弃入口不报错”）。
+// ============================================================================
+
+/// 废弃：ingest 已全异步，plan 阶段内化为 ingest 管道的第一步（§4.5.1）。
+///
+/// 不解析 `snapshot_json`、不触碰任何存储，恒返回
+/// `{"ok":true,"data":{"deprecated":true}}`。
+#[no_mangle]
+pub extern "C" fn cb_plan_local_ingest(
+	h: cb_handle,
+	_snapshot_json: *const c_char,
 ) -> *const c_char {
 	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
-		let _guard = enter(h)?;
-		let handle = unsafe { &mut *h };
-		let query_str = cstr_to_str(query_json)?;
-
-		let query: CacheStatsQueryDto = serde_json::from_str(query_str)?;
-
-		// 统计从 core.db / content_cache 现算；JSON 形状与旧 stats_store 版本一致。
-		let data = handle.core_mut()?.query_cache_stats(
-			query.start_ts_ms,
-			query.end_ts_ms,
-			query.bucket_sec,
-		)?;
-
-		Ok(ok_json(data))
+		let _entry = enter(h)?;
+		Ok(ok_json(serde_json::json!({ "deprecated": true })))
 	}));
 
-	ffi_result("QUERY_FAILED", run)
+	ffi_result(FfiCode::InternalError, run)
 }
 
-/// 查询网络统计。
+/// 废弃：`stats.db` 子系统已删除，统计改由 `cb_query_*_stats` 从
+/// core.db / CAS / history 实时计算。
+///
+/// 恒返回 `{"ok":true,"data":{"deprecated":true}}`，没有可清空的持久化数据。
 #[no_mangle]
-pub extern "C" fn cb_query_net_stats(
-	h: *mut cb_handle,
-	query_json: *const c_char,
-) -> *const c_char {
+pub extern "C" fn cb_clear_stats_db(h: cb_handle) -> *const c_char {
 	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
-		let _guard = enter(h)?;
-		let handle = unsafe { &mut *h };
-		let query_str = cstr_to_str(query_json)?;
-
-		let query: NetStatsQueryDto = serde_json::from_str(query_str)?;
-
-		// 无线字节计数器：Core 返回显式 0 点，不伪造吞吐趋势（详见 core 注释）。
-		let data = handle.core_mut()?.query_net_stats(
-			query.start_ts_ms,
-			query.end_ts_ms,
-			query.bucket_sec,
-		)?;
-
-		Ok(ok_json(data))
+		let _entry = enter(h)?;
+		Ok(ok_json(serde_json::json!({ "deprecated": true })))
 	}));
 
-	ffi_result("QUERY_FAILED", run)
+	ffi_result(FfiCode::InternalError, run)
 }
 
-/// 查询活动统计。
-#[no_mangle]
-pub extern "C" fn cb_query_activity_stats(
-	h: *mut cb_handle,
-	query_json: *const c_char,
-) -> *const c_char {
-	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
-		let _guard = enter(h)?;
-		let handle = unsafe { &mut *h };
-		let query_str = cstr_to_str(query_json)?;
+// ============================================================================
+// 内部辅助
+// ============================================================================
 
-		let query: ActivityStatsQueryDto = serde_json::from_str(query_str)?;
-
-		// 从 history 行现算，桶宽/窗口沿用请求；JSON 形状与旧接口一致。
-		let data = handle.core_mut()?.query_activity_stats(
-			query.start_ts_ms,
-			query.end_ts_ms,
-			query.bucket_sec,
-		)?;
-
-		Ok(ok_json(data))
-	}));
-
-	ffi_result("QUERY_FAILED", run)
+/// 可选出参：NULL → `None`，否则按 UTF-8 借出。
+fn optional_cstr<'a>(p: *const c_char) -> anyhow::Result<Option<&'a str>> {
+	if p.is_null() {
+		Ok(None)
+	} else {
+		Ok(Some(cstr_to_str(p)?))
+	}
 }
 
-/// 获取 FFI ABI 版本，用于壳侧兼容性检查。
-#[no_mangle]
-pub extern "C" fn cb_get_ffi_version(major: *mut u32, minor: *mut u32) {
-	let _ = panic::catch_unwind(AssertUnwindSafe(|| {
-		unsafe {
-			if !major.is_null() {
-				*major = 1; // 必须匹配 C# CB_FFI_ABI_MAJOR
-			}
-			if !minor.is_null() {
-				*minor = 0;
-			}
-		}
-	}));
+/// 把 C ABI 的 `u64` 历史游标投影成 `history_id`（SQLite INTEGER / i64）。
+///
+/// `None` 与 `Some(0)` 都是“未指定”（首拉 / 另一方向），与 Core 的 `after_seq`
+/// 归一化口径一致；超出 `i64` 可表示范围 → `INVALID_MESSAGE`，不静默截断成
+/// `i64::MAX`（那会把“游标越界”伪装成“没有更新/更旧的行”，静默漏数据）。
+fn history_cursor(value: Option<u64>, field: &'static str) -> anyhow::Result<Option<i64>> {
+	match value {
+		None | Some(0) => Ok(None),
+		Some(seq) => i64::try_from(seq).map(Some).map_err(|_| {
+			FfiError::invalid_msg(format!("{field} out of range for history_id: {seq}"))
+		}),
+	}
+}
+
+/// 解析 `cb_list_peers` 的 `query_json`，只关心 `after_seq`（其余字段忽略，§4.5.3）。
+///
+/// NULL / 空串 / `{}` / `{"after_seq":null}` 都表示首拉（`None`）；非数字一律
+/// `INVALID_MESSAGE`，不静默当成 0。
+fn parse_after_seq(query_json: *const c_char) -> anyhow::Result<Option<u64>> {
+	let Some(raw) = optional_cstr(query_json)? else {
+		return Ok(None);
+	};
+	if raw.trim().is_empty() {
+		return Ok(None);
+	}
+	let value: serde_json::Value = serde_json::from_str(raw)
+		.map_err(|e| FfiError::invalid_msg(format!("invalid query_json: {e}")))?;
+	match value.get("after_seq") {
+		None | Some(serde_json::Value::Null) => Ok(None),
+		Some(serde_json::Value::Number(n)) => n
+			.as_u64()
+			.map(Some)
+			.ok_or_else(|| FfiError::invalid_msg("after_seq must be a non-negative integer")),
+		Some(_) => Err(FfiError::invalid_msg(
+			"after_seq must be a non-negative integer",
+		)),
+	}
+}
+
+/// 解析 `cb_run_gc` 的 `reason_json`：`"Manual"` / `"CacheLimit"` / `"HistoryLimit"`。
+///
+/// 允许传 NULL（= `"Manual"`），也接受裸标识符（便于命令行/调试）；其他值一律
+/// `INVALID_MESSAGE`，不把未知 reason 透传给 Core（避免出现“无主”的 GC 分类）。
+fn parse_gc_reason(reason_json: *const c_char) -> anyhow::Result<String> {
+	let Some(raw) = optional_cstr(reason_json)? else {
+		return Ok("Manual".to_owned());
+	};
+	let raw = raw.trim();
+	if raw.is_empty() {
+		return Ok("Manual".to_owned());
+	}
+	let reason = if raw.starts_with('"') {
+		serde_json::from_str::<String>(raw)
+			.map_err(|e| FfiError::invalid_msg(format!("invalid reason_json: {e}")))?
+	} else {
+		raw.to_owned()
+	};
+	let valid = matches!(reason.as_str(), "Manual" | "CacheLimit" | "HistoryLimit");
+	if !valid {
+		return Err(FfiError::invalid_msg(format!(
+			"invalid gc reason: {reason} (expected Manual|CacheLimit|HistoryLimit)"
+		)));
+	}
+	Ok(reason)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use std::ffi::{CStr, CString};
+	use std::path::{Path, PathBuf};
+
+	extern "C" fn noop_event(_json: *const c_char, _user: *mut c_void) {}
+
+	fn temp_root(tag: &str) -> PathBuf {
+		// 时间只有 `cb_core::util::time` 一个来源（§4.11.2 #5：禁止直接
+		// `SystemTime::now`）；再加进程 id 与尝试序号，避免并行/重复运行撞名。
+		let root = std::env::temp_dir().join(format!(
+			"cb-ffi-init-{tag}-{}-{}",
+			std::process::id(),
+			cb_core::util::now_ms()
+		));
+		std::fs::create_dir_all(&root).expect("temp root");
+		root
+	}
+
+	fn cfg_json(data_dir: &Path, cache_dir: &Path) -> CString {
+		let json = serde_json::json!({
+			"device_id": "dev-ffi",
+			"device_name": "dev",
+			"account_uid": "acct-ffi",
+			"account_password": "test_password",
+			"disable_network": true,
+			"data_dir": data_dir.to_string_lossy(),
+			"cache_dir": cache_dir.to_string_lossy(),
+		})
+		.to_string();
+		CString::new(json).expect("cfg json has no NUL")
+	}
+
+	fn envelope(ptr: *const c_char) -> serde_json::Value {
+		assert!(!ptr.is_null(), "cb_* returned NULL");
+		let json = unsafe { CStr::from_ptr(ptr).to_string_lossy().into_owned() };
+		cb_free_string(ptr);
+		serde_json::from_str(&json)
+			.unwrap_or_else(|e| panic!("invalid envelope json ({e}): {json}"))
+	}
+
+	/// H3：init 失败**不再 panic**，而是 `INTERNAL_ERROR` + 指名道姓的失败步骤；
+	/// 修好路径后同一进程可直接重试（上一次失败已逆序回滚已建立的执行体）。
+	#[test]
+	fn cb_init_maps_init_error_to_internal_error_and_can_retry() {
+		let root = temp_root("map");
+		// data_dir 指向一个**普通文件**：LogStore::open 必然失败，且与平台权限模型无关。
+		let unusable_data_dir = root.join("data-is-a-file");
+		std::fs::write(&unusable_data_dir, b"not a directory").expect("write sentinel file");
+		let cache_dir = root.join("cache");
+
+		let cfg = cfg_json(&unusable_data_dir, &cache_dir);
+		let first = envelope(cb_init(cfg.as_ptr(), noop_event, std::ptr::null_mut()));
+		assert_eq!(first["ok"], serde_json::json!(false));
+		assert_eq!(first["error"]["code"], "INTERNAL_ERROR");
+		assert_eq!(first["error"]["scope"], "Ffi");
+		assert_eq!(first["error"]["retryable"], serde_json::json!(false));
+		let message = first["error"]["message"]
+			.as_str()
+			.expect("error.message must be a string");
+		assert!(
+			message.contains("core init failed at step `logs.open`"),
+			"message 必须写清哪一步失败: {message}"
+		);
+
+		// 同一进程、同一 cache_dir，换成合法 data_dir 后重试必须成功。
+		let data_dir = root.join("data");
+		let cfg = cfg_json(&data_dir, &cache_dir);
+		let second = envelope(cb_init(cfg.as_ptr(), noop_event, std::ptr::null_mut()));
+		assert_eq!(
+			second["ok"],
+			serde_json::json!(true),
+			"second cb_init: {second}"
+		);
+		let handle: cb_handle = second["data"]["handle"]
+			.as_str()
+			.expect("data.handle is a decimal string")
+			.parse()
+			.expect("data.handle parses as u64");
+		assert_eq!(envelope(cb_shutdown(handle))["ok"], serde_json::json!(true));
+
+		let _ = std::fs::remove_dir_all(&root);
+	}
 }

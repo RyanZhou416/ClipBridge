@@ -161,6 +161,9 @@ clippy_*.txt
 # 本地打包产物
 dist/
 
+# Agent 团队运行时状态（临时，不入库）
+.agent-teams/
+
 # Store 身份（本地；不要提交）
 store/identity.local.json
 store/*.local.json

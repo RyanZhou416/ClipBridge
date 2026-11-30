@@ -82,6 +82,19 @@ public class TransferStore
 
     private static long NowMs() => Environment.TickCount64;
 
+    /// <summary>
+    /// 清空本地投影：Core <c>instance_id</c> 变化时必须整体丢弃旧实例数据（核心文档 4.8.1），
+    /// 等待中的缓存 waiter 由 <c>ContentFetchAwaiter.Reset</c> 统一收尾。
+    /// </summary>
+    public void Clear()
+    {
+        TryEnqueue(() =>
+        {
+            Transfers.Clear();
+            _terminalSinceMs.Clear();
+        });
+    }
+
     private static bool IsTerminalState(string? state) =>
         string.Equals(state, "completed", StringComparison.OrdinalIgnoreCase)
         || string.Equals(state, "failed", StringComparison.OrdinalIgnoreCase)

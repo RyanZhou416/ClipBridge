@@ -150,8 +150,29 @@ public sealed class LogRow
         5 => "Critical",
         _ => "Unknown"
     };
+    /// <summary>界面级别名称随当前语言显示；LevelName 保留稳定英文值用于结构化导出。</summary>
+    public string LevelDisplayName
+    {
+        get
+        {
+            var key = Level switch
+            {
+                0 => "LogsLevel_Trace",
+                1 => "LogsLevel_Debug",
+                2 => "LogsLevel_Info",
+                3 => "LogsLevel_Warn",
+                4 => "LogsLevel_Error",
+                5 => "LogsLevel_Critical",
+                _ => "LogsLevel_Unknown"
+            };
+            var value = Localizer.Get().GetLocalizedString(key);
+            return string.IsNullOrEmpty(value) || value == key ? LevelName : value;
+        }
+    }
+
     public string TimeStr => Time.ToLocalTime().ToString("HH:mm:ss.fff");
     public string TimeStrFull => Time.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss.fff");
+    public string TimeStrCompact => Time.ToLocalTime().ToString("MM-dd HH:mm:ss.fff");
 
     // 异常显示文本（如果异常为空则返回空字符串，否则返回格式化的异常文本）
     public string ExceptionDisplay => string.IsNullOrWhiteSpace(Exception)

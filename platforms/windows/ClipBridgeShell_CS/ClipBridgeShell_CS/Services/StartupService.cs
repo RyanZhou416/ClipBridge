@@ -11,6 +11,11 @@ using Windows.ApplicationModel;
 
 namespace ClipBridgeShell_CS.Services;
 
+/// <summary>
+/// 自启状态/设置。所有同步系统调用（HKCU Run 键、schtasks 进程）都必须离开 UI 线程：
+/// 注册表访问可能等待配置管理器，schtasks 进程最长可阻塞 10 秒。MSIX 的
+/// <see cref="StartupTask"/> 本身是 WinRT 异步 API（元数据 Agile/Both），保持直接 await。
+/// </summary>
 public class StartupService : IStartupService
 {
     private const string RegistryRunPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
@@ -50,7 +55,8 @@ public class StartupService : IStartupService
     {
         return method switch
         {
-            StartupMethod.Registry => GetRegistryState(),
+            // HKCU Run 键读取是同步注册表 IO：排到线程池，避免 Settings 页在 UI 线程等待。
+            StartupMethod.Registry => await Task.Run(GetRegistryState),
             // 计划任务方式已废弃：不再查询，避免任何 schtasks 调用。
             StartupMethod.ScheduledTask => StartupState.NotSupported,
             StartupMethod.MsixStartupTask => await GetMsixStateAsync(),
@@ -68,7 +74,7 @@ public class StartupService : IStartupService
 
         return method switch
         {
-            StartupMethod.Registry => SetRegistryEnabled(enable),
+            StartupMethod.Registry => await Task.Run(() => SetRegistryEnabled(enable)),
             // 计划任务方式已废弃：明确返回不支持，绝不提权。
             StartupMethod.ScheduledTask => StartupState.NotSupported,
             StartupMethod.MsixStartupTask => await SetMsixEnabledAsync(enable),
@@ -78,8 +84,8 @@ public class StartupService : IStartupService
 
     public async Task DisableAllAsync()
     {
-        SetRegistryEnabled(false);
-        TryDeleteLegacyScheduledTask();
+        await Task.Run(() => SetRegistryEnabled(false));
+        await TryDeleteLegacyScheduledTaskAsync();
         if (RuntimeHelper.IsMSIX)
         {
             await SetMsixEnabledAsync(false);
@@ -90,11 +96,11 @@ public class StartupService : IStartupService
     {
         if (except != StartupMethod.Registry)
         {
-            SetRegistryEnabled(false);
+            await Task.Run(() => SetRegistryEnabled(false));
         }
         if (except != StartupMethod.ScheduledTask)
         {
-            TryDeleteLegacyScheduledTask();
+            await TryDeleteLegacyScheduledTaskAsync();
         }
         if (except != StartupMethod.MsixStartupTask && RuntimeHelper.IsMSIX)
         {
@@ -107,11 +113,11 @@ public class StartupService : IStartupService
     /// 刻意只用非提权方式：删不掉就算了，绝不为清理旧数据弹 UAC。
     /// 该任务只会按用户登录启动 ClipBridge，不删也不影响功能或安全。
     /// </summary>
-    private static void TryDeleteLegacyScheduledTask()
+    private static async Task TryDeleteLegacyScheduledTaskAsync()
     {
         try
         {
-            RunSchtasks($"/Delete /TN \"{ScheduledTaskName}\" /F");
+            await RunSchtasksAsync($"/Delete /TN \"{ScheduledTaskName}\" /F");
         }
         catch
         {
@@ -182,26 +188,72 @@ public class StartupService : IStartupService
 
     #region Legacy scheduled-task cleanup (best effort, never elevated)
 
-    private static (int ExitCode, string Output) RunSchtasks(string arguments)
+    /// <summary>
+    /// 在后台启动 schtasks 并异步等待（硬超时 10 秒）。原实现是
+    /// <c>ReadToEnd() + WaitForExit(10_000)</c>，会同步占住调用线程最长 10 秒；
+    /// 这里整个进程生命周期都排在线程池，同时读取 stdout/stderr 避免管道写满互相等待。
+    /// </summary>
+    private static Task<(int ExitCode, string Output)> RunSchtasksAsync(string arguments)
     {
-        var psi = new ProcessStartInfo
+        return Task.Run(async () =>
         {
-            FileName = "schtasks.exe",
-            Arguments = arguments,
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true,
-        };
+            var psi = new ProcessStartInfo
+            {
+                FileName = "schtasks.exe",
+                Arguments = arguments,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+            };
 
-        using var proc = Process.Start(psi);
-        if (proc == null)
+            using var proc = Process.Start(psi);
+            if (proc == null)
+            {
+                return (-1, string.Empty);
+            }
+
+            var outputTask = proc.StandardOutput.ReadToEndAsync();
+            var errorTask = proc.StandardError.ReadToEndAsync();
+
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            try
+            {
+                await proc.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                // 与原实现一致：超时视为清理失败（调用方本来就忽略结果），绝不等待到死。
+                try
+                {
+                    proc.Kill(entireProcessTree: true);
+                }
+                catch
+                {
+                }
+
+                // 已超时：输出读取最多再等 1 秒收尾（kill 失败时也不能无限挂住调用方）。
+                await WaitQuietlyAsync(outputTask).ConfigureAwait(false);
+                await WaitQuietlyAsync(errorTask).ConfigureAwait(false);
+                return (-1, string.Empty);
+            }
+
+            var output = await outputTask.ConfigureAwait(false);
+            _ = await errorTask.ConfigureAwait(false);
+            return (proc.ExitCode, output);
+        });
+    }
+
+    private static async Task WaitQuietlyAsync(Task task)
+    {
+        try
         {
-            return (-1, string.Empty);
+            await task.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
         }
-        var output = proc.StandardOutput.ReadToEnd();
-        proc.WaitForExit(10_000);
-        return (proc.ExitCode, output);
+        catch
+        {
+            // 超时/读取失败都无需处理：调用方只关心清理结果（本来就被忽略）。
+        }
     }
 
     #endregion
@@ -244,7 +296,9 @@ public class StartupService : IStartupService
             }
             else
             {
-                task.Disable();
+                // StartupTask 是 Agile/Both 的 WinRT 类型；Disable 可能同步更新包状态，
+                // 与其它自启设置一样离开 UI 线程执行。
+                await Task.Run(task.Disable);
                 return StartupState.Disabled;
             }
         }

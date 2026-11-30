@@ -4,6 +4,7 @@ using System.Windows.Input;
 
 using ClipBridgeShell_CS.Contracts.Services;
 using ClipBridgeShell_CS.Helpers;
+using ClipBridgeShell_CS.Services;
 
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -484,9 +485,9 @@ public partial class SettingsViewModel : ObservableRecipient
 
     private async void OnResetSettings()
     {
-        if (ClipBridgeShell_CS.Helpers.RuntimeHelper.IsMSIX)
+        if (_settingsService is LocalSettingsService localSettings)
         {
-            Windows.Storage.ApplicationData.Current.LocalSettings.Values.Clear();
+            await localSettings.ClearPackagedSettingsAsync();
         }
 
         var defaultLang = NormalizeLanguageTag(CultureInfo.CurrentUICulture.Name);

@@ -149,7 +149,8 @@ public class ActivationService : IActivationService
     /// <summary>
     /// 启动主题设置读取（LEVER 2）：只启动、不等待。
     /// 同时登记到 <see cref="App.StartupThemeReadTask"/>，让后台本地化里的设置读取排在它之后，
-    /// 避免 LocalSettingsService 的并发首次初始化（内部字典会被整体替换）。
+    /// 保持“主题读取 → 语言读取/写回”的固定启动顺序（LocalSettingsService 的首次初始化
+    /// 已是单飞任务，不再有并发首读互相覆盖的问题；这里保留顺序是为了可测量、可复现）。
     /// 读取完成时刻用 continuation 打点：窗口构造期间 UI 线程被占住，
     /// 若等到 await 之后再打点，theme-read-done 会失真成“窗口构造之后”。
     /// </summary>

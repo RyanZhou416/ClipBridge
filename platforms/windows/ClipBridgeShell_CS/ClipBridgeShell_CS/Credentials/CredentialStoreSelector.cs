@@ -13,6 +13,8 @@ namespace ClipBridgeShell_CS.Credentials;
 /// <item>marker 存在但便携目录不可写 → 解析器整体回退到 LocalAppData（模式不是 Portable）。</item>
 /// </list>
 /// 便携目录不可写时绝不把凭据写到一半：回退由解析器整体决定，这里只跟随最终 Mode。
+/// 生产 DI 通过 <see cref="LazyCredentialStore"/> 延迟调用本方法（避免在 UI 线程解析 DI 时探测数据根）；
+/// 本方法保持纯选择逻辑，测试可直接调用。
 /// </remarks>
 public static class CredentialStoreSelector
 {

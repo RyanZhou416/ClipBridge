@@ -24,6 +24,11 @@ namespace ClipBridgeShell_CS.Credentials;
 /// 保留原文件（不静默删除），由上层提示重新登录。</item>
 /// <item>文件权限沿用用户 profile 的默认 ACL（当前用户可读写），不额外放开。</item>
 /// </list>
+/// <para>
+/// 线程模型：DPAPI（<c>CryptProtectData</c>/<c>CryptUnprotectData</c>）与文件 IO 都是同步阻塞调用，
+/// 且可能等待凭据子系统/磁盘；它们必须在后台线程执行，不能占住 WinUI UI 线程。这两个 API
+/// 不依赖 COM apartment/UI 状态，线程池（MTA）调用是安全的。
+/// </para>
 /// </remarks>
 public sealed class DpapiFileCredentialStore : ICredentialStore
 {
@@ -41,7 +46,19 @@ public sealed class DpapiFileCredentialStore : ICredentialStore
 
     private readonly string _dataRoot;
 
+    /// <summary>
+    /// 凭据读取/写入/删除固定在这个调度器上执行：<see cref="TaskScheduler.Default"/> 即线程池，
+    /// 生产路径等价于 <see cref="Task.Run(Action)"/>。测试可注入“只排队、不执行”的调度器，
+    /// 证明同步 DPAPI/文件工作没有被内联到调用线程（通常是 WinUI UI 线程）。
+    /// </summary>
+    private readonly TaskScheduler _backgroundScheduler;
+
     public DpapiFileCredentialStore(string dataRoot)
+        : this(dataRoot, TaskScheduler.Default)
+    {
+    }
+
+    internal DpapiFileCredentialStore(string dataRoot, TaskScheduler backgroundScheduler)
     {
         if (string.IsNullOrWhiteSpace(dataRoot))
         {
@@ -49,6 +66,8 @@ public sealed class DpapiFileCredentialStore : ICredentialStore
         }
 
         _dataRoot = dataRoot;
+        _backgroundScheduler = backgroundScheduler
+            ?? throw new ArgumentNullException(nameof(backgroundScheduler));
     }
 
     public string Kind => "dpapi-file";
@@ -56,12 +75,43 @@ public sealed class DpapiFileCredentialStore : ICredentialStore
     /// <summary>凭据文件完整路径（固定为 &lt;dataRoot&gt;\credentials.bin）。</summary>
     public string FilePath => Path.Combine(_dataRoot, FileName);
 
-    public Task<CredentialReadResult> ReadAsync()
+    /// <summary>
+    /// 读取凭据。读取/解密失败必须返回 <see cref="CredentialReadResult.Unavailable"/> 而不是抛异常，
+    /// 更不能删除损坏的文件。同步文件/DPAPI 工作在线程池执行。
+    /// </summary>
+    public Task<CredentialReadResult> ReadAsync() => RunOnBackground(ReadCore);
+
+    /// <summary>保存/覆盖凭据。写入失败必须向调用方抛出异常，不能静默失败。同步文件/DPAPI 工作在线程池执行。</summary>
+    public Task SaveAsync(string username, string password)
+        => RunOnBackground(() => SaveCore(username, password));
+
+    /// <summary>清除凭据。删除失败是否忽略由调用方决定。同步文件工作在线程池执行。</summary>
+    public Task ClearAsync() => RunOnBackground(ClearCore);
+
+    private Task<T> RunOnBackground<T>(Func<T> work)
+        => ReferenceEquals(_backgroundScheduler, TaskScheduler.Default)
+            ? Task.Run(work)
+            : Task.Factory.StartNew(
+                work,
+                CancellationToken.None,
+                TaskCreationOptions.DenyChildAttach,
+                _backgroundScheduler);
+
+    private Task RunOnBackground(Action work)
+        => ReferenceEquals(_backgroundScheduler, TaskScheduler.Default)
+            ? Task.Run(work)
+            : Task.Factory.StartNew(
+                work,
+                CancellationToken.None,
+                TaskCreationOptions.DenyChildAttach,
+                _backgroundScheduler);
+
+    private CredentialReadResult ReadCore()
     {
         var path = FilePath;
         if (!File.Exists(path))
         {
-            return Task.FromResult(CredentialReadResult.NotFound);
+            return CredentialReadResult.NotFound;
         }
 
         byte[] fileBytes;
@@ -72,28 +122,28 @@ public sealed class DpapiFileCredentialStore : ICredentialStore
         catch (Exception ex)
         {
             // 文件在但读不了（被占用/权限问题）：按“已配置但不可用”处理，绝不当作首次运行。
-            return Task.FromResult(CredentialReadResult.Unavailable(
+            return CredentialReadResult.Unavailable(
                 null,
-                $"Credential file is not readable ({ex.GetType().Name})."));
+                $"Credential file is not readable ({ex.GetType().Name}).");
         }
 
         if (fileBytes.Length <= HeaderLength)
         {
-            return Task.FromResult(Corrupt("Credential file is truncated."));
+            return Corrupt("Credential file is truncated.");
         }
 
         for (var i = 0; i < FileMagic.Length; i++)
         {
             if (fileBytes[i] != FileMagic[i])
             {
-                return Task.FromResult(Corrupt("Credential file magic does not match."));
+                return Corrupt("Credential file magic does not match.");
             }
         }
 
         if (fileBytes[FileMagic.Length] != FormatVersion)
         {
-            return Task.FromResult(Corrupt(
-                $"Unsupported credential file version {fileBytes[FileMagic.Length]}."));
+            return Corrupt(
+                $"Unsupported credential file version {fileBytes[FileMagic.Length]}.");
         }
 
         var protectedPayload = new byte[fileBytes.Length - HeaderLength];
@@ -108,17 +158,17 @@ public sealed class DpapiFileCredentialStore : ICredentialStore
                 || string.IsNullOrWhiteSpace(payload.Username)
                 || string.IsNullOrWhiteSpace(payload.Password))
             {
-                return Task.FromResult(CredentialReadResult.Unavailable(
+                return CredentialReadResult.Unavailable(
                     string.IsNullOrWhiteSpace(payload?.Username) ? null : payload.Username,
-                    "Credential payload is incomplete."));
+                    "Credential payload is incomplete.");
             }
 
-            return Task.FromResult(CredentialReadResult.Available(payload.Username, payload.Password));
+            return CredentialReadResult.Available(payload.Username, payload.Password);
         }
         catch (Exception ex)
         {
             // 损坏 / entropy 不匹配 / 换了 Windows 用户：保留文件，交给上层提示重新登录。
-            return Task.FromResult(Corrupt($"Credential file cannot be decrypted ({ex.GetType().Name})."));
+            return Corrupt($"Credential file cannot be decrypted ({ex.GetType().Name}).");
         }
         finally
         {
@@ -131,7 +181,7 @@ public sealed class DpapiFileCredentialStore : ICredentialStore
         }
     }
 
-    public Task SaveAsync(string username, string password)
+    private void SaveCore(string username, string password)
     {
         // 明文 JSON 只在内存里短暂存在，随后立即清零；落盘前已整体被 DPAPI 加密。
         var payload = JsonSerializer.SerializeToUtf8Bytes(
@@ -161,11 +211,9 @@ public sealed class DpapiFileCredentialStore : ICredentialStore
             CryptographicOperations.ZeroMemory(fileBytes);
             CryptographicOperations.ZeroMemory(protectedPayload);
         }
-
-        return Task.CompletedTask;
     }
 
-    public Task ClearAsync()
+    private void ClearCore()
     {
         var path = FilePath;
         if (File.Exists(path))
@@ -173,8 +221,6 @@ public sealed class DpapiFileCredentialStore : ICredentialStore
             // 删除失败向上抛，由 AccountService 记录；不能假装已退出登录。
             File.Delete(path);
         }
-
-        return Task.CompletedTask;
     }
 
     private static CredentialReadResult Corrupt(string reason)

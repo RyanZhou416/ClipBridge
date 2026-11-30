@@ -77,6 +77,13 @@ public sealed partial class SettingsPage : Page
         // 在UI线程更新开关状态
         App.MainWindow?.DispatcherQueue.TryEnqueue(() =>
         {
+            // Loading/ShuttingDown 是过渡态：此时把 IsOn 改成 false 会触发 Toggled，
+            // 从而在初始化仍在进行时又发起 Shutdown（反向竞争）。等稳定态再同步开关。
+            if (state is CoreState.Loading or CoreState.ShuttingDown)
+            {
+                return;
+            }
+
             CoreToggleSwitch.IsOn = state == CoreState.Ready;
         });
     }
@@ -538,11 +545,8 @@ public sealed partial class SettingsPage : Page
                 return;
             }
 
-            // 调用清除本地证书
-            await Task.Run(() =>
-            {
-                coreHost.ClearLocalCert();
-            });
+            // 调用清除本地证书（FFI 在 Core Bridge 内部线程池执行，UI 只 await）
+            await coreHost.ClearLocalCertAsync();
 
             var done = new ContentDialog
             {
@@ -660,10 +664,14 @@ public sealed partial class SettingsPage : Page
             else
             {
                 // 背景图也跟随数据根目录，避免便携版把用户数据留在 LocalAppData。
-                var localFolderPath = CoreConfigBuilder.ResolveDataRoot("ClipBridge");
-                var imagesFolderPath = Path.Combine(localFolderPath, "BackgroundImages");
-                if (!Directory.Exists(imagesFolderPath)) Directory.CreateDirectory(imagesFolderPath);
-                imagesFolder = await StorageFolder.GetFolderFromPathAsync(imagesFolderPath);
+                // 数据根解析含便携探测 + 目录创建（同步 IO），不能放在 UI 线程上。
+                imagesFolder = await Task.Run(async () =>
+                {
+                    var localFolderPath = CoreConfigBuilder.ResolveDataRoot("ClipBridge");
+                    var imagesFolderPath = Path.Combine(localFolderPath, "BackgroundImages");
+                    if (!Directory.Exists(imagesFolderPath)) Directory.CreateDirectory(imagesFolderPath);
+                    return await StorageFolder.GetFolderFromPathAsync(imagesFolderPath);
+                });
             }
 
             // 删除旧的背景图片（如果存在）

@@ -37,38 +37,47 @@ public interface ICoreHostService
     Task InitializeAsync(CancellationToken ct = default);
     Task ShutdownAsync(CancellationToken ct = default);
     /// <summary>
-    /// 本地采集。返回 Core 是否接受（envelope 的 <c>ok</c>）；
-    /// 失败时已记录 Core 返回的 code/message，调用方不得推进去重状态。
+    /// 本地采集命令（核心文档 4.5.1）：只返回 Core 是否**接受**该命令以及 <c>request_id</c>。
+    /// 业务结果（<c>ITEM_META_ADDED</c> / <c>INGEST_REJECTED</c>）走事件，
+    /// 调用方不得用返回值推进去重状态。
     /// </summary>
-    Task<bool> IngestLocalCopy(string snapshotJson);
+    Task<IngestAck> IngestLocalCopy(string snapshotJson);
     string GetDiagnosticsText();
     Task<HistoryPage> ListHistoryAsync(HistoryQuery query);
 
-    /// <summary>
-    /// 获取核心句柄（遗留 API，不安全）。
-    /// </summary>
-    /// <remarks>
-    /// 返回值在锁释放后可能立即失效：并发的 <see cref="ShutdownAsync"/> 会清空句柄并释放核心实例，
-    /// 调用方“判空后再调用 FFI”存在 TOCTOU 窗口。新代码请使用
-    /// <see cref="TryUseHandle"/> 或本接口的强类型方法。
-    /// </remarks>
-    [Obsolete("Use TryUseHandle or a typed ICoreHostService method")]
-    IntPtr GetHandle();
+    // -------------------- 设备管理 (Devices) --------------------
+    //
+    // 全部走 Task 返回、内部在线程池执行：调用方（View/ViewModel）可以在 UI 线程上
+    // fire-and-await，而不会同步等待 FFI / SQLite。这里不暴露裸句柄或同步 P/Invoke
+    // 入口，避免 UI 层再次绕过 Core Bridge 并引入 TOCTOU。
+
+    /// <summary>查询设备列表；核心未就绪时返回空列表。</summary>
+    Task<List<PeerMetaPayload>> ListPeersAsync();
+
+    /// <summary>设置单个设备策略；核心未就绪或核心返回错误时任务失败。</summary>
+    Task SetPeerPolicyAsync(string peerId, bool? shareTo, bool? acceptFrom);
+
+    /// <summary>清除单个设备的指纹；核心未就绪或核心返回错误时任务失败。</summary>
+    Task ClearPeerFingerprintAsync(string peerId);
+
+    /// <summary>清除本地证书；核心未就绪或核心返回错误时任务失败。</summary>
+    Task ClearLocalCertAsync();
 
     /// <summary>
-    /// 在句柄锁内执行 <paramref name="action"/>，保证调用期间不会发生核心释放。
+    /// 读取尚未被核心确认的设备策略意图（纯内存，不触达 FFI）。
+    /// 设备页刷新快照时用它覆盖核心的旧状态，避免把用户刚切换的开关又刷回去；
+    /// 跨页面时也由这里保留最后意图，直到对应写入成功或失败。
     /// </summary>
-    /// <param name="action">
-    /// 接收当前核心句柄的同步委托（不得在内部 await），返回 true 表示调用成功。
-    /// </param>
-    /// <returns>句柄可用时返回 <paramref name="action"/> 的结果；否则返回 false。</returns>
-    bool TryUseHandle(Func<IntPtr, bool> action);
+    bool TryGetPendingPeerPolicy(string peerId, out bool? shareTo, out bool? acceptFrom);
 
-    // 设备管理方法
-    List<PeerMetaPayload> ListPeers();
-    void SetPeerPolicy(string peerId, bool? shareTo, bool? acceptFrom);
-    void ClearPeerFingerprint(string peerId);
-    void ClearLocalCert();
+    /// <summary>
+    /// 设备策略变更版本（纯内存，不触达 FFI）。入队、结算或 Core 生命周期切换都会递增；
+    /// 设备页在读取快照前捕获、在真正应用前复核，避免旧快照覆盖刚提交的策略状态。
+    /// </summary>
+    long PeerPolicyMutationVersion
+    {
+        get;
+    }
 
     Task DeleteItemLocalAsync(string itemId);
     Task DeleteItemGlobalAsync(string itemId);

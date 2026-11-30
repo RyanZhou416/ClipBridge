@@ -114,7 +114,9 @@ jobs:
     needs: changes
     if: needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).required['ci-config'] == true
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # 25 分钟：除轻量静态检查外，本作业还内联架构门禁（§4.11.4 G1–G10：
+    # `cargo test --test arch` + 带 disallowed-* 的 clippy），需要一次 Rust 构建。
+    timeout-minutes: 25
     steps:
       - name: Checkout (full history for changed-doc links)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -150,6 +152,13 @@ jobs:
             -HeadSha $env:DIFF_HEAD `
             -DiffOk $env:DIFF_OK `
             -ActionlintPath $env:ACTIONLINT
+
+      # §4.11.4 架构门禁（G1–G10）：clippy.toml 的能力唯一性（disallowed-*）、
+      # cb_core/tests/arch.rs 的分层/预算/字面量断言、三份头文件逐字一致。
+      # 与上面的轻量检查放在**同一个作业、同一次变更**里落地（§4.11.4 落地顺序）。
+      - name: Architecture gates (§4.11.4 G1-G10)
+        shell: pwsh
+        run: ./scripts/ci/arch-gates.ps1 -OutDir "$env:RUNNER_TEMP/ci-logs/arch"
 
       # 分类/汇总与平台轻量契约测试每次运行。
       - name: Plan and aggregation contract tests

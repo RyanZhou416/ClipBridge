@@ -1,38 +1,50 @@
 using System;
-using Microsoft.UI;
 using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Media;
 using Windows.UI;
 
 namespace ClipBridgeShell_CS.Helpers;
 
-/// <summary>
-/// 将日志级别转换为颜色画笔
-/// 0=Trace(灰色), 1=Debug(青色), 2=Info(蓝色), 3=Warn(橙色), 4=Error(红色), 5=Critical(深红色)
-/// </summary>
+/// <summary>日志级别画笔按页面主题更新，同一页复用画笔，避免逐行分配。</summary>
 public sealed class LogLevelToColorConverter : IValueConverter
 {
-    public object Convert(object value, Type targetType, object parameter, string language)
+    private readonly SolidColorBrush[] _brushes = new SolidColorBrush[6];
+
+    public LogLevelToColorConverter()
     {
-        if (value is int level)
-        {
-            Color color = level switch
-            {
-                0 => Color.FromArgb(255, 128, 128, 128),    // Trace: 灰色
-                1 => Color.FromArgb(255, 0, 191, 255),      // Debug: 青色
-                2 => Color.FromArgb(255, 30, 144, 255),     // Info: 蓝色
-                3 => Color.FromArgb(255, 255, 140, 0),       // Warn: 橙色
-                4 => Color.FromArgb(255, 220, 20, 60),       // Error: 红色
-                5 => Color.FromArgb(255, 139, 0, 0),         // Critical: 深红色
-                _ => Color.FromArgb(255, 128, 128, 128)
-            };
-            return new SolidColorBrush(color);
-        }
-        return new SolidColorBrush(Color.FromArgb(255, 128, 128, 128));
+        for (var i = 0; i < _brushes.Length; i++) _brushes[i] = new SolidColorBrush();
+        SetDarkTheme(false);
     }
 
-    public object ConvertBack(object value, Type targetType, object parameter, string language)
+    public void SetDarkTheme(bool isDark)
     {
-        throw new NotImplementedException();
+        for (var i = 0; i < _brushes.Length; i++) _brushes[i].Color = GetLevelColor(i, isDark);
     }
+
+    internal static Color GetLevelColor(int level, bool isDark)
+    {
+        // 两套调色板分别针对浅色背景与深色背景。不能把浅色主题的深红/深蓝
+        // 原样放在深色行上；更新共享画笔后，已实现的单元格也会立即变色。
+        return (isDark, level) switch
+        {
+            (true, 1) => Color.FromArgb(255, 104, 215, 233),
+            (true, 2) => Color.FromArgb(255, 122, 185, 255),
+            (true, 3) => Color.FromArgb(255, 255, 209, 102),
+            (true, 4) => Color.FromArgb(255, 255, 143, 143),
+            (true, 5) => Color.FromArgb(255, 255, 180, 171),
+            (true, _) => Color.FromArgb(255, 181, 181, 181),
+            (false, 1) => Color.FromArgb(255, 0, 107, 124),
+            (false, 2) => Color.FromArgb(255, 33, 111, 195),
+            (false, 3) => Color.FromArgb(255, 138, 75, 0),
+            (false, 4) => Color.FromArgb(255, 180, 35, 43),
+            (false, 5) => Color.FromArgb(255, 147, 15, 32),
+            _ => Color.FromArgb(255, 102, 102, 102)
+        };
+    }
+
+    public object Convert(object value, Type targetType, object parameter, string language)
+        => value is int level && level >= 0 && level < _brushes.Length ? _brushes[level] : _brushes[0];
+
+    public object ConvertBack(object value, Type targetType, object parameter, string language)
+        => throw new NotSupportedException();
 }

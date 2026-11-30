@@ -34,7 +34,9 @@ async fn test_m2_meta_sync_and_db_persistence() {
 		text_utf8: "M2 Persistence Test".to_string(),
 		ts_ms: crate::util::now_ms(),
 	};
-	let meta = core_a.ingest_local_copy(snapshot).expect("Ingest failed");
+	let meta = core_a
+		.ingest_local_copy_blocking(snapshot)
+		.expect("Ingest failed");
 	let item_id = meta.item_id.clone();
 
 	// 4. B 等待收到 ITEM_META_ADDED 事件 (M2-1 部分)
@@ -156,7 +158,9 @@ async fn test_m2_robustness_network_replay() {
 		text_utf8: "Replay Attack Test".to_string(),
 		ts_ms: crate::util::now_ms(),
 	};
-	let meta = core_a.ingest_local_copy(snapshot).expect("Ingest failed");
+	let meta = core_a
+		.ingest_local_copy_blocking(snapshot)
+		.expect("Ingest failed");
 	let item_id = meta.item_id.clone();
 
 	// 4. 等待 B 首次接收并处理
@@ -197,7 +201,7 @@ async fn test_m2_robustness_network_replay() {
 	println!("Simulating network replay: A resends the SAME meta...");
 	// 我们直接获取 A 的内部 NetManager 通道，手动发送一个 BroadcastMeta 命令
 	// 这完全模拟了 A 决定重发旧数据的场景
-	if let Some(net_tx) = &core_a.inner.net {
+	if let Some(net_tx) = &core_a.inner.net() {
 		let _ = net_tx.try_send(NetCmd::BroadcastMeta(Box::new(meta.clone())));
 	} else {
 		panic!("Core A net is missing");

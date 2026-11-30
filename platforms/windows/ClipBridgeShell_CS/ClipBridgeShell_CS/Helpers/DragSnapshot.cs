@@ -26,7 +26,7 @@ namespace ClipBridgeShell_CS.Helpers;
 /// <c>DwmGetWindowAttribute(DWMWA_EXTENDED_FRAME_BOUNDS)</c>：那个矩形包含不可见的缩放边框
 /// （每边数像素），比覆盖层的布局盒大一圈，贴到 Image 上会被 Stretch 拉伸并产生偏移。
 ///
-/// 一次拖拽只抓一次：用户在 WM_ENTERSIZEMOVE 时还没开始移动，此刻抓到的就是静止画面。
+/// 一次移动只抓一次：首个 WM_MOVING 确认是移动后，在系统应用移动前抓取；边框缩放不抓取。
 /// 位图（<see cref="WriteableBitmap"/>）按尺寸缓存，再次进入拖拽且尺寸没变时复用，不重新分配；
 /// 像素缓冲（byte[]）同样复用。只有冷启动后第一次拖拽会分配。
 ///

@@ -18,16 +18,34 @@ public class IngestDecision
     public string Reason { get; set; } = string.Empty;
 }
 
+/// <summary>
+/// 采集策略：空数据/自写回环/连续重复三道闸门。
+///
+/// <para>
+/// 去重状态由 <see cref="IngestLedger"/> 持有，并且**只由 Core 事件推进**
+/// （<c>ITEM_META_ADDED(origin=local)</c> 提交、<c>INGEST_REJECTED</c> 丢弃）：
+/// <c>cb_ingest_local_copy</c> 立即返回的 <c>request_id</c> 并不代表已经落库，
+/// 用它推进去重会把被拒绝的内容误判为已采集。
+/// </para>
+/// </summary>
 public class IngestPolicy
 {
     private readonly IClipboardService _clipboardService;
-    private string? _lastIngestedFingerprint; // 用于连续去重
-    private const int DedupWindowMs = 1000;   // 去重时间窗口 (v1 简单实现：只要指纹变了就算新，或者强制去重)
+    private readonly IngestLedger _ledger;
 
+    /// <summary>便利构造：自带私有账本（仅用于纯策略单测）。</summary>
     public IngestPolicy(IClipboardService clipboardService)
+        : this(clipboardService, new IngestLedger())
     {
-        _clipboardService = clipboardService;
     }
+
+    public IngestPolicy(IClipboardService clipboardService, IngestLedger ledger)
+    {
+        _clipboardService = clipboardService ?? throw new ArgumentNullException(nameof(clipboardService));
+        _ledger = ledger ?? throw new ArgumentNullException(nameof(ledger));
+    }
+
+    public IngestLedger Ledger => _ledger;
 
     public IngestDecision Decide(ClipboardSnapshot snapshot)
     {
@@ -47,20 +65,30 @@ public class IngestPolicy
             return new IngestDecision { Type = IngestDecisionType.Deny, Reason = "SelfWriteback" };
         }
 
-        // 3. 连续去重：检查是否和上一次采集的一样
-        if (snapshot.Fingerprint == _lastIngestedFingerprint)
+        // 3. 连续去重：只与“已被 Core 事件确认落地”的指纹比较
+        if (!string.IsNullOrEmpty(snapshot.Fingerprint)
+            && snapshot.Fingerprint == _ledger.LastCommittedFingerprint)
         {
             return new IngestDecision { Type = IngestDecisionType.Deny, Reason = "Duplicate" };
         }
 
-        // TODO (M5.X): 在这里检查 limits (大小限制)
-
         return new IngestDecision { Type = IngestDecisionType.Allow, Reason = "Pass" };
     }
 
-    // 当快照成功 Ingest 后调用，更新去重状态
+    /// <summary>
+    /// Core 已接受本次 ingest 命令（拿到 <paramref name="requestId"/>）：
+    /// 只登记 pending，**不**推进去重状态。结算发生在事件到达时。
+    /// </summary>
+    public void OnCommandAccepted(ClipboardSnapshot snapshot, string? requestId)
+    {
+        _ledger.RegisterPending(requestId, snapshot.Fingerprint);
+    }
+
+    /// <summary>
+    /// 已由 <c>ITEM_META_ADDED(origin=local)</c> 确认落库：推进连续去重状态。
+    /// </summary>
     public void OnIngestSuccess(ClipboardSnapshot snapshot)
     {
-        _lastIngestedFingerprint = snapshot.Fingerprint;
+        _ledger.Commit(snapshot.Fingerprint);
     }
 }

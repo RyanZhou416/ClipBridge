@@ -1,7 +1,37 @@
 // cb_core/src/session.rs
 
+// 会话骨架（§4.4.10）：原 7868 行的单体 `actor.rs` 已按纯移动拆成下面几个模块。
+//   - `actor.rs`     会话句柄构造（spawn）、状态迁移、心跳/超时、终态守卫；
+//   - `run_loop.rs`  主循环 `run_actor`（t38 从 `actor.rs` 搬出，骨架回到 ≤600 行）；
+//   - `control.rs`   控制消息唯一鉴权入口与分发 `handle_control_msg`（t38 搬出）；
+//   - `events.rs`    会话层事件出口：只构造类型化 `CoreEvent`（t38 C-1，零手拼 JSON）；
+//   - `handshake.rs` Hello / OPAQUE / TOFU / 预认证预算；
+//   - `meta.rs`      元数据与条目删除的限额/授权判定；
+//   - `transfer/`    C1 传输执行体（t20 细拆 state/plan/recv/send/registry/effects）；
+//   - `imports.rs`   兄弟模块共享的 `use` 表（re-export，无逻辑）。
+//
+// 同波次交付的"会话骨架"三件（尚未接线到 `net`，接线规格见 `supervisor.rs`）：
+//   - `dial_policy.rs` 拨号决策状态机（地址簿 + 退避 jitter + 熔断）；
+//   - `supervisor.rs`  唯一拨号决策点 + `SessionSlot.generation` 世代防线 + 熔断事件；
+//   - `shared.rs`      会话共享态的无锁表示（取代 4 个 `Arc<Mutex<..>>`）。
 mod actor;
+mod admit;
+mod control;
+mod dial_policy;
+mod events;
+mod handshake;
+mod imports;
+mod meta;
+mod run_loop;
+mod shared;
+mod supervisor;
+mod transfer;
 pub use actor::SessionActor; // 导出 Actor 供 NetManager 使用
+
+// D5-G3（t55）：最小测试钩子只需要的三个项，**仅 crate 内可见**（不进 `pub` 面）。
+// `session::transfer` 仍是私有 mod；集成测试经 `Core::__test_transfer_finish` 间接驱动，
+// 不打开状态机本身（见 `api/mod.rs` 该钩子与 `cb_core/tests/transfer_cancel.rs`）。
+pub(crate) use transfer::{effects::SessionTransferEffects, TransferOutcome, TransferRegistry};
 
 use crate::api::PeerConnectionState;
 use std::net::SocketAddr;
@@ -79,23 +109,69 @@ impl TransferLoad {
 }
 
 /// 发送给 Session Actor 的命令
+///
+/// # §4.4.5 双 lane 分流表（t29）
+///
+/// 会话命令按「丢了会不会出错」分成两条有界队列；**分流点在
+/// [`SessionHandle`] 的三个投递原语上，不在这个枚举上** —— 枚举只描述命令，
+/// 走哪条 lane 由下面的表决定（这也是 t9 门禁的输入）。
+///
+/// | 命令 | lane | 投递原语 | 理由 |
+/// |---|---|---|---|
+/// | `Shutdown` | ctrl | [`SessionHandle::shutdown`]（`send().await`） / 批量回收用 [`SessionHandle::try_send_ctrl`] | 停机指令绝不能被"队列满"吞掉；单个目标必须可靠送达 |
+/// | `CancelTransfer` | ctrl | 单目标 `send_ctrl`；广播轮询用 `try_send_ctrl` | §4.4.5 明列"取消不可丢"：丢了会让传输一直占着槽位/permit |
+/// | `RequestTransfer` / `RequestTransferWithId` | ctrl | `send_ctrl`（内部就是 `ctrl_tx.send().await`） | 携带 `oneshot::reply`（= Response 语义）：丢弃会让调用方永久挂在 reply 上 |
+/// | `SendMeta` | meta | [`SessionHandle::try_send_meta`] | 元数据广播可丢/可重试（§4.4.5）；满了发 `BACKPRESSURE` 事件而不是阻塞所有 peer |
+/// | `SendDelete` | meta | `try_send_meta` | 与 `SendMeta` 同属"广播族"：多会话扇出不能因为一个慢会话阻塞 NetManager 主循环；丢弃时同样发 `BACKPRESSURE`（可见，不静默） |
+///
+/// 容量：ctrl [`CTRL_LANE_CAPACITY`] = 8（少而必须送达），meta
+/// [`META_LANE_CAPACITY`] = 32（允许突发，满了可丢）。
+///
+/// 为什么不把 lane 编码进枚举：同一条命令在不同调用点可能需要不同策略（例如
+/// `CancelTransfer` 单目标要可靠、广播轮询要非阻塞），策略属于**调用点**，
+/// 不属于命令本身。把策略塞进枚举会让 actor 端出现"同一变体两种语义"。
 #[derive(Debug)]
 pub enum SessionCmd {
 	/// 发送元数据
 	SendMeta(Box<crate::model::ItemMeta>),
 	/// 关闭会话
 	Shutdown,
-	/// 请求向对端拉取文件 (B 端发起)
+	/// 请求向对端拉取文件 (B 端发起)：**过渡变体，t18 起废弃**。
+	///
+	/// transfer_id 由 actor 内部 `Uuid::new_v4()` 生成，与
+	/// `cb_ensure_content_cached` 在边界生成的 id 对不上（§4.5.6 使用约束 3）。
+	/// 新代码必须用 [`SessionCmd::RequestTransferWithId`]。
+	///
+	/// TODO(t21/net-owner)：`cb_core/src/net/mod.rs` 的 `try_send_transfer_request`
+	/// 全部切到新变体后，删除本变体与 actor 里的对应分支。
 	RequestTransfer {
 		item_id: String,
 		file_id: Option<String>,
 		reply_tx: tokio::sync::oneshot::Sender<anyhow::Result<String>>, // 返回 transfer_id
+	},
+	/// 请求向对端拉取文件，`transfer_id` 由**调用边界生成并传入**（§4.5.1 / §4.5.6）。
+	///
+	/// 约定：`cb_ensure_content_cached` 在边界生成 `transfer_id` 并**立即返回**，
+	/// 事件 `CONTENT_CACHED.transfer_id` 必须与返回值是同一个字符串。因此 actor
+	/// 不得自己生成 id —— 它只负责把传入值填进 `ContentGet.msg_id` 并回传。
+	RequestTransferWithId {
+		item_id: String,
+		file_id: Option<String>,
+		transfer_id: String,
+		/// 回传同一个 `transfer_id`（成功）或错误原因。
+		reply_tx: tokio::sync::oneshot::Sender<anyhow::Result<String>>,
 	},
 	/// 取消本地发起的传输 (B 端取消)
 	CancelTransfer { transfer_id: String },
 	/// 发送删除：向对端发送 ItemDelete
 	SendDelete { item_id: String },
 }
+
+/// §4.4.5：控制 lane 容量。少而必须送达（Shutdown / Cancel / 带 reply 的请求）。
+pub const CTRL_LANE_CAPACITY: usize = 8;
+
+/// §4.4.5：元数据 lane 容量。允许突发；满了 `try_send` 失败并发 `BACKPRESSURE`。
+pub const META_LANE_CAPACITY: usize = 32;
 
 /// Session 对外暴露的句柄 (线程安全)
 #[derive(Clone, Debug)]
@@ -107,7 +183,16 @@ pub struct SessionHandle {
 	/// 会话状态
 	pub state: Arc<Mutex<SessionState>>,
 
-	pub cmd_tx: mpsc::Sender<SessionCmd>,
+	/// §4.4.5 控制 lane：**不可丢**。容量 [`CTRL_LANE_CAPACITY`]。
+	///
+	/// 投递请走 [`SessionHandle::send_ctrl`]（`send().await`）或
+	/// [`SessionHandle::try_send_ctrl`]（扇出/维护路径的显式 best-effort）。
+	pub ctrl_tx: mpsc::Sender<SessionCmd>,
+
+	/// §4.4.5 元数据 lane：**可丢/可重试**。容量 [`META_LANE_CAPACITY`]。
+	///
+	/// 投递请走 [`SessionHandle::try_send_meta`]（满了由调用方发 `BACKPRESSURE`）。
+	pub meta_tx: mpsc::Sender<SessionCmd>,
 
 	/// 会话种类（控制 / 数据）。
 	pub kind: SessionKind,
@@ -162,22 +247,58 @@ impl SessionHandle {
 		}
 	}
 
-	pub async fn shutdown(&self) {
-		let _ = self.cmd_tx.send(SessionCmd::Shutdown).await;
+	/// 控制 lane 投递（**永不丢**，§4.4.5）：队列满时等待，直到 actor 取走。
+	///
+	/// 返回 `false` 只表示 actor 已经结束（接收端关闭）—— 此时命令无处可去，
+	/// 调用方应把会话当已死处理。
+	pub async fn send_ctrl(&self, cmd: SessionCmd) -> bool {
+		self.ctrl_tx.send(cmd).await.is_ok()
+	}
+
+	/// 控制 lane 的**非阻塞**投递：只用于扇出/维护回收这类"对每个会话都试一次"
+	/// 的路径 —— 那里阻塞任一慢会话会拖住整个 NetManager 主循环。
+	///
+	/// 返回 `false` 表示队列满或 actor 已结束（调用方负责记日志）。
+	pub fn try_send_ctrl(&self, cmd: SessionCmd) -> bool {
+		self.ctrl_tx.try_send(cmd).is_ok()
+	}
+
+	/// 元数据 lane 投递（可丢，§4.4.5）。
+	///
+	/// 返回 `Err(TrySendError)` 时由调用方决定是否发 `BACKPRESSURE` 事件
+	/// （生产路径是 `planes/net/broadcast.rs`：那里同时持有事件 sink）。
+	pub fn try_send_meta(
+		&self,
+		cmd: SessionCmd,
+	) -> Result<(), mpsc::error::TrySendError<SessionCmd>> {
+		self.meta_tx.try_send(cmd)
+	}
+
+	/// 会话是否已结束：两条 lane 的接收端都关了才算（单条关闭只意味着该 lane 无人消费）。
+	pub fn is_closed(&self) -> bool {
+		self.ctrl_tx.is_closed() && self.meta_tx.is_closed()
+	}
+
+	/// 关停会话（控制 lane，`send().await` 永不丢）。
+	pub async fn shutdown(&self) -> bool {
+		self.send_ctrl(SessionCmd::Shutdown).await
 	}
 
 	/// 仅测试使用：构造一个最小可用句柄（不启动 actor、不持有连接）。
 	#[cfg(test)]
 	pub(crate) fn for_test(device_id: &str) -> Self {
-		let (cmd_tx, cmd_rx) = mpsc::channel(4);
-		// 保留接收端存活，否则 `cmd_tx.is_closed()` 会立即为 true，
-		// 连接池会把测试句柄当成死连接。测试里泄漏一个 4 槽 channel 无关紧要。
-		std::mem::forget(cmd_rx);
+		let (ctrl_tx, ctrl_rx) = mpsc::channel(CTRL_LANE_CAPACITY);
+		let (meta_tx, meta_rx) = mpsc::channel(META_LANE_CAPACITY);
+		// 保留接收端存活，否则 `*.is_closed()` 会立即为 true，
+		// 连接池会把测试句柄当成死连接。测试里泄漏两个有界 channel 无关紧要。
+		std::mem::forget(ctrl_rx);
+		std::mem::forget(meta_rx);
 		Self {
 			initial_id: device_id.to_string(),
 			peer_id: Arc::new(Mutex::new(Some(device_id.to_string()))),
 			state: Arc::new(Mutex::new(SessionState::Online)),
-			cmd_tx,
+			ctrl_tx,
+			meta_tx,
 			kind: SessionKind::Data,
 			remote_addr: None,
 			peer_data_ports: Arc::new(Mutex::new(Vec::new())),

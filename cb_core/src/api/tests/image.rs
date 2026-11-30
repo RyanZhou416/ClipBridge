@@ -9,33 +9,37 @@ fn ingest_same_image_dedup_cache() {
 
 	let ts1 = crate::util::now_ms();
 	let _ = core
-		.ingest_local_copy(crate::clipboard::ClipboardSnapshot::Image {
+		.ingest_local_copy_blocking(crate::clipboard::ClipboardSnapshot::Image {
 			bytes: bytes.clone(),
 			mime: "image/png".to_string(),
 			ts_ms: ts1,
 		})
 		.unwrap();
 
-	let n_cache_1 = {
-		let store = core.inner.store.lock().unwrap();
-		store.cache_row_count_for_sha(&sha).unwrap()
-	};
+	let sha_q = sha.clone();
+	let n_cache_1 = core
+		.inner
+		.store()
+		.run_write(move |store| store.cache_row_count_for_sha(&sha_q))
+		.unwrap();
 	assert_eq!(n_cache_1, 1);
 
 	let ts2 = ts1 + 1;
 	let _ = core
-		.ingest_local_copy(crate::clipboard::ClipboardSnapshot::Image {
+		.ingest_local_copy_blocking(crate::clipboard::ClipboardSnapshot::Image {
 			bytes: bytes.clone(),
 			mime: "image/png".to_string(),
 			ts_ms: ts2,
 		})
 		.unwrap();
 
-	let n_cache_2 = {
-		let store = core.inner.store.lock().unwrap();
-		store.cache_row_count_for_sha(&sha).unwrap()
-	};
+	let sha_q = sha.clone();
+	let n_cache_2 = core
+		.inner
+		.store()
+		.run_write(move |store| store.cache_row_count_for_sha(&sha_q))
+		.unwrap();
 	assert_eq!(n_cache_2, 1);
 
-	assert!(core.inner.cas.blob_exists(&sha));
+	assert!(core.inner.cas().blob_exists(&sha));
 }

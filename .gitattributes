@@ -1,0 +1,5 @@
+/platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS/Assets/LogDocument/** -text
+/platforms/windows/ClipBridgeShell_CS/LogDocumentSource/package.json -text
+/platforms/windows/ClipBridgeShell_CS/LogDocumentSource/package-lock.json -text
+/platforms/windows/ClipBridgeShell_CS/LogDocumentSource/index.html -text
+/platforms/windows/ClipBridgeShell_CS/LogDocumentSource/page.css -text

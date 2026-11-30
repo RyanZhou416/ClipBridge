@@ -8,12 +8,16 @@ using ClipBridgeShell_CS.Core.Models;
 namespace ClipBridgeShell_CS.Services.Logging;
 
 /// <summary>
-/// 后台批量写入日志到核心的调度器
+/// 后台批量写入日志到核心的调度器。
+/// <para>
+/// 日志**不走事件**：核心文档 4.5.6 约束 1 已取消“日志写入事件”这一设计，
+/// 日志读取一律通过 <c>cb_logs_*</c> 查询接口。这里不得再向事件泵注入任何伪造事件，
+/// 否则 Core 事件流的 <c>seq</c> 语义会被外壳污染。
+/// </para>
 /// </summary>
 public sealed class CoreLogDispatcher : IDisposable
 {
     private readonly ICoreHostService _coreHost;
-    private readonly EventPumpService? _eventPump;
     private readonly ConcurrentQueue<LogEntry> _queue = new();
     private readonly SemaphoreSlim _semaphore = new(0);
     private readonly CancellationTokenSource _cts = new();
@@ -27,17 +31,9 @@ public sealed class CoreLogDispatcher : IDisposable
     /// </summary>
     public event Action<List<LogEntry>>? BatchWritten;
 
-    /// <summary>
-    /// 单条日志写入完成回调：当一条日志写入完成时立即触发（用于实时显示）
-    /// </summary>
-#pragma warning disable CS0067
-    public event Action<LogEntry>? LogWritten;
-#pragma warning restore CS0067
-
-    public CoreLogDispatcher(ICoreHostService coreHost, EventPumpService? eventPump = null)
+    public CoreLogDispatcher(ICoreHostService coreHost)
     {
         _coreHost = coreHost;
-        _eventPump = eventPump;
         _backgroundTask = Task.Run(ProcessLogsAsync);
     }
 
@@ -176,22 +172,6 @@ public sealed class CoreLogDispatcher : IDisposable
                 // 写入失败，记录但不阻塞
                 System.Diagnostics.Debug.WriteLine($"[CoreLogDispatcher] Failed to write log: {ex.Message}");
             }
-        }
-
-        // 批量写入完成后，统一发送一次 LOG_WRITTEN 事件
-        // 这样避免每条日志都触发事件，导致多个 TickOnce 并发执行
-        if (_eventPump != null && batch.Count > 0)
-        {
-            var eventJson = System.Text.Json.JsonSerializer.Serialize(new
-            {
-                type = "LOG_WRITTEN",
-                ts_ms = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-                payload = new
-                {
-                    batch_count = batch.Count
-                }
-            });
-            _eventPump.Enqueue(eventJson);
         }
     }
 

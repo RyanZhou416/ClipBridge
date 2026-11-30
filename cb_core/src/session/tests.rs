@@ -72,9 +72,12 @@ struct TestContext {
 	config: CoreConfig,
 	sink: Arc<TestSink>,
 	transport: Arc<Transport>, // 保持引用防止 drop
-	store: Arc<Mutex<Store>>,
+	store: crate::planes::store::StoreHandle,
+	/// t19：`cb-store` 执行体宿主必须活到测试结束——它是 channel 的最后一份
+	/// 发送端，提前 drop 会让执行体线程退出、后续命令一律 `Closed`。
+	_store_host: crate::planes::store::StoreHost,
 	cas: Cas,
-	log_store: Arc<Mutex<LogStore>>,
+	log_store: crate::planes::log::SharedStore,
 }
 
 fn setup(name: &str, password: &str) -> TestContext {
@@ -98,9 +101,10 @@ fn setup(name: &str, password: &str) -> TestContext {
 		disable_network: false,
 	};
 
-	// 初始化 DB (为了 TOFU 表)
-	let _ = Store::open(&config.data_dir).unwrap();
-	let store = Arc::new(Mutex::new(Store::open(&config.data_dir).unwrap()));
+	// 初始化 DB (为了 TOFU 表)：写连接交给 `cb-store` 执行体，测试只拿句柄。
+	let store = Store::open(&config.data_dir).unwrap();
+	let reader = Arc::new(crate::store::StoreReader::open(&config.data_dir));
+	let (store, store_host) = crate::planes::store::StoreHost::spawn(store, reader);
 	let cas = Cas::new(&config.cache_dir).expect("Failed to init CAS");
 	let log_store = Arc::new(Mutex::new(
 		LogStore::open(&config.data_dir).expect("Failed to init LogStore"),
@@ -116,6 +120,7 @@ fn setup(name: &str, password: &str) -> TestContext {
 		sink,
 		transport,
 		store,
+		_store_host: store_host,
 		cas,
 		log_store,
 	}

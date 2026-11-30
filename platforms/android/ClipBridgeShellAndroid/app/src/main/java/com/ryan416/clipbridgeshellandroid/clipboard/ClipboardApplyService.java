@@ -37,11 +37,22 @@ public class ClipboardApplyService {
 		this.awaiter = awaiter;
 	}
 
-	/** 路由器回调：收到 meta 后触发拉取并应用 */
-	public void onItemMeta(JSONObject meta) {
+	/**
+	 * 路由器回调：收到 meta 后触发拉取并应用。
+	 *
+	 * @param meta  ItemMeta 对象
+	 * @param local 是否 {@code origin=local}：本机刚复制的内容本来就在系统剪贴板里，
+	 *              再走一次 ensure_content_cached + 回写只会制造无谓的自我写回，直接跳过。
+	 */
+	public void onItemMeta(JSONObject meta, boolean local) {
+		if (local) {
+			Log.d(TAG, "skip applying local-origin meta (already on this device)");
+			return;
+		}
+
 		// 只做最小闭环：拿 item_id
 		final String itemId = meta.optString("item_id", null);
-		if (itemId == null) {
+		if (itemId == null || itemId.isEmpty()) {
 			Log.w(TAG, "meta missing item_id");
 			return;
 		}

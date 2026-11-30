@@ -1,9 +1,10 @@
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 use crate::model::{FileMeta, ItemContent, ItemKind, ItemMeta, ItemPreview};
 use crate::policy::{decide, MetaStrategy, PolicyOutcome, SizeLimits};
-use crate::util::{sha256_hex, truncate_chars};
+use crate::util::hash::sha256_hex;
+use crate::util::id::new_uuid_v4;
+use crate::util::size::{bytes_to_i64, truncate_chars};
 
 const FILELIST_MIME: &str = "application/x-clipbridge-filelist+json";
 
@@ -46,6 +47,25 @@ pub struct IngestPlan {
 	pub content_bytes: Vec<u8>, // 真正要写入 CAS 的字节（FileList 写的是 manifest JSON）
 }
 
+/// 快照的「类型 + 自报字节数」：**不哈希**，O(1)（FileList 只做一次 sum）。
+///
+/// §4.5.1 的 ingest 命令入口用它做硬上限预检：调用线程只碰元数据，绝不碰内容字节。
+/// 口径必须与 [`build_item_meta`] 计算出的 `meta.size_bytes` 完全一致，
+/// 否则「命令入口拒绝」与「管道内拒绝」会给出不同结论。
+#[must_use]
+pub fn snapshot_kind_and_size(snap: &ClipboardSnapshot) -> (ItemKind, i64) {
+	match snap {
+		ClipboardSnapshot::Text { text_utf8, .. } => {
+			(ItemKind::Text, bytes_to_i64(text_utf8.len()))
+		}
+		ClipboardSnapshot::Image { bytes, .. } => (ItemKind::Image, bytes_to_i64(bytes.len())),
+		ClipboardSnapshot::FileList { files, .. } => {
+			let total: i64 = files.iter().map(|f| f.size_bytes).sum();
+			(ItemKind::FileList, total)
+		}
+	}
+}
+
 fn snapshot_content_bytes(snap: &ClipboardSnapshot) -> Vec<u8> {
 	match snap {
 		ClipboardSnapshot::Text { text_utf8, .. } => text_utf8.as_bytes().to_vec(),
@@ -58,7 +78,7 @@ fn snapshot_content_bytes(snap: &ClipboardSnapshot) -> Vec<u8> {
 }
 
 pub fn build_item_meta(deps: &LocalIngestDeps<'_>, snap: &ClipboardSnapshot) -> ItemMeta {
-	let item_id = Uuid::new_v4().to_string();
+	let item_id = new_uuid_v4();
 
 	match snap {
 		ClipboardSnapshot::Text { text_utf8, ts_ms } => {
@@ -73,7 +93,7 @@ pub fn build_item_meta(deps: &LocalIngestDeps<'_>, snap: &ClipboardSnapshot) -> 
 				created_ts_ms: *ts_ms,
 				source_device_id: deps.device_id.to_string(),
 				source_device_name: Some(deps.device_name.to_string()),
-				size_bytes: bytes.len() as i64,
+				size_bytes: bytes_to_i64(bytes.len()),
 				preview: ItemPreview {
 					text: Some(preview),
 					..Default::default()
@@ -81,7 +101,7 @@ pub fn build_item_meta(deps: &LocalIngestDeps<'_>, snap: &ClipboardSnapshot) -> 
 				content: ItemContent {
 					mime: "text/plain".to_string(),
 					sha256: sha,
-					total_bytes: bytes.len() as i64,
+					total_bytes: bytes_to_i64(bytes.len()),
 				},
 				files: vec![],
 				expires_ts_ms: Some(*ts_ms + 7 * 24 * 3600 * 1000),
@@ -98,12 +118,12 @@ pub fn build_item_meta(deps: &LocalIngestDeps<'_>, snap: &ClipboardSnapshot) -> 
 				created_ts_ms: *ts_ms,
 				source_device_id: deps.device_id.to_string(),
 				source_device_name: Some(deps.device_name.to_string()),
-				size_bytes: bytes.len() as i64,
+				size_bytes: bytes_to_i64(bytes.len()),
 				preview: ItemPreview::default(),
 				content: ItemContent {
 					mime: mime.clone(),
 					sha256: sha,
-					total_bytes: bytes.len() as i64,
+					total_bytes: bytes_to_i64(bytes.len()),
 				},
 				files: vec![],
 				expires_ts_ms: Some(*ts_ms + 7 * 24 * 3600 * 1000),
@@ -118,7 +138,7 @@ pub fn build_item_meta(deps: &LocalIngestDeps<'_>, snap: &ClipboardSnapshot) -> 
 			let metas: Vec<FileMeta> = files
 				.iter()
 				.map(|f| FileMeta {
-					file_id: Uuid::new_v4().to_string(),
+					file_id: new_uuid_v4(),
 					rel_name: f.rel_name.clone(),
 					size_bytes: f.size_bytes,
 					sha256: f.sha256.clone(),
@@ -141,7 +161,7 @@ pub fn build_item_meta(deps: &LocalIngestDeps<'_>, snap: &ClipboardSnapshot) -> 
 				content: ItemContent {
 					mime: FILELIST_MIME.to_string(),
 					sha256: sha,
-					total_bytes: manifest.len() as i64,
+					total_bytes: bytes_to_i64(manifest.len()),
 				},
 				files: metas,
 				expires_ts_ms: Some(*ts_ms + 7 * 24 * 3600 * 1000),

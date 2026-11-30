@@ -28,7 +28,7 @@ if (-not (Test-Path -LiteralPath $exportsFile)) {
 
 # ---- 1) 权威导出集 ---------------------------------------------------------
 $canonical = @(
-    Select-String -LiteralPath $exportsFile -Pattern 'pub\s+(?:unsafe\s+)?extern\s+"C"\s+fn\s+(cb_[A-Za-z0-9_]+)' -AllMatches |
+    Select-String -LiteralPath $exportsFile -Pattern 'pub\s+(?:unsafe\s+)?extern\s+"C"\s+fn\s+(cb_[A-Za-z0-9_]+)' -AllMatches -CaseSensitive |
         ForEach-Object { $_.Matches } |
         ForEach-Object { $_.Groups[1].Value } |
         Sort-Object -Unique
@@ -81,7 +81,7 @@ foreach ($platform in @('windows', 'macos', 'android')) {
     $declared = @(
         Get-Content -LiteralPath $header |
             Where-Object { $_ -notmatch '^\s*(//|/\*|\*)' } |
-            Select-String -Pattern '\b(cb_[A-Za-z0-9_]+)\s*\(' -AllMatches |
+            Select-String -Pattern '\b(cb_[A-Za-z0-9_]+)\s*\(' -AllMatches -CaseSensitive |
             ForEach-Object { $_.Matches } |
             ForEach-Object { $_.Groups[1].Value } |
             Sort-Object -Unique

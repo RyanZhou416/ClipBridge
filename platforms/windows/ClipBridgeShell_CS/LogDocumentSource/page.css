@@ -1,0 +1,66 @@
+:root {
+  color-scheme: light dark;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+html, body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  color: CanvasText;
+  background: Canvas;
+  font-family: system-ui, sans-serif;
+}
+
+#logs {
+  width: 100%;
+  height: 100%;
+}
+
+#log-menu {
+  position: fixed;
+  z-index: 1000;
+  min-width: 11rem;
+  padding: 4px;
+  color: CanvasText;
+  background: Canvas;
+  border: 1px solid GrayText;
+  border-radius: 4px;
+  box-shadow: 0 4px 12px rgb(0 0 0 / 25%);
+}
+
+#log-menu[hidden] {
+  display: none;
+}
+
+#log-menu button {
+  display: block;
+  width: 100%;
+  text-align: start;
+  padding: 5px 8px;
+  color: inherit;
+  background: transparent;
+  border: none;
+  border-radius: 2px;
+  font: inherit;
+  cursor: default;
+}
+
+#log-menu button:focus-visible,
+#log-menu button:hover {
+  color: HighlightText;
+  background: Highlight;
+  outline: none;
+}
+
+#log-menu button:disabled {
+  color: GrayText;
+}

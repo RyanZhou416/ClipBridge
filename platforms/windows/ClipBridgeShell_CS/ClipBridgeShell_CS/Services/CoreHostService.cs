@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Threading;
 using System.Threading.Tasks;
 using ClipBridgeShell_CS.Contracts.Services;
 using ClipBridgeShell_CS.Core.Models;
@@ -36,9 +37,18 @@ public sealed class CoreHostService : ICoreHostService
     private readonly uint _expectedFfiAbiMajor;
     private CoreInterop.CbOnEventFn? _onEventThunk;
     private GCHandle _selfHandle;
-    private IntPtr _coreHandle = IntPtr.Zero;
+    // 世代句柄（核心文档 4.8.4）：u64 索引，不是指针。0 表示无效/已关停，
+    // 外壳只做透传，绝不解引用、不持久化。
+    private ulong _coreHandle;
     // 保护 _coreHandle 的“取句柄 → 调用 FFI”与 ShutdownAsync 的“清空 → cb_shutdown”互斥。
     private readonly object _handleLock = new();
+    // 串行化 Initialize/Shutdown/InitializeWithAccount。只使用 WaitAsync：
+    // UI 线程等待生命周期锁时绝不能阻塞消息循环。
+    private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
+    // 捕获触发初始化的调用方（生产路径 = UI）的 SynchronizationContext。
+    // 初始化体已经整体移到线程池，StateChanged 必须回到该上下文，
+    // 否则订阅者在线程池上创建 DispatcherTimer/改绑定属性会违反 WinUI 线程亲和性。
+    private SynchronizationContext? _stateChangedContext;
     private readonly EventPumpService _eventPump;
     private readonly ILocalSettingsService _localSettingsService;
     private readonly IAccountService? _accountService;
@@ -53,6 +63,23 @@ public sealed class CoreHostService : ICoreHostService
     };
     // 保存当前账号 UID，用于检测账号切换
     private string? _currentAccountUid;
+
+    // 设备策略写入必须严格按用户触发顺序执行：
+    // 每次调用都排进同一个 Core 级串行任务尾，而不是由某个页面自己起消费者。
+    // 这样跨页面/跨 ViewModel 的快速切换也不会出现“旧写入后完成、覆盖新状态”。
+    private readonly SerializedTaskTail _policyWrites = new();
+
+    // 尚未被核心确认的策略意图（per-Core，跨页面共享），用于刷新时覆盖旧快照。
+    private readonly PeerPolicyIntentRegistry _policyIntents = new();
+    private readonly object _policyIntentGate = new();
+
+    // Core 生命周期代号：每次 shutdown/initialize 都递增。排队的设备写携带入队时的代号，
+    // 一旦核心已经关停并用新账号重新初始化，旧写就不能再落到新账号的 store 上。
+    private long _coreLifecycleEpoch;
+
+    // 设备页快照的“年龄”信号：入队、结算、生命周期切换都会递增。
+    // DevicesViewModel 在 ListPeers 之前捕获、在应用旧快照之前复核。
+    private long _peerPolicyMutationVersion;
 
     /// <summary>
     /// 仅供测试宿主使用：置 true 后传给 core 的 config 会带 disable_network=true，
@@ -118,13 +145,66 @@ public sealed class CoreHostService : ICoreHostService
         };
     }
 
+    /// <summary>
+    /// 启动核心。等待生命周期锁与全部初始化工作都不在 UI 线程上同步执行：
+    /// UI 线程只做状态位更新与事件投递，目录探测/建库/DLL/ABI/FFI 全在线程池。
+    /// </summary>
     public async Task InitializeAsync(CancellationToken ct = default)
+    {
+        CaptureStateChangedContext();
+        await _lifecycleGate.WaitAsync(ct).ConfigureAwait(true);
+        try
+        {
+            await InitializeCoreAsync(ct).ConfigureAwait(true);
+        }
+        finally
+        {
+            _lifecycleGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// 初始化核心（调用方必须已持有 <see cref="_lifecycleGate"/>）。
+    /// 状态位在调用方上下文立即更新；实际初始化体通过 Task.Run 下沉到线程池。
+    /// </summary>
+    private async Task InitializeCoreAsync(CancellationToken ct)
     {
         if (State is CoreState.Loading or CoreState.Ready) return;
 
-        _logger?.LogInformation("CoreHostService initializing...");
+        // 新生命周期开始：让仍排在策略任务尾里的旧设备写失效，并清掉旧账号的未结算意图。
+        BeginNewCoreLifecycle();
+
         LastError = null;
         SetState(CoreState.Loading);
+
+        try
+        {
+            await Task.Run(() => InitializeCoreBodyAsync(ct), ct).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+            // 取消只作用于“尚未开始执行”的初始化；已经进入 FFI 的调用会自然完成。
+            SetState(CoreState.NotLoaded);
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // 初始化体本身已对可预期失败做了 Degraded 归类；这里兜住账号/存储等
+            // 在旧的 UI 线程续体上可能逸出的异常，避免 State 永远停在 Loading。
+            Diagnostics.LastInitSummary = $"Init failed: {ex.GetType().Name}: {ex.Message}";
+            LastError = ex.Message;
+            SetState(CoreState.Degraded);
+        }
+    }
+
+    /// <summary>
+    /// 初始化体：只允许在线程池线程执行。包含目录创建、便携路径探测、DLL/ABI 检查、
+    /// cb_init 以及初始化后的日志写入，因此即使一次初始化很慢也不会冻结 UI。
+    /// </summary>
+    private async Task InitializeCoreBodyAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        _logger?.LogInformation("CoreHostService initializing...");
 
         // 账号凭据必须在初始化核心之前可用：core 用 account_password 注册 OPAQUE 账号，
         // 空密码 = 任何 LAN peer 都能通过握手并被自动 TOFU 固定（审计 F11，fail-closed）。
@@ -311,49 +391,60 @@ public sealed class CoreHostService : ICoreHostService
             var initStartTime = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - 50; // 减去50ms，确保早于核心初始化日志
 
             // [FIX] 必须使用 Task.Run 避免阻塞 UI 线程，虽然 init 应该很快
-            await Task.Run(() =>
+            var initData = await Task.Run(() =>
             {
                 var envelopePtr = CoreInterop.cb_init(configJson, _onEventThunk, userData);
                 var envelopeJson = CoreInterop.PtrToStringAndFree(envelopePtr);
                 Diagnostics.LastInitEnvelopeJson = envelopeJson;
 
-                // [FIX 7] 解析结果并提取 Handle
-                // 假设成功时 JSON 为: {"ok": true, "data": {"handle": 12345678}} 或 {"ok": true, "data": 12345678}
-                if (!TryParseEnvelope<JsonElement>(envelopeJson, out var dataEl, out var errCode, out var errMsg))
+                // 成功信封（核心文档 4.8.7）：
+                //   {"ok":true,"data":{"handle":"<u64 十进制字符串>","instance_id":"uuid","event_seq":0}}
+                // handle 是世代索引，不是指针：按无符号 64 位解析，绝不解引用。
+                if (!TryParseEnvelope<CoreInitData>(envelopeJson, out var parsed, out var errCode, out var errMsg)
+                    || parsed is null)
                 {
                     throw new Exception($"Core error: {errCode} - {errMsg}");
                 }
 
-                var handle = ExtractHandle(dataEl, out var handleError);
-                if (handleError != null)
+                if (parsed.Handle == 0)
                 {
-                    throw new Exception(handleError);
+                    throw new Exception("Init OK but returned an invalid core handle (0).");
                 }
 
-                if (handle == IntPtr.Zero)
-                {
-                    throw new Exception("Init OK but returned handle is NULL/Zero.");
-                }
-
-                // 句柄的写入也必须与 ShutdownAsync 的读取/清空互斥。
-                lock (_handleLock)
-                {
-                    _coreHandle = handle;
-                }
+                return parsed;
             });
 
-            _logger?.LogInformation("Core initialized successfully, handle: {Handle}", _coreHandle);
+            // 句柄的写入也必须与 ShutdownAsync 的读取/清空互斥。
+            lock (_handleLock)
+            {
+                _coreHandle = initData.Handle;
+            }
+
+            // instance_id 是“这一次 Core 实例”的标识（4.8.1）：持久化上一次的值，
+            // 变化即丢弃全部本地投影（由事件泵统一清空 History/Peer/Transfer/ingest 账本）。
+            await ApplyCoreInstanceAsync(initData).ConfigureAwait(true);
+
+            _logger?.LogInformation(
+                "Core initialized successfully, handle: {Handle}, instance_id: {InstanceId}, event_seq: {EventSeq}",
+                _coreHandle,
+                initData.InstanceId ?? "(none)",
+                initData.EventSeq);
             Diagnostics.LastInitSummary = "Init OK";
             SetState(CoreState.Ready);
             StartupTrace.Mark("core-ready");
 
-            // 写入"核心开"日志到核心（使用较早的时间戳，使其出现在核心初始化日志之前）
+            // 写入"核心开"日志到核心（使用较早的时间戳，使其出现在核心初始化日志之前）。
+            // 通过 TryUseHandle 走句柄锁：State=Ready 之后策略写入/日志查询可能已经并发进入，
+            // 不能绕过锁直接读 _coreHandle 调 FFI。
             try
             {
-                var currentLang = GetCurrentLanguage();
                 var messageEn = "-------------Core Started-----------";
                 var messageZhCn = "-------------核心开-----------";
-                WriteLogCore(_coreHandle, 2, "System", "Separator", messageEn, messageZhCn, null, null, initStartTime);
+                TryUseHandle(h =>
+                {
+                    WriteLogCore(h, 2, "System", "Separator", messageEn, messageZhCn, null, null, initStartTime);
+                    return true;
+                });
             }
             catch (Exception ex)
             {
@@ -397,64 +488,76 @@ public sealed class CoreHostService : ICoreHostService
     /// </summary>
     public async Task InitializeWithAccountAsync(CancellationToken ct = default)
     {
-        // 获取新的账号信息
-        string? newAccountUid = null;
-        if (_accountService != null)
+        CaptureStateChangedContext();
+        await _lifecycleGate.WaitAsync(ct).ConfigureAwait(true);
+        try
         {
-            var accountState = await _accountService.LoadAccountStateAsync();
-            if (accountState.Configured && accountState.PasswordAvailable)
+            // 凭据读取可能是同步 PasswordVault/DPAPI 调用；放到线程池，避免登录后的
+            // 首次初始化又回到 UI 线程上做同步 I/O。
+            string? newAccountUid = null;
+            var accountService = _accountService;
+            if (accountService != null)
             {
-                newAccountUid = accountState.Username;
+                var accountState = await Task.Run(() => accountService.LoadAccountStateAsync(), ct)
+                    .ConfigureAwait(true);
+                if (accountState.Configured && accountState.PasswordAvailable)
+                {
+                    newAccountUid = accountState.Username;
+                }
             }
+
+            // 检测账号是否改变
+            var accountChanged = _currentAccountUid != null && newAccountUid != null && _currentAccountUid != newAccountUid;
+
+            // 如果已经初始化，先关闭（复用持有锁的内部实现，避免重入死锁）。
+            if (State == CoreState.Ready || State == CoreState.Loading)
+            {
+                await ShutdownCoreAsync(ct).ConfigureAwait(true);
+            }
+
+            // 如果账号改变了，清理证书文件（在初始化前）
+            if (accountChanged)
+            {
+                _logger?.LogInformation("Account changed from {OldUid} to {NewUid}, clearing certificate", _currentAccountUid, newAccountUid);
+                await ClearCertificateFilesAsync().ConfigureAwait(true);
+            }
+
+            // 重新初始化
+            await InitializeCoreAsync(ct).ConfigureAwait(true);
+
+            // 更新当前账号 UID
+            _currentAccountUid = newAccountUid;
         }
-
-        // 检测账号是否改变
-        var accountChanged = _currentAccountUid != null && newAccountUid != null && _currentAccountUid != newAccountUid;
-
-        // 如果已经初始化，先关闭
-        if (State == CoreState.Ready || State == CoreState.Loading)
+        finally
         {
-            await ShutdownAsync(ct);
+            _lifecycleGate.Release();
         }
-
-        // 如果账号改变了，清理证书文件（在初始化前）
-        if (accountChanged)
-        {
-            _logger?.LogInformation("Account changed from {OldUid} to {NewUid}, clearing certificate", _currentAccountUid, newAccountUid);
-            await ClearCertificateFilesAsync();
-        }
-
-        // 重新初始化
-        await InitializeAsync(ct);
-
-        // 更新当前账号 UID
-        _currentAccountUid = newAccountUid;
     }
 
     /// <summary>
-    /// 直接清理证书文件（不依赖核心实例）
+    /// 直接清理证书文件（不依赖核心实例）。路径解析（便携探测）与删除都在线程池执行。
     /// </summary>
-    private async Task ClearCertificateFilesAsync()
+    private Task ClearCertificateFilesAsync()
     {
-        try
+        return Task.Run(() =>
         {
-            string localFolder;
-            if (RuntimeHelper.IsMSIX)
+            try
             {
-                localFolder = ApplicationData.Current.LocalFolder.Path;
-            }
-            else
-            {
-                // 与 CoreHostService.InitializeAsync 使用同一个注入根：便携/默认/测试
-                // 三个来源下证书都留在本次运行真正使用的数据根内。
-                localFolder = _dataRootProvider.Current.Root;
-            }
+                string localFolder;
+                if (RuntimeHelper.IsMSIX)
+                {
+                    localFolder = ApplicationData.Current.LocalFolder.Path;
+                }
+                else
+                {
+                    // 与 CoreHostService.InitializeAsync 使用同一个注入根：便携/默认/测试
+                    // 三个来源下证书都留在本次运行真正使用的数据根内。
+                    localFolder = _dataRootProvider.Current.Root;
+                }
 
-            var tlsDir = System.IO.Path.Combine(localFolder, "tls");
+                var tlsDir = System.IO.Path.Combine(localFolder, "tls");
 
-            if (System.IO.Directory.Exists(tlsDir))
-            {
-                await Task.Run(() =>
+                if (System.IO.Directory.Exists(tlsDir))
                 {
                     try
                     {
@@ -465,43 +568,64 @@ public sealed class CoreHostService : ICoreHostService
                     {
                         _logger?.LogWarning(ex, "Failed to clear certificate directory: {Path}", tlsDir);
                     }
-                });
+                }
             }
-        }
-        catch (Exception ex)
-        {
-            _logger?.LogWarning(ex, "Failed to clear certificate files");
-        }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning(ex, "Failed to clear certificate files");
+            }
+        });
     }
 
     public async Task ShutdownAsync(CancellationToken ct = default)
+    {
+        CaptureStateChangedContext();
+        await _lifecycleGate.WaitAsync(ct).ConfigureAwait(true);
+        try
+        {
+            await ShutdownCoreAsync(ct).ConfigureAwait(true);
+        }
+        finally
+        {
+            _lifecycleGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// 关闭核心（调用方必须已持有 <see cref="_lifecycleGate"/>）。
+    /// </summary>
+    private async Task ShutdownCoreAsync(CancellationToken ct)
     {
         if (State == CoreState.NotLoaded)
         {
             return;
         }
 
+        // 先换生命周期代号：随后才进入 ShuttingDown/重新 Init，任何尚未执行的旧设备写
+        // 都必须在触碰新 handle 之前被拒绝。
+        BeginNewCoreLifecycle();
+
         SetState(CoreState.ShuttingDown);
 
         // 清空句柄与 cb_shutdown 必须在 _handleLock 内完成：
-        // 并发的 GetHandle/TryUseHandle 要么在锁前拿到有效句柄并完成调用，
-        // 要么在锁后看到 IntPtr.Zero，不会在 Rust 侧释放实例之后继续使用指针。
+        // 并发的 Core 调用要么在锁前拿到有效句柄并完成调用，要么在锁后看到 0，
+        // 不会在 Core 释放槽位之后继续使用已经失效的世代句柄。
         await Task.Run(() =>
         {
             lock (_handleLock)
             {
                 var handle = _coreHandle;
-                _coreHandle = IntPtr.Zero;
+                _coreHandle = 0;
 
-                if (handle == IntPtr.Zero)
+                if (handle == 0)
                 {
+                    // 幂等：第二次 Shutdown（或从未初始化）不调用 FFI、不抛异常，直接成功返回。
                     return;
                 }
 
                 // 写入"核心关"日志到核心（在关闭前）
                 try
                 {
-                    var currentLang = GetCurrentLanguage();
                     var messageEn = "-------------Core Stopped-----------";
                     var messageZhCn = "-------------核心关-----------";
                     WriteLogCore(handle, 2, "System", "Separator", messageEn, messageZhCn, null, null, 0);
@@ -513,17 +637,22 @@ public sealed class CoreHostService : ICoreHostService
 
                 try
                 {
-                    // cb_shutdown 返回 *const c_char envelope：必须读回并释放，否则每次关停泄漏一个 Rust 分配。
+                    // cb_shutdown 返回 *const c_char envelope：成功/失败都要按 ok 解析并释放，
+                    // 否则每次关停泄漏一个 Core 分配，且错误无法诊断（核心文档 4.8.7）。
                     var shutdownPtr = CoreInterop.cb_shutdown(handle);
                     var shutdownJson = CoreInterop.PtrToStringAndFree(shutdownPtr);
 
                     if (TryParseEnvelope<JsonElement>(shutdownJson, out _, out var errCode, out var errMsg))
                     {
-                        _logger?.LogInformation("Core shutdown completed.");
+                        _logger?.LogInformation("Core shutdown completed (ok=true).");
                     }
                     else
                     {
-                        _logger?.LogWarning("Core shutdown returned an error envelope: {Code} - {Message}", errCode, errMsg);
+                        // Core 已判定关停失败也不能抛：ShutdownAsync 的契约是“幂等且不抛”。
+                        _logger?.LogWarning(
+                            "Core shutdown returned ok=false: {Code} - {Message}",
+                            errCode ?? CoreErrorCodes.Unknown,
+                            errMsg);
                     }
                 }
                 catch (Exception ex)
@@ -532,6 +661,9 @@ public sealed class CoreHostService : ICoreHostService
                 }
             }
         });
+
+        // 句柄已失效：之后到达的事件不得再落到本地投影。
+        _eventPump.ClearCoreInstance();
 
         if (_selfHandle.IsAllocated)
         {
@@ -542,30 +674,27 @@ public sealed class CoreHostService : ICoreHostService
     }
 
     /// <summary>
-    /// 获取当前核心句柄。
-    /// </summary>
-    /// <remarks>
-    /// 警告：该返回值在锁释放后可能立即失效——并发的 <see cref="ShutdownAsync"/> 会在锁内把句柄置零
-    /// 并调用 Rust 的 cb_shutdown。调用方“判空后再调用 FFI”存在 TOCTOU 窗口，可能造成 use-after-free
-    /// 或 double-free。新代码请使用 <see cref="TryUseHandle"/> 把调用包在锁内；本方法仅为兼容既有
-    /// 调用点而保留，迁移完成后应移除。
-    /// </remarks>
-    [Obsolete("Use TryUseHandle or a typed ICoreHostService method")]
-    public IntPtr GetHandle()
-    {
-        lock (_handleLock)
-        {
-            return State == CoreState.Ready && _coreHandle != IntPtr.Zero ? _coreHandle : IntPtr.Zero;
-        }
-    }
-
-    /// <summary>
     /// 在句柄锁内执行 <paramref name="action"/>，保证执行期间不会发生 <see cref="ShutdownAsync"/> 的释放逻辑。
-    /// 这是替代“<see cref="GetHandle"/> 判空后直接调用 FFI”的线程安全用法。
+    /// 只供本类内部的强类型 Core Bridge 方法与集成测试使用；不从 <see cref="ICoreHostService"/> 暴露裸句柄，
+    /// 避免 UI 层再次绕过 Core Bridge 并引入 TOCTOU。
     /// </summary>
     /// <param name="action">接收当前核心句柄的委托；返回 true 表示调用成功。</param>
     /// <returns>句柄可用时返回 <paramref name="action"/> 的结果；句柄不可用时返回 false。</returns>
-    public bool TryUseHandle(Func<IntPtr, bool> action)
+    internal bool TryUseHandle(Func<ulong, bool> action)
+    {
+        return TryUseHandleCore(null, null, action);
+    }
+
+    /// <summary>
+    /// 设备写专用：在拿到句柄锁之后再校验生命周期代号。
+    /// 这样即使调用方在等锁期间核心已经被 shutdown+init 到新账号，也不会把旧操作写到新 handle。
+    /// </summary>
+    private bool TryUseHandleForLifecycle(long expectedEpoch, string operation, Func<ulong, bool> action)
+    {
+        return TryUseHandleCore(expectedEpoch, operation, action);
+    }
+
+    private bool TryUseHandleCore(long? expectedEpoch, string? operation, Func<ulong, bool> action)
     {
         if (action is null)
         {
@@ -574,8 +703,13 @@ public sealed class CoreHostService : ICoreHostService
 
         lock (_handleLock)
         {
+            if (expectedEpoch.HasValue)
+            {
+                ThrowIfCoreLifecycleChanged(expectedEpoch.Value, operation ?? "Core operation");
+            }
+
             var handle = _coreHandle;
-            if (State != CoreState.Ready || handle == IntPtr.Zero)
+            if (State != CoreState.Ready || handle == 0)
             {
                 return false;
             }
@@ -647,14 +781,78 @@ public sealed class CoreHostService : ICoreHostService
         }
     }
 
-    private void SetState(CoreState s)
+    /// <summary>
+    /// 开启新的核心生命周期：递增代号并清空旧账号的未结算设备意图。
+    /// 调用方通常已持有 <see cref="_lifecycleGate"/>，这里用意图锁保护排序。
+    /// </summary>
+    private void BeginNewCoreLifecycle()
     {
-        var oldState = State;
-        if (oldState == s)
+        lock (_policyIntentGate)
+        {
+            Interlocked.Increment(ref _coreLifecycleEpoch);
+            Interlocked.Increment(ref _peerPolicyMutationVersion);
+            _policyIntents.Clear();
+        }
+    }
+
+    /// <summary>排队/下沉前捕获代号；执行时若核心已换生命周期则拒绝写入新账号。</summary>
+    private long CaptureCoreLifecycleEpoch()
+    {
+        lock (_policyIntentGate)
+        {
+            return _coreLifecycleEpoch;
+        }
+    }
+
+    private void ThrowIfCoreLifecycleChanged(long epoch, string operation)
+    {
+        // 生命周期代号在 core 生命周期之外只在换账号/重初始化时递增，读取无需锁。
+        if (Interlocked.Read(ref _coreLifecycleEpoch) != epoch)
+        {
+            throw new InvalidOperationException(
+                $"{operation} was superseded by a Core lifecycle change; the queued operation was not sent to the new core.");
+        }
+    }
+
+    /// <summary>
+    /// 记录触发初始化的调用方上下文（生产路径 = 创建/使用服务的 UI 线程）。
+    /// 只捕获一次：核心生命周期内 StateChanged 必须固定回到同一个线程。
+    /// </summary>
+    private void CaptureStateChangedContext()
+    {
+        if (_stateChangedContext is not null)
         {
             return;
         }
+
+        _stateChangedContext = SynchronizationContext.Current;
+    }
+
+    private void SetState(CoreState s)
+    {
+        if (State == s)
+        {
+            return;
+        }
+
         State = s;
+
+        var context = _stateChangedContext;
+        if (context is not null && !ReferenceEquals(SynchronizationContext.Current, context))
+        {
+            // 初始化/关闭体在线程池上运行，但订阅者（DispatcherTimer、绑定属性）有 UI 线程亲和性。
+            // 把事件投递回捕获的上下文；状态本身已同步更新，读取 State 的调用方不受影响。
+            try
+            {
+                context.Post(_ => StateChanged?.Invoke(s), null);
+                return;
+            }
+            catch
+            {
+                // 上下文已销毁（退出中）：退回直接通知，至少不丢失最后一次状态迁移。
+            }
+        }
+
         StateChanged?.Invoke(s);
     }
 
@@ -709,37 +907,97 @@ public sealed class CoreHostService : ICoreHostService
 
     /// <summary>
     /// 要求 envelope 为成功；否则抛出带 Core 错误码/消息的统一异常。
+    /// 句柄失效（<c>CORE_SHUTTING_DOWN</c>）同样走这里：调用方只会拿到异常，
+    /// 不会因为句柄已经被释放而触发 use-after-free（核心文档 4.8.4）。
     /// </summary>
     private static void RequireOk(string? json, string operation)
     {
         if (!TryParseEnvelope<JsonElement>(json, out _, out var errorCode, out var errorMessage))
         {
             throw new InvalidOperationException(
-                $"{operation} failed: {errorCode ?? "UNKNOWN"} - {errorMessage ?? "Unknown error"}");
+                $"{operation} failed: {errorCode ?? CoreErrorCodes.Unknown} - {errorMessage ?? "Unknown error"}");
         }
     }
 
     /// <summary>
-    /// 从 init envelope 的 data 节点提取句柄（对象形式或兼容的数字形式）。
+    /// <c>cb_init</c> 成功信封的 data 节点（核心文档 4.8.7）：
+    /// <c>{"handle":"&lt;u64 十进制字符串&gt;","instance_id":"uuid","event_seq":0}</c>。
+    /// <para>
+    /// <c>handle</c> 按 <see cref="ulong"/> 反序列化：解析选项启用了
+    /// <c>AllowReadingFromString</c>，因此十进制字符串与（过渡期的）JSON 数字都能读入，
+    /// 但**绝不会**被当成可解引用的指针。
+    /// </para>
     /// </summary>
-    private static IntPtr ExtractHandle(JsonElement dataEl, out string? error)
+    private sealed class CoreInitData
     {
-        error = null;
-
-        if (dataEl.ValueKind == JsonValueKind.Object
-            && dataEl.TryGetProperty("handle", out var handleElement)
-            && handleElement.ValueKind == JsonValueKind.Number)
+        [JsonPropertyName("handle")]
+        public ulong Handle
         {
-            return new IntPtr(handleElement.GetInt64());
+            get; set;
         }
 
-        if (dataEl.ValueKind == JsonValueKind.Number)
+        [JsonPropertyName("instance_id")]
+        public string? InstanceId
         {
-            return new IntPtr(dataEl.GetInt64());
+            get; set;
         }
 
-        error = "Missing or invalid 'handle' in data object";
-        return IntPtr.Zero;
+        [JsonPropertyName("event_seq")]
+        public long EventSeq
+        {
+            get; set;
+        }
+    }
+
+    /// <summary>
+    /// 应用本次 init 返回的实例标识：持久化 <c>instance_id</c>，变化（含首次运行）即通知事件泵
+    /// 清空全部本地投影并按新的 <c>event_seq</c> 重建水位（核心文档 4.8.1）。
+    /// </summary>
+    private async Task ApplyCoreInstanceAsync(CoreInitData initData)
+    {
+        const string InstanceIdKey = "Core_InstanceId";
+
+        var instanceId = initData.InstanceId ?? string.Empty;
+        string? previous = null;
+        try
+        {
+            previous = await _localSettingsService.ReadSettingAsync<string>(InstanceIdKey).ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "Failed to read the persisted core instance_id; treating it as unknown.");
+        }
+
+        var firstRun = string.IsNullOrEmpty(previous);
+        var instanceChanged = !firstRun
+            && !string.Equals(previous, instanceId, StringComparison.Ordinal);
+
+        // 首次运行或 instance_id 变化（= Core 重建：账号切换/重启）都必须丢弃本地投影，
+        // 再按新的 event_seq 重建水位（核心文档 4.8.1）。
+        // 首次运行同样清空：无成本，且能清掉上次进程残留的投影。
+        _eventPump.SetCoreInstance(instanceId, initData.EventSeq, resetProjections: firstRun || instanceChanged);
+
+        Diagnostics.CoreInstanceId = instanceId;
+
+        if (firstRun || instanceChanged)
+        {
+            try
+            {
+                await _localSettingsService.SaveSettingAsync(InstanceIdKey, instanceId).ConfigureAwait(true);
+            }
+            catch (Exception ex)
+            {
+                // 持久化失败不影响本次运行：本次投影已按新实例清空，最坏情况是下次多清一次。
+                _logger?.LogWarning(ex, "Failed to persist the core instance_id.");
+            }
+
+            _logger?.LogInformation(
+                instanceChanged
+                    ? "Core instance_id changed ({Previous} -> {Current}); local projections were cleared."
+                    : "Core instance_id recorded: {Current}",
+                previous ?? "(none)",
+                instanceId);
+        }
     }
 
     /// <summary>
@@ -793,10 +1051,18 @@ public sealed class CoreHostService : ICoreHostService
         return Diagnostics.ToClipboardText();
     }
 
-    public async Task<bool> IngestLocalCopy(string snapshotJson)
+    /// <summary>
+    /// 本地采集命令（核心文档 4.5.1）：同步只拿到“是否接受”与 <c>request_id</c>，
+    /// sha256/落库/落盘都在 Core 的 ingest 管道内完成，绝不占用调用方线程。
+    /// 结果事件：<c>ITEM_META_ADDED{origin:local}</c> 或 <c>INGEST_REJECTED{request_id,code}</c>。
+    /// </summary>
+    public async Task<IngestAck> IngestLocalCopy(string snapshotJson)
     {
         if (State != CoreState.Ready)
-            return false;
+        {
+            // 句柄不可用/已关停：按 CORE_SHUTTING_DOWN 语义拒绝，不重试、不推进任何状态。
+            return IngestAck.Reject(CoreErrorCodes.CoreShuttingDown, "Core is not ready");
+        }
 
         return await Task.Run(() =>
         {
@@ -810,30 +1076,44 @@ public sealed class CoreHostService : ICoreHostService
                         return true;
                     }))
                 {
-                    return false;
+                    return IngestAck.Reject(CoreErrorCodes.CoreShuttingDown, "Core handle became invalid");
                 }
 
-                // Core 返回值是 {"ok":true,"data":{"meta":...}} 或
-                // {"ok":false,"error":{"code":...,"message":...}}；之前直接释放导致拒绝被静默吞掉。
+                // 成功：{"ok":true,"data":{"request_id":"uuid"}}
+                // 失败：{"ok":false,"error":{"code":...,"message":...}}（入口层错误，业务拒绝走事件）
                 var envelopeJson = CoreInterop.PtrToStringAndFree(ptr);
-                if (!TryParseEnvelope<JsonElement>(envelopeJson, out _, out var errorCode, out var errorMessage))
+                if (!TryParseEnvelope<JsonElement>(envelopeJson, out var dataEl, out var errorCode, out var errorMessage))
                 {
                     _logger?.LogWarning(
                         "IngestLocalCopy rejected by core: {Code} - {Message}",
-                        errorCode ?? "UNKNOWN",
+                        errorCode ?? CoreErrorCodes.Unknown,
                         errorMessage ?? "Unknown error");
                     System.Diagnostics.Debug.WriteLine(
                         $"[CoreHostService] IngestLocalCopy rejected: {errorCode} - {errorMessage}");
-                    return false;
+                    return IngestAck.Reject(errorCode, errorMessage);
                 }
 
-                return true;
+                var requestId = dataEl.ValueKind == JsonValueKind.Object
+                    && dataEl.TryGetProperty("request_id", out var requestIdEl)
+                    && requestIdEl.ValueKind == JsonValueKind.String
+                    ? requestIdEl.GetString()
+                    : null;
+
+                if (string.IsNullOrWhiteSpace(requestId))
+                {
+                    // 过渡期 Core 可能还没有返回 request_id：仍然接受命令，FIFO 账本按顺序结算，
+                    // 只是 INGEST_REJECTED 无法按 id 匹配（降级为丢弃最早 pending）。
+                    System.Diagnostics.Debug.WriteLine(
+                        "[CoreHostService] IngestLocalCopy accepted without request_id (legacy core payload).");
+                }
+
+                return IngestAck.Ok(requestId);
             }
             catch (Exception ex)
             {
                 _logger?.LogWarning(ex, "IngestLocalCopy failed");
                 System.Diagnostics.Debug.WriteLine($"IngestLocalCopy failed: {ex}");
-                return false;
+                return IngestAck.Reject(CoreErrorCodes.Unknown, ex.Message);
             }
         });
     }
@@ -955,9 +1235,15 @@ public sealed class CoreHostService : ICoreHostService
     }
 
     /// <summary>
-    /// 查询设备列表（从核心）
+    /// 查询设备列表（从核心）。FFI 与 JSON 解析都在线程池执行，UI 线程只 await。
     /// </summary>
-    public List<Core.Models.Events.PeerMetaPayload> ListPeers()
+    public Task<List<Core.Models.Events.PeerMetaPayload>> ListPeersAsync()
+    {
+        // 直接返回任务：调用方在 UI 线程触发时不会先跑 State 检查/FFI。
+        return Task.Run(ListPeersCore);
+    }
+
+    private List<Core.Models.Events.PeerMetaPayload> ListPeersCore()
     {
         if (State != CoreState.Ready)
         {
@@ -966,10 +1252,16 @@ public sealed class CoreHostService : ICoreHostService
 
         try
         {
+            // 目标态签名：cb_list_peers(handle, query_json)；query_json: {after_seq?:u64}
+            // data: {peers:[PeerStatus], next_seq:u64}（核心文档 4.8.7）。
+            // 设备页每次都需要全量快照，传空对象等价于 after_seq=0（首拉）；
+            // next_seq 水位暂不消费（设备数少，全量快照足够，且授权仍以 Core 为准）。
+            var queryJson = "{}";
+
             var ptr = IntPtr.Zero;
             if (!TryUseHandle(h =>
                 {
-                    ptr = CoreInterop.cb_list_peers(h);
+                    ptr = CoreInterop.cb_list_peers(h, queryJson);
                     return true;
                 }))
             {
@@ -981,7 +1273,11 @@ public sealed class CoreHostService : ICoreHostService
             if (string.IsNullOrEmpty(json))
                 return new List<Core.Models.Events.PeerMetaPayload>();
 
-            if (!TryParseEnvelope<List<PeerDto>>(json, out var dtos, out _, out _) || dtos is null)
+            if (!TryParseEnvelope<JsonElement>(json, out var dataEl, out _, out _))
+                return new List<Core.Models.Events.PeerMetaPayload>();
+
+            var dtos = ReadPeerRows(dataEl);
+            if (dtos is null)
                 return new List<Core.Models.Events.PeerMetaPayload>();
 
             var peers = new List<Core.Models.Events.PeerMetaPayload>(dtos.Count);
@@ -1011,9 +1307,123 @@ public sealed class CoreHostService : ICoreHostService
     }
 
     /// <summary>
-    /// 设置单个设备策略
+    /// <c>cb_list_peers</c> 的 data 节点（核心文档 4.8.7）：<c>{peers:[PeerStatus], next_seq:u64}</c>。
     /// </summary>
-    public void SetPeerPolicy(string peerId, bool? shareTo, bool? acceptFrom)
+    private sealed class PeerPageDto
+    {
+        [JsonPropertyName("peers")]
+        public List<PeerDto>? Peers
+        {
+            get; set;
+        }
+
+        [JsonPropertyName("next_seq")]
+        public ulong NextSeq
+        {
+            get; set;
+        }
+    }
+
+    /// <summary>
+    /// 读取设备行。data 是 <c>{peers:[PeerStatus], next_seq:u64}</c>（头文件 / 核心文档 4.8.7）；
+    /// FFI 已统一返回该对象形状，不再兼容过渡期的裸数组（双形态只会掩盖协议漂移）。
+    /// </summary>
+    private static List<PeerDto>? ReadPeerRows(JsonElement dataEl)
+    {
+        if (dataEl.ValueKind != JsonValueKind.Object)
+        {
+            System.Diagnostics.Debug.WriteLine(
+                $"ListPeers payload is not an object: {dataEl.ValueKind}");
+            return null;
+        }
+
+        try
+        {
+            return dataEl.Deserialize<PeerPageDto>(_parseOpts)?.Peers;
+        }
+        catch (JsonException ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"ListPeers payload parse failed: {ex.Message}");
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// 设置单个设备策略。所有策略写共享一个 Core 级串行任务尾：调用顺序 = 执行顺序，
+    /// 且绝不会在 UI 线程同步执行 FFI。
+    /// </summary>
+    public Task SetPeerPolicyAsync(string peerId, bool? shareTo, bool? acceptFrom)
+    {
+        Task writeTask;
+        long sequence;
+        long epoch;
+
+        // 意图登记、生命周期代号与排队放在同一把锁里：并发调用时“用户意图顺序”和
+        // “FFI 执行顺序”一致，且排队的旧账号操作不会串到新生命周期。
+        lock (_policyIntentGate)
+        {
+            epoch = _coreLifecycleEpoch;
+            sequence = _policyIntents.Record(peerId, shareTo, acceptFrom);
+            // 入队即失效：刷新可能已经读完旧快照/旧 overlay，不能让它在用户点击之后再落旧值。
+            Interlocked.Increment(ref _peerPolicyMutationVersion);
+            writeTask = _policyWrites.Enqueue(() =>
+            {
+                ThrowIfCoreLifecycleChanged(epoch, "SetPeerPolicy");
+                SetPeerPolicyCore(peerId, shareTo, acceptFrom, epoch);
+                return Task.CompletedTask;
+            });
+        }
+
+        return SettlePolicyIntentAsync(writeTask, peerId, shareTo.HasValue, acceptFrom.HasValue, sequence);
+    }
+
+    /// <summary>
+    /// 等待单次策略写入结束并清理对应意图；成功/失败都清理，失败异常继续抛给调用方。
+    /// 只清理“仍是该次意图”的字段，旧写入结束不会清掉用户后来更新的意图。
+    /// </summary>
+    private async Task SettlePolicyIntentAsync(
+        Task writeTask,
+        string peerId,
+        bool shareChanged,
+        bool acceptChanged,
+        long sequence)
+    {
+        try
+        {
+            await writeTask.ConfigureAwait(false);
+        }
+        finally
+        {
+            lock (_policyIntentGate)
+            {
+                _policyIntents.Settle(peerId, shareChanged, acceptChanged, sequence);
+                // 结算（成功或失败）会移除 overlay；已读旧快照的刷新必须作废。
+                Interlocked.Increment(ref _peerPolicyMutationVersion);
+            }
+        }
+    }
+
+    public bool TryGetPendingPeerPolicy(string peerId, out bool? shareTo, out bool? acceptFrom)
+    {
+        lock (_policyIntentGate)
+        {
+            return _policyIntents.TryGet(peerId, out shareTo, out acceptFrom);
+        }
+    }
+
+    public long PeerPolicyMutationVersion
+    {
+        get
+        {
+            lock (_policyIntentGate)
+            {
+                return _peerPolicyMutationVersion;
+            }
+        }
+    }
+
+    private void SetPeerPolicyCore(string peerId, bool? shareTo, bool? acceptFrom, long lifecycleEpoch)
     {
         if (State != CoreState.Ready)
         {
@@ -1032,7 +1442,7 @@ public sealed class CoreHostService : ICoreHostService
             var json = JsonSerializer.Serialize(policy, _jsonOpts);
 
             var ptr = IntPtr.Zero;
-            if (!TryUseHandle(h =>
+            if (!TryUseHandleForLifecycle(lifecycleEpoch, "SetPeerPolicy", h =>
                 {
                     ptr = CoreInterop.cb_set_peer_policy(h, json);
                     return true;
@@ -1050,7 +1460,17 @@ public sealed class CoreHostService : ICoreHostService
         }
     }
 
-    public void ClearPeerFingerprint(string peerId)
+    public Task ClearPeerFingerprintAsync(string peerId)
+    {
+        var epoch = CaptureCoreLifecycleEpoch();
+        return Task.Run(() =>
+        {
+            ThrowIfCoreLifecycleChanged(epoch, "ClearPeerFingerprint");
+            ClearPeerFingerprintCore(peerId, epoch);
+        });
+    }
+
+    private void ClearPeerFingerprintCore(string peerId, long lifecycleEpoch)
     {
         try
         {
@@ -1062,7 +1482,7 @@ public sealed class CoreHostService : ICoreHostService
             var json = JsonSerializer.Serialize(request, _jsonOpts);
 
             var ptr = IntPtr.Zero;
-            if (!TryUseHandle(h =>
+            if (!TryUseHandleForLifecycle(lifecycleEpoch, "ClearPeerFingerprint", h =>
                 {
                     ptr = CoreInterop.cb_clear_peer_fingerprint(h, json);
                     return true;
@@ -1080,12 +1500,22 @@ public sealed class CoreHostService : ICoreHostService
         }
     }
 
-    public void ClearLocalCert()
+    public Task ClearLocalCertAsync()
+    {
+        var epoch = CaptureCoreLifecycleEpoch();
+        return Task.Run(() =>
+        {
+            ThrowIfCoreLifecycleChanged(epoch, "ClearLocalCert");
+            ClearLocalCertCore(epoch);
+        });
+    }
+
+    private void ClearLocalCertCore(long lifecycleEpoch)
     {
         try
         {
             var ptr = IntPtr.Zero;
-            if (!TryUseHandle(h =>
+            if (!TryUseHandleForLifecycle(lifecycleEpoch, "ClearLocalCert", h =>
                 {
                     ptr = CoreInterop.cb_clear_local_cert(h);
                     return true;
@@ -1220,7 +1650,7 @@ public sealed class CoreHostService : ICoreHostService
     /// <summary>
     /// 日志查询的统一骨架：句柄锁内只做 P/Invoke 并接管返回指针，JSON 解析在锁外完成。
     /// </summary>
-    private Task<List<LogRow>> QueryLogsAsync(string operation, Func<IntPtr, (int Rc, IntPtr JsonPtr)> invoke)
+    private Task<List<LogRow>> QueryLogsAsync(string operation, Func<ulong, (int Rc, IntPtr JsonPtr)> invoke)
     {
         if (State != CoreState.Ready)
         {
@@ -1410,21 +1840,21 @@ public sealed class CoreHostService : ICoreHostService
 
     public Task<CacheStatsResult> QueryCacheStatsAsync(long startTsMs = 0, long endTsMs = 0, int bucketSec = 10)
     {
-        return QueryStatsAsync("cb_query_cache_stats", startTsMs, endTsMs, bucketSec, (IntPtr h, string json) => CoreInterop.cb_query_cache_stats(h, json), () => new CacheStatsResult());
+        return QueryStatsAsync("cb_query_cache_stats", startTsMs, endTsMs, bucketSec, (ulong h, string json) => CoreInterop.cb_query_cache_stats(h, json), () => new CacheStatsResult());
     }
 
     public Task<NetworkStatsResult> QueryNetStatsAsync(long startTsMs = 0, long endTsMs = 0, int bucketSec = 10)
     {
-        return QueryStatsAsync("cb_query_net_stats", startTsMs, endTsMs, bucketSec, (IntPtr h, string json) => CoreInterop.cb_query_net_stats(h, json), () => new NetworkStatsResult());
+        return QueryStatsAsync("cb_query_net_stats", startTsMs, endTsMs, bucketSec, (ulong h, string json) => CoreInterop.cb_query_net_stats(h, json), () => new NetworkStatsResult());
     }
 
     public Task<ActivityStatsResult> QueryActivityStatsAsync(long startTsMs = 0, long endTsMs = 0, int bucketSec = 60)
     {
-        return QueryStatsAsync("cb_query_activity_stats", startTsMs, endTsMs, bucketSec, (IntPtr h, string json) => CoreInterop.cb_query_activity_stats(h, json), () => new ActivityStatsResult());
+        return QueryStatsAsync("cb_query_activity_stats", startTsMs, endTsMs, bucketSec, (ulong h, string json) => CoreInterop.cb_query_activity_stats(h, json), () => new ActivityStatsResult());
     }
 
     private Task<T> QueryStatsAsync<T>(string operation, long startTsMs, long endTsMs, int bucketSec,
-        Func<IntPtr, string, IntPtr> invoke, Func<T> emptyFactory)
+        Func<ulong, string, IntPtr> invoke, Func<T> emptyFactory)
         where T : class
     {
         if (State != CoreState.Ready)
@@ -1574,7 +2004,7 @@ public sealed class CoreHostService : ICoreHostService
         });
     }
 
-    private static long WriteLogCore(IntPtr handle, int level, string component, string category, string messageEn,
+    private static long WriteLogCore(ulong handle, int level, string component, string category, string messageEn,
         string? messageZhCn, string? exception, string? propsJson, long tsUtc)
     {
         var rc = CoreInterop.LogsWriteRaw(handle, level, component, category, messageEn, messageZhCn, exception, propsJson, tsUtc, out var id);
@@ -1586,4 +2016,137 @@ public sealed class CoreHostService : ICoreHostService
         return id;
     }
 
+}
+
+/// <summary>
+/// 串行任务尾：后一个操作只在前一个结束后开始，顺序 = 入队顺序。
+/// 前一个失败不会阻塞后一个（异常只传给该次调用方）。用于 Core 级设备策略写入，
+/// 避免跨页面/跨 ViewModel 各自起消费者导致写入重排。
+/// </summary>
+internal sealed class SerializedTaskTail
+{
+    private readonly object _gate = new();
+    private Task _tail = Task.CompletedTask;
+
+    public bool IsIdle
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _tail.IsCompleted;
+            }
+        }
+    }
+
+    public Task Enqueue(Func<Task> operation)
+    {
+        ArgumentNullException.ThrowIfNull(operation);
+
+        lock (_gate)
+        {
+            // 不访问 _tail.Exception：前一次成功/失败都应让下一次继续排队。
+            var next = _tail.ContinueWith(
+                _ => operation(),
+                CancellationToken.None,
+                TaskContinuationOptions.DenyChildAttach,
+                TaskScheduler.Default).Unwrap();
+
+            _tail = next;
+            return next;
+        }
+    }
+}
+
+/// <summary>
+/// 记录最近一次“已提交但尚未结束”的设备策略意图，供设备页刷新时覆盖核心旧快照。
+/// 本类不做加锁：<see cref="CoreHostService"/> 用同一把锁保证 Record/TryGet/Settle 顺序。
+/// </summary>
+internal sealed class PeerPolicyIntentRegistry
+{
+    private readonly Dictionary<string, PeerPolicyIntent> _intents = new(StringComparer.Ordinal);
+    private long _sequence;
+
+    public int Count => _intents.Count;
+
+    public void Clear() => _intents.Clear();
+
+    public long Record(string peerId, bool? shareTo, bool? acceptFrom)
+    {
+        var sequence = ++_sequence;
+
+        if (!shareTo.HasValue && !acceptFrom.HasValue)
+        {
+            return sequence;
+        }
+
+        if (!_intents.TryGetValue(peerId, out var intent))
+        {
+            intent = new PeerPolicyIntent();
+            _intents.Add(peerId, intent);
+        }
+
+        if (shareTo.HasValue)
+        {
+            intent.ShareTo = shareTo;
+            intent.ShareToSequence = sequence;
+        }
+
+        if (acceptFrom.HasValue)
+        {
+            intent.AcceptFrom = acceptFrom;
+            intent.AcceptFromSequence = sequence;
+        }
+
+        return sequence;
+    }
+
+    public bool TryGet(string peerId, out bool? shareTo, out bool? acceptFrom)
+    {
+        if (_intents.TryGetValue(peerId, out var intent)
+            && (intent.ShareTo.HasValue || intent.AcceptFrom.HasValue))
+        {
+            shareTo = intent.ShareTo;
+            acceptFrom = intent.AcceptFrom;
+            return true;
+        }
+
+        shareTo = null;
+        acceptFrom = null;
+        return false;
+    }
+
+    /// <summary>只清理仍属于该次写入的字段；用户之后更新的意图保持不变。</summary>
+    public void Settle(string peerId, bool shareChanged, bool acceptChanged, long sequence)
+    {
+        if (!_intents.TryGetValue(peerId, out var intent))
+        {
+            return;
+        }
+
+        if (shareChanged && intent.ShareToSequence == sequence)
+        {
+            intent.ShareTo = null;
+            intent.ShareToSequence = 0;
+        }
+
+        if (acceptChanged && intent.AcceptFromSequence == sequence)
+        {
+            intent.AcceptFrom = null;
+            intent.AcceptFromSequence = 0;
+        }
+
+        if (!intent.ShareTo.HasValue && !intent.AcceptFrom.HasValue)
+        {
+            _intents.Remove(peerId);
+        }
+    }
+
+    private sealed class PeerPolicyIntent
+    {
+        public bool? ShareTo;
+        public bool? AcceptFrom;
+        public long ShareToSequence;
+        public long AcceptFromSequence;
+    }
 }

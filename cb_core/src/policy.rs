@@ -1,3 +1,4 @@
+use crate::model::error::ErrorCode;
 use crate::model::ItemKind;
 use serde::{Deserialize, Serialize};
 
@@ -92,7 +93,8 @@ pub enum PolicyOutcome {
 		needs_user_confirm: bool,
 	},
 	RejectedHardCap {
-		code: &'static str,
+		/// §4.7.1 的唯一错误码：超硬上限（`CONTENT_TOO_LARGE`）。
+		code: ErrorCode,
 	},
 }
 
@@ -107,7 +109,7 @@ pub fn decide(kind: ItemKind, size_bytes: i64, force: bool, limits: &SizeLimits)
 	};
 	if size_bytes > hard {
 		return PolicyOutcome::RejectedHardCap {
-			code: "ITEM_TOO_LARGE",
+			code: ErrorCode::ContentTooLarge,
 		};
 	}
 
@@ -169,7 +171,7 @@ mod tests {
 		assert_eq!(
 			out,
 			PolicyOutcome::RejectedHardCap {
-				code: "ITEM_TOO_LARGE"
+				code: ErrorCode::ContentTooLarge
 			}
 		);
 	}

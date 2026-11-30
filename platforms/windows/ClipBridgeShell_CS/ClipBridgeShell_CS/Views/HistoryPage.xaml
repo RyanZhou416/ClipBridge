@@ -55,6 +55,7 @@
 		<ListView Grid.Row="1"
           x:Name="HistoryList"
           ItemsSource="{x:Bind ViewModel.Source, Mode=OneWay}"
+          ContainerContentChanging="HistoryList_ContainerContentChanging"
           SelectionMode="Single">
 
 			<ListView.ItemsPanel>
@@ -65,7 +66,7 @@
 
 			<ListView.ItemTemplate>
 				<DataTemplate x:DataType="models:ItemMetaPayload">
-					<Border x:Name="HistoryRowBorder" Tag="HistoryRowBorder"
+					<Border x:Name="HistoryRowBorder"
                   Padding="12"
                   BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                   BorderThickness="1"
@@ -106,7 +107,6 @@
 
 						<Button Grid.Column="2"
 								x:Name="HistoryItemLockButton"
-								Tag="LockButton"
 								VerticalAlignment="Center"
 								Margin="4,0,0,0"
 								ToolTipService.ToolTip="Lock clipboard"

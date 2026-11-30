@@ -99,6 +99,53 @@ public class PortableUserDataTests
     }
 
     [TestMethod]
+    public async Task LazyCredentialStore_ConstructionDoesNotResolveDataRoot_AndFirstUseResolvesOffCallerThread()
+    {
+        var provider = new RecordingDataRootProvider(StubDataRootProvider.Portable(_dataRoot));
+        var store = new LazyCredentialStore(provider);
+
+        Assert.AreEqual(0, provider.ReadCount, "DI-time construction must not touch IDataRootProvider.Current.");
+        Assert.AreEqual("deferred", store.Kind, "Kind must not force lazy resolution.");
+
+        var result = await store.ReadAsync();
+
+        Assert.AreEqual(1, provider.ReadCount);
+        Assert.IsTrue(provider.LastReadWasOnThreadPool, "data-root probe must run off the caller (UI) thread.");
+        Assert.IsFalse(result.Found);
+        Assert.AreEqual("dpapi-file", store.Kind, "resolved store kind should be visible for diagnostics.");
+
+        await store.ReadAsync();
+        Assert.AreEqual(1, provider.ReadCount, "data root must be resolved once and the selected store reused.");
+    }
+
+    [TestMethod]
+    public async Task LazyCredentialStore_DelegatesSaveAndReadToSelectedPortableStore()
+    {
+        var provider = new RecordingDataRootProvider(StubDataRootProvider.Portable(_dataRoot));
+        var store = new LazyCredentialStore(provider);
+
+        await store.SaveAsync("portable-user", "S3cret-Passw0rd!");
+        var result = await store.ReadAsync();
+
+        Assert.AreEqual(1, provider.ReadCount);
+        Assert.IsTrue(result.Found);
+        Assert.IsTrue(result.PasswordAvailable);
+        Assert.AreEqual("portable-user", result.Username);
+        Assert.AreEqual("S3cret-Passw0rd!", result.Password);
+        Assert.IsTrue(File.Exists(Path.Combine(_dataRoot, "credentials.bin")));
+    }
+
+    [TestMethod]
+    public async Task LazyCredentialStore_DataRootResolutionFailure_SurfacesToFailClosedCallers()
+    {
+        // 解析失败必须让 Task 失败（由 AccountService 按 fail-closed 处理），不能静默回退到
+        // “未配置/首次运行”，也不能假装凭据可用。
+        var store = new LazyCredentialStore(new ThrowingDataRootProvider());
+
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => store.ReadAsync());
+    }
+
+    [TestMethod]
     public async Task PortableSettings_ReadBeforeWrite_ReturnsDefaultWithoutCreatingLegacyFile()
     {
         var service = CreateSettingsService(new StubDataRootProvider(StubDataRootProvider.Portable(_dataRoot)));
@@ -107,6 +154,24 @@ public class PortableUserDataTests
 
         Assert.IsNull(value);
         Assert.IsFalse(Directory.Exists(_legacyFolder), "reading settings must not create the legacy folder");
+    }
+
+    [TestMethod]
+    public async Task ConcurrentSaves_AreSerializedAndPersistAllKeys()
+    {
+        // 启动期/设置页会多个保存并行（且每个保存都在线程池写盘）。写入必须串行化，
+        // 否则后台序列化会与下一次内存修改共享同一个字典，导致丢键或 JSON 写坏。
+        var provider = new StubDataRootProvider(StubDataRootProvider.Portable(_dataRoot));
+        var service = CreateSettingsService(provider);
+
+        await Task.WhenAll(Enumerable.Range(0, 24)
+            .Select(i => service.SaveSettingAsync($"Concurrent_{i}", i)));
+
+        var reloaded = CreateSettingsService(provider);
+        for (var i = 0; i < 24; i++)
+        {
+            Assert.AreEqual(i, await reloaded.ReadSettingAsync<int>($"Concurrent_{i}"));
+        }
     }
 
     private LocalSettingsService CreateSettingsService(IDataRootProvider dataRootProvider)
@@ -118,5 +183,36 @@ public class PortableUserDataTests
         });
 
         return new LocalSettingsService(new FileService(), options, dataRootProvider);
+    }
+
+    /// <summary>
+    /// 记录 <see cref="IDataRootProvider.Current"/> 的读取次数与读取线程，
+    /// 用来验证 DI 构造不解析数据根、首次凭据操作才在后台解析。
+    /// </summary>
+    private sealed class RecordingDataRootProvider : IDataRootProvider
+    {
+        private readonly DataRootResolution _resolution;
+
+        public RecordingDataRootProvider(DataRootResolution resolution) => _resolution = resolution;
+
+        public int ReadCount
+        {
+            get; private set;
+        }
+
+        public bool LastReadWasOnThreadPool
+        {
+            get; private set;
+        }
+
+        public DataRootResolution Current
+        {
+            get
+            {
+                ReadCount++;
+                LastReadWasOnThreadPool = Thread.CurrentThread.IsThreadPoolThread;
+                return _resolution;
+            }
+        }
     }
 }

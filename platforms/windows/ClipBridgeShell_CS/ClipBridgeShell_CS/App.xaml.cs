@@ -89,9 +89,9 @@ public partial class App : Application
 
     /// <summary>
     /// 启动期“主题设置读取”任务（由 ActivationService 在创建窗口之前启动）。
-    /// 本地化初始化里的设置读取会先等它完成：LocalSettingsService 的首次初始化
-    /// 会整体替换内部字典，两条并发首次读取会互相覆盖内存中的设置。
-    /// 两者都发生在首帧之外，串行等待不影响窗口可见耗时。
+    /// 本地化初始化里的设置读取会先等它完成：LocalSettingsService 的首次初始化现在是
+    /// 单飞任务，并发首读不会再互相覆盖；这里保留显式串行化，使“主题读取 → 语言读取/写回”
+    /// 的启动顺序固定、可测量（两者都在首帧之外，等待不影响窗口可见耗时）。
     /// </summary>
     internal static Task? StartupThemeReadTask
     {
@@ -199,9 +199,11 @@ public partial class App : Application
         services.AddSingleton<IAppNotificationService, AppNotificationService>();
         // 数据根目录解析结果（便携/默认）与凭据存储。只有 ResolveDataRootInfo().Mode == Portable
         // 时凭据才走 DPAPI 文件（<dataRoot>\credentials.bin）；默认模式仍用 PasswordVault。
+        // 注意：这里不能在 DI 解析时读取 IDataRootProvider.Current —— 便携数据根解析会探测
+        // marker/可写性（真实磁盘 IO），且发生在 WinUI UI 线程。LazyCredentialStore 把解析与
+        // 存储选择推迟到第一次凭据操作，并在后台线程执行；选择规则仍只在 CredentialStoreSelector。
         services.AddSingleton<IDataRootProvider, DefaultDataRootProvider>();
-        services.AddSingleton<ICredentialStore>(sp =>
-            CredentialStoreSelector.Create(sp.GetRequiredService<IDataRootProvider>().Current));
+        services.AddSingleton<ICredentialStore, LazyCredentialStore>();
         services.AddSingleton<ILocalSettingsService, LocalSettingsService>();
         services.AddSingleton<IThemeSelectorService, ThemeSelectorService>();
         services.AddSingleton<IAccountService, AccountService>();
@@ -219,7 +221,15 @@ public partial class App : Application
         services.AddSingleton<Stores.PeerStore>();
         services.AddSingleton<Stores.TransferStore>();
         services.AddSingleton<ContentFetchAwaiter>();
-        services.AddSingleton<EventPumpService>();
+        // ingest 去重账本：命令（ClipboardWatcher）只登记 pending，事件泵在
+        // ITEM_META_ADDED / INGEST_REJECTED 到达时推进去重，两者必须共享同一实例。
+        services.AddSingleton<IngestLedger>();
+        services.AddSingleton<EventPumpService>(sp => new EventPumpService(
+            sp.GetRequiredService<Stores.HistoryStore>(),
+            sp.GetRequiredService<Stores.PeerStore>(),
+            sp.GetRequiredService<Stores.TransferStore>(),
+            sp.GetRequiredService<ContentFetchAwaiter>(),
+            sp.GetRequiredService<IngestLedger>()));
 
         // Logging - 先注册日志系统，避免循环依赖
         // 暂存日志与 core 共用同一个数据根（默认实现仍由 CoreConfigBuilder 解析）。
@@ -242,8 +252,8 @@ public partial class App : Application
         services.AddSingleton<Services.Logging.CoreLogDispatcher>(sp =>
         {
             var coreHost = sp.GetRequiredService<ICoreHostService>();
-            var eventPump = sp.GetRequiredService<EventPumpService>();
-            return new Services.Logging.CoreLogDispatcher(coreHost, eventPump);
+            // 日志不走事件（4.5.6 约束 1）：调度器不再向事件泵注入任何伪造事件。
+            return new Services.Logging.CoreLogDispatcher(coreHost);
         });
         services.AddSingleton<Services.Logging.CoreLoggerProvider>(sp =>
         {
@@ -318,7 +328,8 @@ public partial class App : Application
             var coreHostService = sp.GetRequiredService<ICoreHostService>();
             var localSettings = sp.GetRequiredService<ILocalSettingsService>();
             var loggerFactory = sp.GetService<Microsoft.Extensions.Logging.ILoggerFactory>();
-            return new ClipboardWatcher(clipboardService, coreHostService, localSettings, loggerFactory);
+            var ingestLedger = sp.GetRequiredService<IngestLedger>();
+            return new ClipboardWatcher(clipboardService, coreHostService, localSettings, loggerFactory, ingestLedger);
         });
 
         // History Service（注入 MainViewModel 以同步锁定与复制选中）
@@ -423,7 +434,9 @@ public partial class App : Application
 
 
 #if DEBUG
-        PrintCoreDllInfo();
+        // 纯文件元数据扫描 + Debug.WriteLine，不涉及任何 UI 对象；排到线程池，
+        // 避免 Debug 启动时这次同步文件扫描占用 UI 线程。方法内部已吞掉全部异常。
+        _ = Task.Run(PrintCoreDllInfo);
         // 检测渲染模式（仅在 Debug 模式下）
         CheckHardwareAcceleration();
 #endif
@@ -792,7 +805,9 @@ public partial class App : Application
         try
         {
             var tray = App.GetService<TrayService>();
-            tray.Initialize();
+            // 图标文件加载在线程池；托盘对象创建/ForceCreate 回到本方法捕获的 UI 线程。
+            // 退出流程若在等待期间开始（TrayService.Dispose），InitializeAsync 会跳过创建。
+            await tray.InitializeAsync();
 
             // 托盘-only 生命周期（主窗口为 null）时应用本来就不可见：按“已隐藏”排一次裁剪。
             // WorkingSetTrimmer 不依赖窗口对象，因此这里不会因为 null 而失败。
@@ -911,7 +926,9 @@ public partial class App : Application
     private async Task InitializeLocalizer()
     {
         StartupTrace.Mark("localizer-enter");
-        // 兼容非打包（unpackaged）模式：ApplicationData.Current 在非打包模式下会崩溃
+        // 兼容非打包（unpackaged）模式：ApplicationData.Current 在非打包模式下会崩溃。
+        // 非打包回退里的数据根解析/目录创建是同步磁盘工作，排到线程池；本方法本身运行在
+        // 首帧之后的延迟本地化任务里，多一次 await 不影响窗口可见耗时。
         string localFolderPath;
         try
         {
@@ -921,14 +938,22 @@ public partial class App : Application
         {
             // 非打包模式：本地化缓存目录跟随统一解析的数据根
             // （默认 %LOCALAPPDATA%\ClipBridge，便携模式下是 <exeDir>\data）。
-            localFolderPath = CoreConfigBuilder.ResolveDataRoot("ClipBridge");
-            if (!Directory.Exists(localFolderPath)) Directory.CreateDirectory(localFolderPath);
+            localFolderPath = await Task.Run(() =>
+            {
+                var root = CoreConfigBuilder.ResolveDataRoot("ClipBridge");
+                if (!Directory.Exists(root)) Directory.CreateDirectory(root);
+                return root;
+            });
         }
         StartupTrace.Mark("localizer-folder-done");
 
-        // 1) 准备 Strings 文件夹
-        var stringsPath = Path.Combine(localFolderPath, "Strings");
-        if (!Directory.Exists(stringsPath)) Directory.CreateDirectory(stringsPath);
+        // 1) 准备 Strings 文件夹（存在性检查/创建同样是同步磁盘工作）
+        var stringsPath = await Task.Run(() =>
+        {
+            var path = Path.Combine(localFolderPath, "Strings");
+            if (!Directory.Exists(path)) Directory.CreateDirectory(path);
+            return path;
+        });
 
         const string resw = "Resources.resw";
         await CreateStringResourceFileIfNotExists(stringsPath, "en-US", resw);
@@ -936,10 +961,9 @@ public partial class App : Application
         StartupTrace.Mark("localizer-resw-done");
 
         // 2) 读取已保存的语言
-        // 启动期串行化：LocalSettingsService 的首次 InitializeAsync 会整体替换内部设置字典，
-        // 不是线程安全的。LEVER 2 让“主题设置读取”与本地化并发启动，如果两条首次读取
-        // 同时进行，可能互相覆盖内存中的设置（例如语言偏好）。
-        // 主题读取一定先于本处启动（同一 UI 线程，本方法前面还有文件 IO），所以这里等它完成即可；
+        // 启动期串行化：LEVER 2 让“主题设置读取”与本地化并发启动。LocalSettingsService 的
+        // 首次初始化已改为单飞任务（并发首读共享同一次加载），不会互相覆盖内存设置；
+        // 这里仍显式等主题读取完成，使“主题读取 → 语言读取/写回”的顺序固定、可测量。
         // 本地化本身已在首帧之外，这点等待不影响窗口可见耗时。
         if (StartupThemeReadTask is { } themeRead)
         {
@@ -986,40 +1010,39 @@ public partial class App : Application
 
     private static async Task CreateStringResourceFileIfNotExists(string stringsPath, string language, string resourceFileName)
     {
-        var languagePath = Path.Combine(stringsPath, language);
-        if (!Directory.Exists(languagePath)) Directory.CreateDirectory(languagePath);
-
-        var targetFilePath = Path.Combine(languagePath, resourceFileName);
-
-        // 开发阶段或版本更新时，我们希望覆盖旧的本地化文件以确保新键值生效；
-        // 版本未变化且目标文件已存在时跳过复制，避免每次启动都重写 LocalFolder。
-        var version = GetAppVersion();
-        var stampFilePath = Path.Combine(stringsPath, $".{resourceFileName}.{language}.version");
-        try
-        {
-            if (File.Exists(targetFilePath) && File.Exists(stampFilePath)
-                && string.Equals(await File.ReadAllTextAsync(stampFilePath), version, StringComparison.Ordinal))
-            {
-                return;
-            }
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[App] Failed to read resource version stamp {language}: {ex.Message}");
-        }
-
+        // 随包资源由 LoadStringResourcesFileFromAppResource（ms-appx 或输出目录）提供；
+        // 版本戳/合并策略集中在无 UI 的 LocalizedResourceCache：
+        // - 同一应用版本下新增的随包键会补进已有缓存；
+        // - 缓存中已有的值（含用户改过的译文、自定义键）不会被覆盖或删除；
+        // - 随包内容未变化时不重写任何缓存文件；
+        // - 缓存 XML 损坏或读取失败时保留原文件，只在 Debug 输出记录原因。
         var resourceRelativePath = Path.Combine("Strings", language, resourceFileName);
         try
         {
             var file = await LoadStringResourcesFileFromAppResource(resourceRelativePath);
-            await file.CopyAsync(await StorageFolder.GetFolderFromPathAsync(languagePath), resourceFileName, NameCollisionOption.ReplaceExisting);
+            var bundledContent = await FileIO.ReadTextAsync(file);
+            var appVersion = GetAppVersion();
 
-            // 记录本次复制的版本，供下次启动比对
-            await File.WriteAllTextAsync(stampFilePath, version);
+            // 同步逻辑会读取缓存、合并 XML 并原子写回 resw 缓存（每个语言一次），
+            // 全部是同步磁盘 IO；放到线程池，避免每次启动在 UI 线程上重写缓存文件。
+            var result = await Task.Run(() =>
+                LocalizedResourceCache.Synchronize(
+                    stringsPath,
+                    language,
+                    resourceFileName,
+                    bundledContent,
+                    appVersion));
+
+            if (!result.Succeeded)
+            {
+                System.Diagnostics.Debug.WriteLine(
+                    $"[App] Localized resource cache for {language} left unchanged: {result.Error}");
+            }
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[App] Failed to copy resource {language}: {ex.Message}");
+            // 读取随包资源失败时保留现有缓存，不删除、不覆盖。
+            System.Diagnostics.Debug.WriteLine($"[App] Failed to update resource {language}: {ex.Message}");
         }
     }
 

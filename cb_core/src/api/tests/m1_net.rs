@@ -171,7 +171,9 @@ async fn test_m1_data_broadcast() {
 		ts_ms: now_ms(),
 	};
 	println!("A ingesting data...");
-	let meta = core_a.ingest_local_copy(snapshot).expect("Ingest failed");
+	let meta = core_a
+		.ingest_local_copy_blocking(snapshot)
+		.expect("Ingest failed");
 	println!("Generated item: {}", meta.item_id);
 
 	println!("Waiting for B to receive meta...");
@@ -285,7 +287,7 @@ async fn test_m1_policy_deny() {
 			ts_ms: now_ms(),
 		};
 		// A 尝试发送数据
-		let _ = core_a.ingest_local_copy(snapshot);
+		let _ = core_a.ingest_local_copy_blocking(snapshot);
 
 		println!("Checking if B receives data (expecting NO)...");
 		sleep(Duration::from_secs(1)).await;

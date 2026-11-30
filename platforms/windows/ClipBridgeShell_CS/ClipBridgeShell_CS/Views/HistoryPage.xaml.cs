@@ -21,6 +21,7 @@ public sealed partial class HistoryPage : Page
     private ItemMetaPayload? _contextMenuItem;
     private MenuFlyout? _historyItemContextMenu;
     private bool _detached; // 防止 OnNavigatedFrom 与 Unloaded 重复释放
+    private readonly HistoryRowStateTracker _rowStateTracker = new();
 
     public HistoryPage()
     {
@@ -60,7 +61,8 @@ public sealed partial class HistoryPage : Page
     private void OnPageLoaded(object sender, RoutedEventArgs e)
     {
         ViewModel.PropertyChanged += OnViewModelPropertyChanged;
-        UpdateAllLockIconsAndSelection();
+        ActualThemeChanged += OnActualThemeChanged;
+        UpdateRowStates(_rowStateTracker.Reset(ViewModel.LockedItemId, ViewModel.SelectedItemId));
     }
 
     private void OnPageUnloaded(object sender, RoutedEventArgs e)
@@ -83,25 +85,19 @@ public sealed partial class HistoryPage : Page
         _detached = true;
 
         ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        ActualThemeChanged -= OnActualThemeChanged;
         ViewModel.Dispose();
-    }
-
-    private static DependencyObject? FindChildByTag(DependencyObject parent, object tag)
-    {
-        var count = VisualTreeHelper.GetChildrenCount(parent);
-        for (var i = 0; i < count; i++)
-        {
-            var child = VisualTreeHelper.GetChild(parent, i);
-            if (child is FrameworkElement fe && fe.Tag != null && fe.Tag.Equals(tag))
-                return child;
-            var found = FindChildByTag(child, tag);
-            if (found != null) return found;
-        }
-        return null;
     }
 
     private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
+        if (!DispatcherQueue.HasThreadAccess)
+        {
+            DispatcherQueue.TryEnqueue(() => OnViewModelPropertyChanged(sender, e));
+            return;
+        }
+
+        if (_detached) return;
         if (e.PropertyName == nameof(ViewModel.IsToastOpen))
         {
             if (ViewModel.IsToastOpen)
@@ -109,9 +105,13 @@ public sealed partial class HistoryPage : Page
             else
                 HideCopyToast();
         }
-        else if (e.PropertyName == nameof(ViewModel.LockedItemId) || e.PropertyName == nameof(ViewModel.SelectedItemId))
+        else if (e.PropertyName == nameof(ViewModel.LockedItemId))
         {
-            UpdateAllLockIconsAndSelection();
+            UpdateRowStates(_rowStateTracker.UpdateLockedItemId(ViewModel.LockedItemId));
+        }
+        else if (e.PropertyName == nameof(ViewModel.SelectedItemId))
+        {
+            UpdateRowStates(_rowStateTracker.UpdateSelectedItemId(ViewModel.SelectedItemId));
         }
     }
 
@@ -121,33 +121,110 @@ public sealed partial class HistoryPage : Page
             await ViewModel.ToggleLockItemAsync(item);
     }
 
-    private void UpdateAllLockIconsAndSelection()
+    /// <summary>
+    /// ListView recycles containers while scrolling, so a row that was realized after the
+    /// lock/selection change must be brought up to date here (phase 0 runs after the data
+    /// template has been applied).
+    /// </summary>
+    private void HistoryList_ContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
     {
-        if (HistoryList?.ItemsSource == null) return;
+        if (args.InRecycleQueue || args.Phase != 0) return;
+        if (args.ItemContainer is ListViewItem container && args.Item is ItemMetaPayload item)
+            ApplyRowState(container, item);
+    }
+
+    private void OnActualThemeChanged(FrameworkElement sender, object args)
+    {
+        // Realized rows hold imperative brushes, so refresh just the viewport after a theme swap.
+        foreach (var container in EnumerateRealizedContainers())
+        {
+            if (container.Content is ItemMetaPayload item)
+                ApplyRowState(container, item);
+        }
+    }
+
+    /// <summary>
+    /// Refreshes at most the old/new highlighted rows. Containers that are not realized are
+    /// handled by <see cref="HistoryList_ContainerContentChanging"/> when they scroll into view.
+    /// </summary>
+    private void UpdateRowStates(IReadOnlyList<string> itemIds)
+    {
+        if (itemIds.Count == 0) return;
+
+        var pending = 0;
+        for (var i = 0; i < itemIds.Count; i++)
+        {
+            if (!string.IsNullOrEmpty(itemIds[i])) pending++;
+        }
+        if (pending == 0) return;
+
+        foreach (var container in EnumerateRealizedContainers())
+        {
+            if (container.Content is not ItemMetaPayload item || string.IsNullOrEmpty(item.ItemId))
+                continue;
+            if (!Contains(itemIds, item.ItemId)) continue;
+
+            ApplyRowState(container, item);
+            if (--pending == 0) return;
+        }
+    }
+
+    private static bool Contains(IReadOnlyList<string> itemIds, string itemId)
+    {
+        for (var i = 0; i < itemIds.Count; i++)
+        {
+            if (string.Equals(itemIds[i], itemId, StringComparison.Ordinal)) return true;
+        }
+        return false;
+    }
+
+    private IEnumerable<ListViewItem> EnumerateRealizedContainers()
+    {
+        if (HistoryList?.ItemsPanelRoot is not Panel panel) yield break;
+
+        // Only the viewport/cache is realized; never walk the whole loaded history collection.
+        var count = VisualTreeHelper.GetChildrenCount(panel);
+        for (var i = 0; i < count; i++)
+        {
+            if (VisualTreeHelper.GetChild(panel, i) is ListViewItem container)
+                yield return container;
+        }
+    }
+
+    private void ApplyRowState(ListViewItem container, ItemMetaPayload item)
+    {
+        if (FindVisualChildByName<FontIcon>(container, "HistoryItemLockIcon") is FontIcon icon)
+        {
+            var isLocked = ViewModel.IsItemLocked(item.ItemId);
+            icon.Glyph = isLocked ? "\uE72E" : "\uE785";
+            icon.Foreground = isLocked
+                ? new SolidColorBrush(Microsoft.UI.Colors.Orange)
+                : (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
+        }
+
+        if (FindVisualChildByName<Border>(container, "HistoryRowBorder") is not Border rowBorder)
+            return;
+
         var selectedBrush = GetCardSelectedBorderBrush();
         var defaultBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"];
-        foreach (var item in ViewModel.Source)
+        var isSelected = ViewModel.IsItemSelected(item.ItemId);
+        rowBorder.BorderThickness = isSelected ? new Thickness(2) : new Thickness(1);
+        rowBorder.BorderBrush = isSelected && selectedBrush != null ? selectedBrush : defaultBrush;
+    }
+
+    /// <summary>Searches one row container only (bounded), never the loaded collection.</summary>
+    private static T? FindVisualChildByName<T>(DependencyObject parent, string name) where T : DependencyObject
+    {
+        var count = VisualTreeHelper.GetChildrenCount(parent);
+        for (var i = 0; i < count; i++)
         {
-            if (item == null) continue;
-            var container = HistoryList.ContainerFromItem(item) as ListViewItem;
-            if (container == null) continue;
-            var btn = FindChildByTag(container, "LockButton") as Button;
-            if (btn?.Content is FontIcon icon)
-            {
-                var isLocked = ViewModel.IsItemLocked(item.ItemId);
-                icon.Glyph = isLocked ? "\uE72E" : "\uE785";
-                icon.Foreground = isLocked
-                    ? new SolidColorBrush(Microsoft.UI.Colors.Orange)
-                    : (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
-            }
-            var rowBorder = FindChildByTag(container, "HistoryRowBorder") as Border;
-            if (rowBorder != null)
-            {
-                var isSelected = ViewModel.IsItemSelected(item.ItemId);
-                rowBorder.BorderThickness = isSelected ? new Thickness(2) : new Thickness(1);
-                rowBorder.BorderBrush = isSelected && selectedBrush != null ? selectedBrush : defaultBrush;
-            }
+            var child = VisualTreeHelper.GetChild(parent, i);
+            if (child is T typed && child is FrameworkElement fe && string.Equals(fe.Name, name, StringComparison.Ordinal))
+                return typed;
+            var found = FindVisualChildByName<T>(child, name);
+            if (found != null) return found;
         }
+        return null;
     }
 
     private Brush? GetCardSelectedBorderBrush()

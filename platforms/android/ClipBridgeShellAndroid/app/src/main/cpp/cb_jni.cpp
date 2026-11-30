@@ -7,6 +7,15 @@
 
 #include "clipbridge_core.h"
 
+// C ABI 契约（§4.8.4 / §4.8.7）：
+// - cb_handle 是 **uint64_t 世代索引**（(index << 32) | generation），不是指针：
+//   JNI 的 jlong 只用来承载这 64 个 bit，绝不 reinterpret_cast 成指针后再解引用；
+//   0 = CB_HANDLE_INVALID，任何入口收到它都返回 CORE_SHUTTING_DOWN 的 envelope。
+// - 所有入口的返回值都是 envelope 字符串（{"ok":true,"data":...} / {"ok":false,"error":{...}}），
+//   本文件原样透传给 Java（不做字段裁剪、不改形状），由 CoreInterop/EventPump 解析。
+// - 事件回调恒为固定信封 {instance_id, seq, ts_ms, type, payload}（§4.5.6），
+//   本文件只做“立刻拷贝 + 转发”，不做任何兼容/归一化。
+
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "CB.JNI", __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "CB.JNI", __VA_ARGS__)
 
@@ -216,8 +225,8 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* /*reserved*/) {
 }
 
 // -----------------------------
-// 你 Java 包名/类名：请按实际改
-// 这里假设：com.ryan416.clipbridgeshellandroid.core.CoreInterop
+// JNI 入口：与 Java 侧 com.ryan416.clipbridgeshellandroid.core.CoreInterop 的 native 方法一一对应。
+// 命名规则由 JNI 规范固定（Java_<包名>_<类名>_<方法名>），改名必须两边同时改。
 // -----------------------------
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_ryan416_clipbridgeshellandroid_core_CoreInterop_nativeInit(
@@ -233,7 +242,7 @@ Java_com_ryan416_clipbridgeshellandroid_core_CoreInterop_nativeInit(
             LOGE("FFI ABI mismatch: core reports %u.%u, shell requires major %u",
                  ffi_major, ffi_minor, kExpectedFfiAbiMajor);
             std::string err =
-                "{\"ok\":false,\"error\":{\"code\":\"FFI_ABI_MISMATCH\",\"message\":\"FFI ABI mismatch: core reports "
+                "{\"ok\":false,\"error\":{\"code\":\"PROTOCOL_MISMATCH\",\"message\":\"FFI ABI mismatch: core reports "
                 + std::to_string(ffi_major) + "." + std::to_string(ffi_minor)
                 + ", shell requires major " + std::to_string(kExpectedFfiAbiMajor) + "\"}}";
             return make_jstring(env, err.data(), err.size());
@@ -257,7 +266,7 @@ Java_com_ryan416_clipbridgeshellandroid_core_CoreInterop_nativeInit(
             if (!g_onCoreEvent) {
                 // listener 没实现该方法，直接返回错误 envelope（由 Java 处理）
                 static const char kListenerMissing[] =
-                    "{\"ok\":false,\"error\":{\"code\":\"JNI_LISTENER\",\"message\":\"listener missing onCoreEvent(String)\"}}";
+                    "{\"ok\":false,\"error\":{\"code\":\"INVALID_MESSAGE\",\"message\":\"listener missing onCoreEvent(String)\"}}";
                 return make_jstring(env, kListenerMissing, sizeof(kListenerMissing) - 1);
             }
             g_listener = env->NewGlobalRef(listener);
@@ -272,7 +281,8 @@ extern "C" JNIEXPORT jstring JNICALL
 Java_com_ryan416_clipbridgeshellandroid_core_CoreInterop_nativeShutdown(
         JNIEnv* env, jclass /*cls*/, jlong handle_ptr) {
 
-    auto* h = reinterpret_cast<cb_handle*>(static_cast<intptr_t>(handle_ptr));
+    // 世代句柄：只搬 64 bit 数值，不做指针解引用（§4.8.4）
+    const cb_handle h = static_cast<cb_handle>(static_cast<uint64_t>(handle_ptr));
     const char* res = cb_shutdown(h);
 
     // shutdown 后清理 listener
@@ -285,39 +295,40 @@ Java_com_ryan416_clipbridgeshellandroid_core_CoreInterop_nativeShutdown(
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_ryan416_clipbridgeshellandroid_core_CoreInterop_nativePlanLocalIngest(
-        JNIEnv* env, jclass, jlong handle_ptr, jstring snapshot_json) {
-    auto* h = reinterpret_cast<cb_handle*>(static_cast<intptr_t>(handle_ptr));
-    std::string snap = jstr(env, snapshot_json);
-    return take_core_string(env, cb_plan_local_ingest(h, snap.c_str()));
-}
-
-extern "C" JNIEXPORT jstring JNICALL
 Java_com_ryan416_clipbridgeshellandroid_core_CoreInterop_nativeIngestLocalCopy(
         JNIEnv* env, jclass, jlong handle_ptr, jstring snapshot_json) {
-    auto* h = reinterpret_cast<cb_handle*>(static_cast<intptr_t>(handle_ptr));
+    // 世代句柄：只搬 64 bit 数值，不做指针解引用（§4.8.4）
+    const cb_handle h = static_cast<cb_handle>(static_cast<uint64_t>(handle_ptr));
     std::string snap = jstr(env, snapshot_json);
+    // 命令语义（§4.5.1）：envelope.data 现为 {"request_id":"uuid"}（不再有过渡期的
+    // {"meta":{...}}），结果事件 ITEM_META_ADDED / INGEST_REJECTED 由 Java 侧按固定信封解析。
     return take_core_string(env, cb_ingest_local_copy(h, snap.c_str()));
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_ryan416_clipbridgeshellandroid_core_CoreInterop_nativeListPeers(
-        JNIEnv* env, jclass, jlong handle_ptr) {
-    auto* h = reinterpret_cast<cb_handle*>(static_cast<intptr_t>(handle_ptr));
-    return take_core_string(env, cb_list_peers(h));
+        JNIEnv* env, jclass, jlong handle_ptr, jstring query_json) {
+    // 世代句柄：只搬 64 bit 数值，不做指针解引用（§4.8.4）
+    const cb_handle h = static_cast<cb_handle>(static_cast<uint64_t>(handle_ptr));
+    // 目标态签名是 cb_list_peers(handle, query_json)：query_json = {"after_seq":N}；
+    // 缺省（"{}"）等价于 after_seq=0（首拉），data 为 {peers:[PeerStatus], next_seq:u64}。
+    std::string q = jstr(env, query_json);
+    return take_core_string(env, cb_list_peers(h, q.c_str()));
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_ryan416_clipbridgeshellandroid_core_CoreInterop_nativeGetStatus(
         JNIEnv* env, jclass, jlong handle_ptr) {
-    auto* h = reinterpret_cast<cb_handle*>(static_cast<intptr_t>(handle_ptr));
+    // 世代句柄：只搬 64 bit 数值，不做指针解引用（§4.8.4）
+    const cb_handle h = static_cast<cb_handle>(static_cast<uint64_t>(handle_ptr));
     return take_core_string(env, cb_get_status(h));
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_ryan416_clipbridgeshellandroid_core_CoreInterop_nativeEnsureContentCached(
         JNIEnv* env, jclass, jlong handle_ptr, jstring req_json) {
-    auto* h = reinterpret_cast<cb_handle*>(static_cast<intptr_t>(handle_ptr));
+    // 世代句柄：只搬 64 bit 数值，不做指针解引用（§4.8.4）
+    const cb_handle h = static_cast<cb_handle>(static_cast<uint64_t>(handle_ptr));
     std::string req = jstr(env, req_json);
     return take_core_string(env, cb_ensure_content_cached(h, req.c_str()));
 }
@@ -325,7 +336,8 @@ Java_com_ryan416_clipbridgeshellandroid_core_CoreInterop_nativeEnsureContentCach
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_ryan416_clipbridgeshellandroid_core_CoreInterop_nativeCancelTransfer(
         JNIEnv* env, jclass, jlong handle_ptr, jstring transfer_id_json) {
-    auto* h = reinterpret_cast<cb_handle*>(static_cast<intptr_t>(handle_ptr));
+    // 世代句柄：只搬 64 bit 数值，不做指针解引用（§4.8.4）
+    const cb_handle h = static_cast<cb_handle>(static_cast<uint64_t>(handle_ptr));
     std::string tid = jstr(env, transfer_id_json);
     return take_core_string(env, cb_cancel_transfer(h, tid.c_str()));
 }
@@ -333,7 +345,8 @@ Java_com_ryan416_clipbridgeshellandroid_core_CoreInterop_nativeCancelTransfer(
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_ryan416_clipbridgeshellandroid_core_CoreInterop_nativeListHistory(
         JNIEnv* env, jclass, jlong handle_ptr, jstring query_json) {
-    auto* h = reinterpret_cast<cb_handle*>(static_cast<intptr_t>(handle_ptr));
+    // 世代句柄：只搬 64 bit 数值，不做指针解引用（§4.8.4）
+    const cb_handle h = static_cast<cb_handle>(static_cast<uint64_t>(handle_ptr));
     std::string q = jstr(env, query_json);
     return take_core_string(env, cb_list_history(h, q.c_str()));
 }
@@ -341,7 +354,8 @@ Java_com_ryan416_clipbridgeshellandroid_core_CoreInterop_nativeListHistory(
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_ryan416_clipbridgeshellandroid_core_CoreInterop_nativeGetItemMeta(
         JNIEnv* env, jclass, jlong handle_ptr, jstring item_id_json) {
-    auto* h = reinterpret_cast<cb_handle*>(static_cast<intptr_t>(handle_ptr));
+    // 世代句柄：只搬 64 bit 数值，不做指针解引用（§4.8.4）
+    const cb_handle h = static_cast<cb_handle>(static_cast<uint64_t>(handle_ptr));
     std::string idj = jstr(env, item_id_json);
     return take_core_string(env, cb_get_item_meta(h, idj.c_str()));
 }

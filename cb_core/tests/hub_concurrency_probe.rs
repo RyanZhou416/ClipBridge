@@ -496,7 +496,7 @@ fn spawn_ingest_monitor(
 				);
 				let started = Instant::now();
 				if core
-					.ingest_local_copy(ClipboardSnapshot::Text {
+					.ingest_local_copy_blocking(ClipboardSnapshot::Text {
 						text_utf8: text,
 						ts_ms: now_ms(),
 					})
@@ -913,7 +913,7 @@ fn run_one(k: usize, params: &ProbeParams, probe_root: &Path, run_seq: usize) ->
 	let size_bytes = params.file_mb * 1024 * 1024;
 	let payload = build_probe_text(&run_tag, size_bytes, "blob");
 	let seed_started = Instant::now();
-	let seed_meta = match set.hub.ingest_local_copy(ClipboardSnapshot::Text {
+	let seed_meta = match set.hub.ingest_local_copy_blocking(ClipboardSnapshot::Text {
 		text_utf8: payload,
 		ts_ms: now_ms(),
 	}) {
@@ -940,7 +940,7 @@ fn run_one(k: usize, params: &ProbeParams, probe_root: &Path, run_seq: usize) ->
 	let warmup_item_id = if params.warmup_mb > 0 {
 		let warmup_bytes = params.warmup_mb * 1024 * 1024;
 		let warmup_text = build_probe_text(&run_tag, warmup_bytes, "warmup");
-		match set.hub.ingest_local_copy(ClipboardSnapshot::Text {
+		match set.hub.ingest_local_copy_blocking(ClipboardSnapshot::Text {
 			text_utf8: warmup_text,
 			ts_ms: now_ms(),
 		}) {

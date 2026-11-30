@@ -1,0 +1,54 @@
+# ============================================================================
+# 架构门禁（§4.11.4 G1–G7 / G10）：能力唯一性的**编译期**检查。
+#
+# 为什么在 clippy.toml 而不是自定义脚本：路径级禁用由编译器执行，豁免处必须
+# 自带 `reason`，改代码的人当场就会看到失败，而不是等 CI 事后 grep。
+#
+# 启用方式（CI 的 ci-config 作业，见 scripts/ci/arch-gates.ps1）：
+#   cargo clippy --workspace --all-targets -- \
+#       -D warnings -D clippy::disallowed_methods -D clippy::disallowed_types
+#
+# 说明：`clippy::disallowed_methods` / `disallowed_types` 属于 restriction 组，
+# **默认 allow**；所以必须由 CI 用上面的 `-D` 显式提升（`cb_core/src/lib.rs` 属
+# 他人冻结文件，本任务不修改它；如需在源码层也生效，由 lib.rs 的 owner 加
+# `#![deny(clippy::disallowed_methods, clippy::disallowed_types)]`，效果等价）。
+#
+# 白名单规则（唯一允许的豁免形式）：
+#   白名单模块在自己的文件顶部写
+#       #![allow(clippy::disallowed_methods, reason = "……（§4.11.2 #N）")]
+#   ——**禁止**用 crate 级 / workspace 级 allow 把它整体关掉；禁止 `#[allow]` 不带 reason。
+#   模块级 allow 的优先级高于命令行 `-D`，因此豁免是精确到文件的。
+# ============================================================================
+
+# ---- G1/G2：哈希只有 util/hash.rs 一个实现（§4.11.2 #1/#2）----
+# 现状审计见 §4.11.1：曾有 3 份实现（util::sha256_hex、session 私有 sha256_file_hex、
+# cas 内联流式）。t51（D3）已删除会话私有的 ring 版分块实现；现在唯一驱动是
+# util/hash.rs 的 sha256_hex / sha256_reader / sha256_file（文件版内部只调流式版）。
+# 要再算哈希 → 调它们，不要 new 一个 hasher。
+disallowed-methods = [
+  { path = "sha2::Sha256::new", allow-invalid = true, reason = "哈希只有 util/hash.rs 一个实现：请调 sha256_hex / sha256_reader / sha256_file（§4.11.2 #1、#2）" },
+
+  # D3（§4.11.2 #1 哈希唯一出处）：ring 的 `digest::Context` 是另一条“自己驱动
+  # 分块”的入口——它是不同 crate，上面的 `sha2::` 条目抓不到；会话层曾用它算整
+  # 文件 hash。统一改调 util/hash::{sha256_hex, sha256_reader, sha256_file}。
+  { path = "ring::digest::Context::new", reason = "哈希只有 util/hash.rs 一个实现：请调 sha256_hex / sha256_reader / sha256_file（§4.11.2 #1）" },
+
+  # ---- G5：时间只有一个来源（§4.11.2 #5）----
+  # 直读时钟会让单测不可复现，也会让「同一批事件的时间戳不同源」。用 util/time.rs。
+  { path = "std::time::SystemTime::now", reason = "时间只有 util/time.rs 一个来源：请调 now_ms() / unix_now()（§4.11.2 #5）" },
+
+  # ---- G10：事件只能由 api/events.rs 的 CoreEvent 构造（§4.5.6 / §4.11.2 #13）----
+  # 注意：`serde_json::json` 在本仓库的实际写法是宏 `serde_json::json!{}`，
+  # clippy 的 disallowed-methods 匹配不到宏调用；宏形式的残留由
+  # cb_core/tests/arch.rs 的 G10 断言（"type" 字面量只许出现在 api/events.rs，
+  # 其余走带到期日的豁免清单）来兜。这里保留该条目是为了让「谁想引入
+  # `serde_json::json` 这个自由函数」也在编译期被拦住。
+  { path = "serde_json::json", allow-invalid = true, reason = "事件只能由 api/events.rs 的 CoreEvent 构造（§4.5.6、§4.11.2 #13）；宏形式见 arch.rs 的 G10 断言" },
+]
+
+disallowed-types = [
+  # ---- G1：只有 util/hash.rs 可以摸具体的哈希实现类型 ----
+  # 拿到 `sha2::Sha256` 类型就意味着「我又要自己驱动一遍分块」，而这正是
+  # §4.11.1 里三份 hash 实现漂移的起点。
+  { path = "sha2::Sha256", reason = "具体哈希实现类型只许出现在 util/hash.rs；其他模块用 sha256_* 函数（§4.11.2 #1）" },
+]

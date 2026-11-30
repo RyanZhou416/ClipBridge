@@ -1,33 +1,68 @@
-using System.Text.Json;
 using System.Threading.Channels;
 using ClipBridgeShell_CS.Core.Models.Events;
 using ClipBridgeShell_CS.Stores;
 
 namespace ClipBridgeShell_CS.Services;
 
+/// <summary>
+/// 事件泵：Core 回调线程（cb-event-pump）→ 无锁队列 → 单消费者强类型分发。
+///
+/// <para>契约（核心文档 4.5.6 / 4.8.5）：</para>
+/// <list type="bullet">
+///   <item>事件外层固定为 <c>{instance_id, seq, ts_ms, type, payload}</c>，由
+///         <see cref="CoreEventParser"/> 反序列化为 <see cref="CoreEvent"/>；</item>
+///   <item>事件类型精确匹配，**不做大小写归一化**，每个类型只有一种载荷形状；</item>
+///   <item><c>instance_id</c> 变化即代表 Core 重建：清空全部本地投影并重置 seq 水位；</item>
+///   <item>日志不走事件：核心文档 4.5.6 约束 1 已取消“日志写入事件”，外壳也不得伪造。</item>
+/// </list>
+/// </summary>
 public class EventPumpService
 {
     private readonly HistoryStore _historyStore;
     private readonly PeerStore _peerStore;
     private readonly TransferStore _transferStore;
     private readonly ContentFetchAwaiter _awaiter;
+    private readonly IngestLedger _ingestLedger;
 
     // 无锁队列：生产者是 Core FFI 回调，消费者是 ProcessEventsAsync
     private readonly Channel<string> _channel;
     private readonly CancellationTokenSource _cts = new();
 
-    // 日志写入事件通知
-    public event EventHandler? LogWritten;
+    // 实例/水位状态：SetCoreInstance 在初始化线程写，分发在线程池读。
+    private readonly object _instanceGate = new();
+    private string _instanceId = string.Empty;
+    private long _lastSeq;
+    private bool _hasSeq;
+    private bool _accepting;
+    private long _sequenceGapCount;
 
-    // 事件接收通知（供 ViewModel 订阅）
-    public event Action<string>? EventReceived;
+    /// <summary>已解析的强类型事件（供 ViewModel 订阅；在事件泵线程上触发）。</summary>
+    public event Action<CoreEvent>? EventReceived;
 
-    public EventPumpService(HistoryStore historyStore, PeerStore peerStore, TransferStore transferStore, ContentFetchAwaiter awaiter)
+    /// <summary>事件缺口（seq 不连续）计数，用于诊断。</summary>
+    public long SequenceGapCount
+    {
+        get
+        {
+            lock (_instanceGate)
+            {
+                return _sequenceGapCount;
+            }
+        }
+    }
+
+    public EventPumpService(
+        HistoryStore historyStore,
+        PeerStore peerStore,
+        TransferStore transferStore,
+        ContentFetchAwaiter awaiter,
+        IngestLedger? ingestLedger = null)
     {
         _historyStore = historyStore;
         _peerStore = peerStore;
         _transferStore = transferStore;
         _awaiter = awaiter;
+        _ingestLedger = ingestLedger ?? new IngestLedger();
         // 创建无界通道（v1 简单处理，避免丢消息）
         _channel = Channel.CreateUnbounded<string>();
 
@@ -35,8 +70,79 @@ public class EventPumpService
         _ = Task.Run(ProcessEventsAsync);
     }
 
+    /// <summary>当前 Core 实例标识（来自 cb_init 的 instance_id）。</summary>
+    public string InstanceId
+    {
+        get
+        {
+            lock (_instanceGate)
+            {
+                return _instanceId;
+            }
+        }
+    }
+
+    /// <summary>已消费到的最大事件 seq（该 instance 内）。</summary>
+    public long LastSeq
+    {
+        get
+        {
+            lock (_instanceGate)
+            {
+                return _lastSeq;
+            }
+        }
+    }
+
     /// <summary>
-    /// 供 CoreHostService 的 FFI 回调调用
+    /// <c>cb_init</c> 成功后由 <see cref="CoreHostService"/> 调用：接管本次实例标识与事件水位。
+    /// <paramref name="resetProjections"/> 为 true（首次运行或 instance_id 变化）时清空全部本地投影，
+    /// 并丢弃旧实例遗留的 ingest 账本与内容等待者（核心文档 4.8.1）。
+    /// </summary>
+    public void SetCoreInstance(string? instanceId, long eventSeq, bool resetProjections)
+    {
+        var normalized = instanceId ?? string.Empty;
+
+        bool instanceChanged;
+        lock (_instanceGate)
+        {
+            instanceChanged = !string.Equals(_instanceId, normalized, StringComparison.Ordinal);
+            _instanceId = normalized;
+            _lastSeq = eventSeq;
+            _hasSeq = eventSeq > 0;
+            _accepting = true;
+            _sequenceGapCount = 0;
+        }
+
+        if (!resetProjections && !instanceChanged)
+        {
+            return;
+        }
+
+        _historyStore.Clear();
+        _peerStore.Clear();
+        _transferStore.Clear();
+        _ingestLedger.Clear();
+        _awaiter.Reset("core instance was replaced (instance_id changed); pending content fetches are dropped");
+
+        System.Diagnostics.Debug.WriteLine(
+            $"[EventPump] projections cleared for core instance '{normalized}' (event_seq={eventSeq})");
+    }
+
+    /// <summary>Core 关停：之后到达的旧实例事件全部丢弃。</summary>
+    public void ClearCoreInstance()
+    {
+        lock (_instanceGate)
+        {
+            _instanceId = string.Empty;
+            _lastSeq = 0;
+            _hasSeq = false;
+            _accepting = false;
+        }
+    }
+
+    /// <summary>
+    /// 供 CoreHostService 的 FFI 回调调用。
     /// </summary>
     public void Enqueue(string jsonEvent)
     {
@@ -69,277 +175,218 @@ public class EventPumpService
 
     private void ParseAndDispatch(string json)
     {
-        // 触发 EventReceived 事件（供 ViewModel 订阅）
-        EventReceived?.Invoke(json);
-
-        using var doc = JsonDocument.Parse(json);
-        var root = doc.RootElement;
-
-        if (!root.TryGetProperty("type", out var typeEl) || typeEl.ValueKind != JsonValueKind.String)
-            return;
-
-        var type = (typeEl.GetString() ?? string.Empty).Trim().ToUpperInvariant();
-
-        // payload 是可选的
-        JsonElement payload = default;
-        if (root.TryGetProperty("payload", out var p) && p.ValueKind != JsonValueKind.Null && p.ValueKind != JsonValueKind.Undefined)
-            payload = p;
-
-        // meta 也是可选的（你 Core 的 ITEM_META_ADDED 就是顶层 meta）
-        JsonElement metaTop = default;
-        if (root.TryGetProperty("meta", out var m) && m.ValueKind == JsonValueKind.Object)
-            metaTop = m;
-
-        // 统一：取“本条事件代表的 ItemMeta 对象”，兼容：
-        // 1) 顶层 meta
-        // 2) payload.meta
-        // 3) payload 本身就是 meta
-        bool TryPickMeta(out JsonElement metaEl)
+        if (!CoreEventParser.TryParse(json, out var coreEvent, out var error) || coreEvent is null)
         {
-            if (metaTop.ValueKind == JsonValueKind.Object)
-            {
-                metaEl = metaTop;
-                return true;
-            }
-
-            if (payload.ValueKind == JsonValueKind.Object)
-            {
-                if (payload.TryGetProperty("meta", out var pm) && pm.ValueKind == JsonValueKind.Object)
-                {
-                    metaEl = pm;
-                    return true;
-                }
-
-                // 某些实现可能直接把 meta 放在 payload 本体
-                if (payload.TryGetProperty("item_id", out _) && payload.TryGetProperty("kind", out _))
-                {
-                    metaEl = payload;
-                    return true;
-                }
-            }
-
-            metaEl = default;
-            return false;
+            System.Diagnostics.Debug.WriteLine($"[EventPump] Dropped malformed event: {error}");
+            return;
         }
 
-        switch (type)
+        if (!AcceptSequence(coreEvent))
         {
-            // 说明：type 已统一 ToUpperInvariant()，因此下列每个值都同时接受大小写混写形式。
-            // 目前 Core 实际发出的 type 字符串（混用大小写，外壳统一归一化）：
-            //   ITEM_META_ADDED（api.rs:400 本地 ingest 顶层 meta / actor.rs:715 远端 payload.meta）
-            //   peer_changed（api.rs:630） / TRANSFER_PROGRESS（actor.rs:1028）
-            //   CONTENT_CACHED（actor.rs:1124、api.rs:716）
-            //   TRANSFER_CANCELLED（actor.rs:1153） / TRANSFER_FAILED（actor.rs:1190）
-            //   ITEM_DELETED（api.rs:793） / LOG_WRITTEN / LOGS_BATCH_WRITTEN
-            // 兼容旧拼写：ITEM_ADDED / ITEM_UPDATED / PEER_FOUND / PEER_ONLINE / PEER_OFFLINE。
+            return;
+        }
 
-            // --- History meta
-            case "ITEM_META_ADDED":
-            case "ITEM_ADDED":
-            case "ITEM_UPDATED":
+        try
+        {
+            Dispatch(coreEvent);
+        }
+        catch (Exception ex)
+        {
+            // 单个事件的投影失败不得阻断事件泵（后续事件仍然要推进 seq/投影）。
+            System.Diagnostics.Debug.WriteLine($"[EventPump] Dispatch failed for {coreEvent.Type}: {ex}");
+        }
+
+        // 订阅者（ViewModel）抛异常同样不能阻断事件泵。
+        try
+        {
+            EventReceived?.Invoke(coreEvent);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[EventPump] Subscriber failed: {ex}");
+        }
+    }
+
+    /// <summary>
+    /// 校验事件是否属于当前实例，并维护 seq 水位。返回 false 表示事件应整条丢弃。
+    /// </summary>
+    private bool AcceptSequence(CoreEvent coreEvent)
+    {
+        lock (_instanceGate)
+        {
+            if (!_accepting)
+            {
+                // 初始化尚未接管实例标识，或 Core 已关停：此期间没有任何投影可以对齐，直接丢弃。
+                System.Diagnostics.Debug.WriteLine(
+                    $"[EventPump] Dropped {coreEvent.Type} before the core instance was registered.");
+                return false;
+            }
+
+            if (!string.Equals(coreEvent.InstanceId, _instanceId, StringComparison.Ordinal))
+            {
+                System.Diagnostics.Debug.WriteLine(
+                    $"[EventPump] Dropped event from stale instance '{coreEvent.InstanceId}' (current '{_instanceId}').");
+                return false;
+            }
+
+            if (_hasSeq && coreEvent.Seq > _lastSeq + 1)
+            {
+                _sequenceGapCount++;
+                System.Diagnostics.Debug.WriteLine(
+                    $"[EventPump] Event sequence gap: expected {_lastSeq + 1}, got {coreEvent.Seq} (type={coreEvent.Type}).");
+            }
+
+            if (coreEvent.Seq > _lastSeq)
+            {
+                _lastSeq = coreEvent.Seq;
+                _hasSeq = true;
+            }
+
+            return true;
+        }
+    }
+
+    private void Dispatch(CoreEvent coreEvent)
+    {
+        switch (coreEvent)
+        {
+            case ItemMetaAddedEvent added:
+                OnItemMetaAdded(added.Payload);
+                break;
+
+            case ItemDeletedEvent deleted:
+                _historyStore.RemoveByItemId(deleted.Payload.ItemId);
+                break;
+
+            case IngestRejectedEvent rejected:
+                // ingest 全异步后的失败出口：丢弃 pending，且不推进去重（同一内容下次仍会重试）。
+                if (!_ingestLedger.Reject(rejected.Payload.RequestId))
                 {
-                    if (!TryPickMeta(out var metaEl))
-                        return;
-
-                    var meta = metaEl.Deserialize<ItemMetaPayload>();
-                    if (meta != null)
-                        _historyStore.Upsert(meta);
-                    break;
+                    System.Diagnostics.Debug.WriteLine(
+                        $"[EventPump] INGEST_REJECTED for unknown request_id={rejected.Payload.RequestId ?? "(none)"}: {rejected.Payload.Code}");
                 }
 
-            // --- Peer events（一般仍然是 payload 形态）
-            case "PEER_FOUND":
-            case "PEER_CHANGED":
-            case "PEER_ONLINE":
-            case "PEER_OFFLINE":
+                break;
+
+            case PeerOnlineEvent online:
+                _peerStore.Upsert(new PeerMetaPayload
                 {
-                    // Core 的 peer_changed 把字段直接放在顶层（cb_core/src/api.rs:629-634：
-                    // type/device_id/share_to_peer/accept_from_peer），没有 payload；
-                    // 其它 peer 事件历史上用 payload，两种形态都兼容。
-                    JsonElement peerEl = default;
-                    if (payload.ValueKind == JsonValueKind.Object)
-                        peerEl = payload;
-                    else if (root.TryGetProperty("device_id", out _))
-                        peerEl = root;
+                    DeviceId = online.Payload.DeviceId,
+                    Name = string.IsNullOrWhiteSpace(online.Payload.Name) ? "Unknown" : online.Payload.Name!,
+                    IsOnline = true,
+                    ConnectionState = "Online",
+                });
+                break;
 
-                    if (peerEl.ValueKind != JsonValueKind.Object)
-                        return;
+            case PeerOfflineEvent offline:
+                _peerStore.MarkOffline(offline.Payload.DeviceId);
+                break;
 
-                    var peer = peerEl.Deserialize<PeerMetaPayload>();
-                    if (peer != null)
-                    {
-                        // 如果 core 的 peer payload 没带 is_online，这里按事件类型补上
-                        if (type == "PEER_ONLINE")
-                            peer.IsOnline = true;
-                        if (type == "PEER_OFFLINE")
-                            peer.IsOnline = false;
+            case PeerChangedEvent changed:
+                _peerStore.ApplyPolicy(
+                    changed.Payload.DeviceId,
+                    changed.Payload.ShareToPeer,
+                    changed.Payload.AcceptFromPeer);
+                break;
 
-                        _peerStore.Upsert(peer);
-                    }
-                    break;
-                }
+            case PeerRequiresAttentionEvent attention:
+                // 熔断提示属于设备页展示态，不在 v1 的本地投影里落库；只记录原因。
+                System.Diagnostics.Debug.WriteLine(
+                    $"[EventPump] PEER_REQUIRES_ATTENTION {attention.Payload.DeviceId}: {attention.Payload.Reason}");
+                break;
 
-            // --- Lazy fetch success (关键)
-            case "CONTENT_CACHED":
+            case ContentCachedEvent cached:
+                OnContentCached(cached.Payload);
+                break;
+
+            case TransferProgressEvent progress:
+                _transferStore.Upsert(new TransferUpdatePayload
                 {
-                    System.Diagnostics.Debug.WriteLine("[EventPump] CONTENT_CACHED dispatching.");
+                    TransferId = progress.Payload.TransferId,
+                    State = "downloading",
+                    BytesDone = progress.Payload.BytesDone,
+                    BytesTotal = progress.Payload.BytesTotal,
+                });
+                break;
 
-                    if (payload.ValueKind != JsonValueKind.Object)
-                        return;
-
-                    var transferId = payload.TryGetProperty("transfer_id", out var tidEl) ? tidEl.GetString() : null;
-                    if (string.IsNullOrWhiteSpace(transferId))
-                        return;
-
-                    var itemId = payload.TryGetProperty("item_id", out var iidEl) ? iidEl.GetString() : null;
-
-                    // 缓存成功即传输成功终态：即使 awaiter 已被 Resolve，也要把 TransferStore 的
-                    // 对应行落到 completed（终态不回退），否则 ActiveTransfersCount 永不下降、
-                    // UI 会一直显示 "Downloading 100%"。
-                    _transferStore.Complete(transferId!, itemId);
-
-                    string? textUtf8 = null;
-                    string? localPath = null;
-                    string? mime = null;
-
-                    if (payload.TryGetProperty("local_ref", out var lr) && lr.ValueKind == JsonValueKind.Object)
-                    {
-                        if (lr.TryGetProperty("text_utf8", out var t))
-                            textUtf8 = t.GetString();
-                        if (lr.TryGetProperty("local_path", out var lp))
-                            localPath = lp.GetString();
-                        if (lr.TryGetProperty("mime", out var mm))
-                            mime = mm.GetString();
-                    }
-
-                    _awaiter.Resolve(transferId!, new LocalContentRef
-                    {
-                        TransferId = transferId!,
-                        ItemId = itemId,
-                        TextUtf8 = textUtf8,
-                        LocalPath = localPath,
-                        Mime = mime
-                    });
-                    break;
-                }
-
-            // --- 传输进度（关键：否则 TransferStore 永远为空、仪表盘活动传输恒为 0）
-            case "TRANSFER_PROGRESS":
+            case TransferCancelledEvent cancelled:
+                _transferStore.Upsert(new TransferUpdatePayload
                 {
-                    // Core 实际载荷（cb_core/src/session/actor.rs handle_data_chunk）：
-                    //   { "transfer_id": string, "item_id": string, "state": "downloading",
-                    //     "received": number, "total": number }
-                    // 兼容旧版缺 state 的形态：外壳补默认状态 "downloading"。
-                    if (payload.ValueKind != JsonValueKind.Object)
-                        return;
+                    TransferId = cancelled.Payload.TransferId,
+                    State = "cancelled",
+                });
+                break;
 
-                    var progress = payload.Deserialize<TransferUpdatePayload>();
-                    if (progress == null || string.IsNullOrWhiteSpace(progress.TransferId))
-                        return;
+            case TransferFailedEvent failed:
+                OnTransferFailed(failed.Payload);
+                break;
 
-                    if (string.IsNullOrWhiteSpace(progress.State))
-                        progress.State = "downloading";
+            case CorePhaseEvent phase:
+                System.Diagnostics.Debug.WriteLine(
+                    $"[EventPump] CORE_PHASE {phase.Payload.Phase}{(phase.Payload.Step is null ? string.Empty : $" / {phase.Payload.Step}")}");
+                break;
 
-                    _transferStore.Upsert(progress);
-                    break;
-                }
+            case CoreErrorEvent coreError:
+                System.Diagnostics.Debug.WriteLine(
+                    $"[EventPump] CORE_ERROR {coreError.Payload.Code} scope={coreError.Payload.Scope} retryable={coreError.Payload.Retryable} affects_session={coreError.Payload.AffectsSession}: {coreError.Payload.Message}");
+                break;
 
-            // --- 传输取消（入口点被取消时发出）
-            case "TRANSFER_CANCELLED":
-                {
-                    // Core 载荷（cb_core/src/session/actor.rs handle_content_cancel）：
-                    //   { "transfer_id": string, "item_id": string, "state": "cancelled" }
-                    if (payload.ValueKind != JsonValueKind.Object)
-                        return;
-
-                    var cancelled = payload.Deserialize<TransferUpdatePayload>();
-                    if (cancelled == null || string.IsNullOrWhiteSpace(cancelled.TransferId))
-                        return;
-
-                    if (string.IsNullOrWhiteSpace(cancelled.State))
-                        cancelled.State = "cancelled";
-
-                    _transferStore.Upsert(cancelled);
-                    break;
-                }
-
-            // --- Lazy fetch failed (关键)
-            case "TRANSFER_FAILED":
-                {
-                    if (payload.ValueKind != JsonValueKind.Object)
-                        return;
-
-                    var payloadObj = payload;
-
-                    // 尝试从 payload.detail.transfer_id 取
-                    string? transferId = null;
-                    string? reason = null;
-
-                    if (payloadObj.TryGetProperty("detail", out var detail) && detail.ValueKind == JsonValueKind.Object)
-                    {
-                        if (detail.TryGetProperty("transfer_id", out var tidEl) && tidEl.ValueKind == JsonValueKind.String)
-                            transferId = tidEl.GetString();
-
-                        // 可选：把错误信息带上（字段名按你 core 实际 payload 调整）
-                        if (detail.TryGetProperty("message", out var msgEl) && msgEl.ValueKind == JsonValueKind.String)
-                            reason = msgEl.GetString();
-                        else if (detail.TryGetProperty("error", out var errEl) && errEl.ValueKind == JsonValueKind.String)
-                            reason = errEl.GetString();
-                    }
-
-                    // 某些实现可能直接是 payload.transfer_id
-                    if (string.IsNullOrWhiteSpace(transferId) &&
-                        payloadObj.TryGetProperty("transfer_id", out var tid2El) &&
-                        tid2El.ValueKind == JsonValueKind.String)
-                    {
-                        transferId = tid2El.GetString();
-                    }
-
-                    if (string.IsNullOrWhiteSpace(transferId))
-                        return;
-
-                    // Core 的 TRANSFER_FAILED 使用 CoreErrorPayload（actor.rs:1179-1193）：
-                    // code/message/scope/retryable/affects_session/detail{transfer_id}。
-                    // 先落库为终态失败行，再通知 awaiter（两者都要）。
-                    var failed = payloadObj.Deserialize<TransferUpdatePayload>() ?? new TransferUpdatePayload();
-                    failed.TransferId = transferId!;
-                    failed.State = "failed";
-                    if (string.IsNullOrWhiteSpace(failed.Message))
-                        failed.Message = reason;
-                    _transferStore.Upsert(failed);
-
-                    var ex = new Exception(string.IsNullOrWhiteSpace(reason)
-                        ? "TRANSFER_FAILED"
-                        : $"TRANSFER_FAILED: {reason}");
-
-                    _awaiter.Fail(transferId!, ex);
-                    break;
-                }
-
-            // --- 删除项（本地或全局删除后 Core 发出）
-            case "ITEM_DELETED":
-                {
-                    var itemId = root.TryGetProperty("item_id", out var iidEl) ? iidEl.GetString() : null;
-                    if (!string.IsNullOrEmpty(itemId))
-                        _historyStore.RemoveByItemId(itemId);
-                    break;
-                }
-
-            // --- 日志写入事件
-            case "LOG_WRITTEN":
-            case "LOGS_BATCH_WRITTEN":
-                {
-                    // 通知订阅者日志已写入
-                    LogWritten?.Invoke(this, EventArgs.Empty);
-                    break;
-                }
-
-            default:
-                // 未关心的事件类型直接忽略
+            case BackpressureEvent backpressure:
+                System.Diagnostics.Debug.WriteLine(
+                    $"[EventPump] BACKPRESSURE target={backpressure.Payload.Target} dropped={backpressure.Payload.Dropped} reason={backpressure.Payload.Reason}");
                 break;
         }
     }
 
+    private void OnItemMetaAdded(ItemMetaAddedPayload payload)
+    {
+        _historyStore.Upsert(payload.Meta);
+
+        if (payload.IsLocalOrigin)
+        {
+            // ITEM_META_ADDED(origin=local) 是 ingest 的唯一成功出口：此时才推进连续去重状态。
+            _ingestLedger.CommitNext();
+        }
+    }
+
+    private void OnContentCached(ContentCachedPayload payload)
+    {
+        // 缓存成功即传输成功终态：即使 awaiter 已被 Resolve，也要把 TransferStore 的
+        // 对应行落到 completed（终态不回退），否则 ActiveTransfersCount 永不下降、
+        // UI 会一直显示 "Downloading 100%"。
+        var itemId = string.IsNullOrWhiteSpace(payload.LocalRef.ItemId)
+            ? (string.IsNullOrWhiteSpace(payload.ItemId) ? null : payload.ItemId)
+            : payload.LocalRef.ItemId;
+
+        _transferStore.Complete(payload.TransferId, itemId);
+
+        _awaiter.Resolve(payload.TransferId, new LocalContentRef
+        {
+            TransferId = payload.TransferId,
+            ItemId = itemId,
+            TextUtf8 = payload.LocalRef.TextUtf8,
+            LocalPath = payload.LocalRef.LocalPath,
+            Mime = string.IsNullOrWhiteSpace(payload.LocalRef.Mime) ? null : payload.LocalRef.Mime,
+        });
+    }
+
+    private void OnTransferFailed(TransferFailedPayload payload)
+    {
+        // 先落库为终态失败行，再通知 awaiter（两者都要）。
+        _transferStore.Upsert(new TransferUpdatePayload
+        {
+            TransferId = payload.TransferId,
+            State = "failed",
+            Code = payload.Code,
+            Message = payload.Message,
+        });
+
+        var message = string.IsNullOrWhiteSpace(payload.Message)
+            ? (string.IsNullOrWhiteSpace(payload.Code) ? "TRANSFER_FAILED" : payload.Code)
+            : $"TRANSFER_FAILED: {payload.Code} {payload.Message}";
+
+        _awaiter.Fail(payload.TransferId, new InvalidOperationException(message));
+    }
 
     public void Shutdown()
     {

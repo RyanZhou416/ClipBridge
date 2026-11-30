@@ -129,9 +129,8 @@ public partial class HistoryViewModel : ObservableRecipient, IDisposable
         App.MainWindow?.DispatcherQueue.TryEnqueue(() =>
         {
             if (_disposed) return;
-            OnPropertyChanged(nameof(LockedItemId));
             SyncPinnedItem();
-            ApplyFilters();
+            OnPropertyChanged(nameof(LockedItemId));
         });
     }
 

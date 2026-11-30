@@ -2,10 +2,12 @@ using System;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using ClipBridgeShell_CS.Contracts.Services;
 using ClipBridgeShell_CS.Core.Models;
 using ClipBridgeShell_CS.Core.Models.Events;
+using ClipBridgeShell_CS.Helpers;
 using ClipBridgeShell_CS.Interop;
 using ClipBridgeShell_CS.Services;
 using ClipBridgeShell_CS.Stores;
@@ -25,6 +27,10 @@ public partial class MainViewModel : ObservableRecipient
     private readonly ClipboardApplyService? _clipboardApply;
     private readonly IClipboardService? _clipboardService;
     private DispatcherTimer? _statsTimer;
+    // 统计刷新单飞标记：上一轮查询未结束时丢弃本轮，避免慢核心上查询叠加。
+    private int _statsRefreshInFlight;
+    // 统计快照代号：停止/重启定时器时递增，用于丢弃跨核心生命周期的旧结果。
+    private int _statsGeneration;
     private int _recentItemsCount = 10;
     private string? _localDeviceId;
     private bool _enableAcrylicOnCards = true;
@@ -297,16 +303,13 @@ public partial class MainViewModel : ObservableRecipient
         set => SetProperty(ref _clipboardSharingEnabled, value);
     }
 
-    // 图表数据
-    public ObservableCollection<CacheStatsPoint> CacheSeries { get; } = new();
-    public ObservableCollection<NetworkStatsPoint> NetworkSeries { get; } = new();
-    public ObservableCollection<ActivityStatsPoint> ActivitySeries { get; } = new();
-
-    // [测试用] 手动模拟 Core 发事件的命令
-    public IRelayCommand TestAddEventCommand
-    {
-        get;
-    }
+    // 图表数据。用批次集合：一次刷新只发一次 Reset，而不是 Clear + 逐点 Add。
+    private readonly BatchObservableCollection<CacheStatsPoint> _cacheSeries = new();
+    private readonly BatchObservableCollection<NetworkStatsPoint> _networkSeries = new();
+    private readonly BatchObservableCollection<ActivityStatsPoint> _activitySeries = new();
+    public ObservableCollection<CacheStatsPoint> CacheSeries => _cacheSeries;
+    public ObservableCollection<NetworkStatsPoint> NetworkSeries => _networkSeries;
+    public ObservableCollection<ActivityStatsPoint> ActivitySeries => _activitySeries;
 
     // 命令
     public IRelayCommand ClearCacheCommand
@@ -362,25 +365,9 @@ public partial class MainViewModel : ObservableRecipient
         if (_clipboardService != null)
             _clipboardService.ClipboardLockChanged += OnClipboardLockChanged;
 
-        // 创建一个测试按钮命令：点击后模拟 Core 发来一条数据
-        TestAddEventCommand = new RelayCommand(() =>
-        {
-            var randomId = (ulong)Random.Shared.Next(1000, 9999);
-            var json = $$"""
-            {
-                "type": "item_added",
-                "payload": {
-                    "id": {{randomId}},
-                    "timestamp": {{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}},
-                    "mime_type": "text/plain",
-                    "preview_text": "Simulated Item #{{randomId}}",
-                    "device_id": "myself"
-                }
-            }
-            """;
-            // 直接往泵里灌数据，假装是 Core 发来的
-            pump.Enqueue(json);
-        });
+        // 注意：事件泵只接受 Core 产生的固定信封事件（instance_id/seq/ts_ms/type/payload）。
+        // 外壳不得注入“伪事件”（核心文档 4.5.6 约束 1），历史上用于演示的
+        // TestAddEventCommand 已删除。
 
         // 初始化命令
         ClearCacheCommand = new AsyncRelayCommand(ClearCacheAsync, () => _coreHost.State == CoreState.Ready);
@@ -481,7 +468,8 @@ public partial class MainViewModel : ObservableRecipient
             var query = new HistoryQuery
             {
                 Limit = _recentItemsCount,
-                Cursor = null // 第一页，获取最新的
+                // 首拉：after_seq = null（等价 0）表示“最新一页”（倒序，最新在前），不需要水位。
+                AfterSeq = null
             };
 
             var page = await _coreHost.ListHistoryAsync(query);
@@ -693,6 +681,9 @@ public partial class MainViewModel : ObservableRecipient
 
     private void StopStatsTimer()
     {
+        // 停止即作废在途快照：后台查询稍后完成时不得把旧核心/旧周期的数据写回 UI。
+        Interlocked.Increment(ref _statsGeneration);
+
         if (_statsTimer != null)
         {
             _statsTimer.Stop();
@@ -700,89 +691,140 @@ public partial class MainViewModel : ObservableRecipient
         }
     }
 
+    /// <summary>
+    /// 周期统计刷新：查询与图表数据整理都在线程池完成，UI 线程只接收一次快照并批次应用。
+    /// 单飞标记丢弃重叠轮次；代号丢弃跨核心生命周期的旧快照。
+    /// </summary>
     private async Task RefreshStatsAsync()
     {
         if (_coreHost.State != CoreState.Ready) return;
 
-        await Task.Run(async () =>
+        // 定时器 Tick 与 Ready 时的立即刷新不会并发进入查询。
+        if (Interlocked.CompareExchange(ref _statsRefreshInFlight, 1, 0) != 0)
+            return;
+
+        try
         {
-            try
-            {
-                // 更新缓存统计
-                var cacheStats = await _coreHost.QueryCacheStatsAsync();
-                App.MainWindow?.DispatcherQueue.TryEnqueue(() =>
-                {
-                    CurrentCacheBytes = cacheStats.CurrentCacheBytes;
-                    // 使用批量更新，减少 CollectionChanged 事件触发次数
-                    // 先暂停通知，然后批量更新
-                    var oldItems = CacheSeries.ToList();
-                    CacheSeries.Clear();
-                    foreach (var point in cacheStats.Series)
-                    {
-                        CacheSeries.Add(point);
-                    }
-                });
+            var generation = Volatile.Read(ref _statsGeneration);
 
-                // 更新网络统计
-                var netStats = await _coreHost.QueryNetStatsAsync();
-                App.MainWindow?.DispatcherQueue.TryEnqueue(() =>
-                {
-                    NetworkSeries.Clear();
-                    foreach (var point in netStats.Series)
-                    {
-                        NetworkSeries.Add(point);
-                    }
-                });
+            // ObservableCollection 是 UI 线程亲和对象：先在 UI 线程取纯值快照。
+            // 设备/传输计数与三张图表的数据整理随后都在线程池完成。
+            var peerStates = _peerStore.Peers.Select(p => (p.IsOnline, p.IsAllowed)).ToArray();
+            var transferStates = _transferStore.Transfers.Select(t => t.State).ToArray();
 
-                // 更新活动统计
-                var activityStats = await _coreHost.QueryActivityStatsAsync();
-                App.MainWindow?.DispatcherQueue?.TryEnqueue(() =>
-                {
-                    ActivitySeries.Clear();
-                    foreach (var point in activityStats.Series)
-                    {
-                        ActivitySeries.Add(point);
-                    }
-                });
-            }
-            catch (Exception)
-            {
-                // Log error if needed
-            }
-        });
+            // 查询与数据整理全部在线程池；异常不外逃到 async void 的定时器回调。
+            var snapshot = await Task.Run(() => QueryStatsSnapshotAsync(peerStates, transferStates, generation));
 
-        // 更新设备统计（从Store）- 优化：减少LINQ操作
-        App.MainWindow?.DispatcherQueue.TryEnqueue(() =>
+            if (generation != Volatile.Read(ref _statsGeneration) || _coreHost.State != CoreState.Ready)
+                return;
+
+            // 一次投递携带三张图表 + 设备/传输统计的快照，UI 线程只做一次批次应用。
+            App.MainWindow?.DispatcherQueue?.TryEnqueue(() => ApplyStatsSnapshot(snapshot));
+        }
+        catch (Exception ex)
         {
-            var peers = _peerStore.Peers;
-            var transfers = _transferStore.Transfers;
+            System.Diagnostics.Debug.WriteLine($"[MainViewModel] RefreshStatsAsync failed: {ex}");
+        }
+        finally
+        {
+            Volatile.Write(ref _statsRefreshInFlight, 0);
+        }
+    }
 
-            // 只遍历一次集合来计算统计
-            var outboundCount = 0;
-            var inboundCount = 0;
-            var activeTransfers = 0;
-
-            foreach (var peer in peers)
+    /// <summary>
+    /// 在线程池查询三个统计端点并整理为不可变快照。每个端点独立 catch：
+    /// 单个查询失败只保留该图表上一次的数据，不影响其他图表与设备计数。
+    /// </summary>
+    private async Task<StatsRefreshSnapshot> QueryStatsSnapshotAsync(
+        (bool Online, bool Allowed)[] peerStates,
+        string[] transferStates,
+        int generation)
+    {
+        var outboundCount = 0;
+        var inboundCount = 0;
+        foreach (var peer in peerStates)
+        {
+            if (peer.Online && peer.Allowed)
             {
-                if (peer.IsOnline && peer.IsAllowed)
-                {
-                    outboundCount++;
-                    inboundCount++;
-                }
+                outboundCount++;
+                inboundCount++;
             }
+        }
 
-            foreach (var transfer in transfers)
-            {
-                if (transfer.State == "downloading" || transfer.State == "uploading")
-                {
-                    activeTransfers++;
-                }
-            }
+        var activeTransfers = 0;
+        foreach (var state in transferStates)
+        {
+            if (state == "downloading" || state == "uploading")
+                activeTransfers++;
+        }
 
-            OutboundPeerCount = outboundCount;
-            InboundPeerCount = inboundCount;
-            ActiveTransfersCount = activeTransfers;
-        });
+        long? cacheBytes = null;
+        CacheStatsPoint[]? cacheSeries = null;
+        NetworkStatsPoint[]? networkSeries = null;
+        ActivityStatsPoint[]? activitySeries = null;
+
+        try
+        {
+            var cacheStats = await _coreHost.QueryCacheStatsAsync();
+            cacheBytes = cacheStats.CurrentCacheBytes;
+            cacheSeries = cacheStats.Series.ToArray();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[MainViewModel] QueryCacheStatsAsync failed: {ex}");
+        }
+
+        try
+        {
+            var netStats = await _coreHost.QueryNetStatsAsync();
+            networkSeries = netStats.Series.ToArray();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[MainViewModel] QueryNetStatsAsync failed: {ex}");
+        }
+
+        try
+        {
+            var activityStats = await _coreHost.QueryActivityStatsAsync();
+            activitySeries = activityStats.Series.ToArray();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[MainViewModel] QueryActivityStatsAsync failed: {ex}");
+        }
+
+        return new StatsRefreshSnapshot
+        {
+            Generation = generation,
+            CacheBytes = cacheBytes,
+            CacheSeries = cacheSeries,
+            NetworkSeries = networkSeries,
+            ActivitySeries = activitySeries,
+            OutboundPeerCount = outboundCount,
+            InboundPeerCount = inboundCount,
+            ActiveTransfersCount = activeTransfers,
+        };
+    }
+
+    /// <summary>UI 线程上的唯一提交点：一次写入三张图表、缓存大小与设备/传输计数。</summary>
+    private void ApplyStatsSnapshot(StatsRefreshSnapshot snapshot)
+    {
+        if (snapshot.Generation != Volatile.Read(ref _statsGeneration) || _coreHost.State != CoreState.Ready)
+            return;
+
+        if (snapshot.CacheBytes is long cacheBytes)
+            CurrentCacheBytes = cacheBytes;
+        if (snapshot.CacheSeries is { } cacheSeries)
+            _cacheSeries.ReplaceAll(cacheSeries);
+        if (snapshot.NetworkSeries is { } networkSeries)
+            _networkSeries.ReplaceAll(networkSeries);
+        if (snapshot.ActivitySeries is { } activitySeries)
+            _activitySeries.ReplaceAll(activitySeries);
+
+        OutboundPeerCount = snapshot.OutboundPeerCount;
+        InboundPeerCount = snapshot.InboundPeerCount;
+        ActiveTransfersCount = snapshot.ActiveTransfersCount;
     }
 
     /// <summary>
@@ -966,6 +1008,45 @@ public partial class MainViewModel : ObservableRecipient
             var loc = WinUI3Localizer.Localizer.Get();
             var msg = loc.GetLocalizedString("Main_CopyFailed");
             ShowCopyStatus(string.IsNullOrEmpty(msg) || msg == "Main_CopyFailed" ? "Copy failed" : msg, false);
+        }
+    }
+
+    /// <summary>
+    /// 一次刷新产出的不可变快照；系列为 null 表示该端点本次失败/不可用，保持上一张图表。
+    /// </summary>
+    private sealed class StatsRefreshSnapshot
+    {
+        public int Generation
+        {
+            get; init;
+        }
+        public long? CacheBytes
+        {
+            get; init;
+        }
+        public CacheStatsPoint[]? CacheSeries
+        {
+            get; init;
+        }
+        public NetworkStatsPoint[]? NetworkSeries
+        {
+            get; init;
+        }
+        public ActivityStatsPoint[]? ActivitySeries
+        {
+            get; init;
+        }
+        public int OutboundPeerCount
+        {
+            get; init;
+        }
+        public int InboundPeerCount
+        {
+            get; init;
+        }
+        public int ActiveTransfersCount
+        {
+            get; init;
         }
     }
 }

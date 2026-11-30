@@ -2,7 +2,35 @@
 
 ## 4.0 Core 文档权威与约定
 
+**本章（第 4 章）是 ClipBridge Core 的唯一权威规范。** 其它文档中关于 Core 架构的描述若与本章冲突，以本章为准；`ClipBridge项目文档.md` 的第 4 章已改为一页指针，不再承载内容（避免第二处事实源）。
 
+### 文档口径标记
+
+本章小节标题后的标记决定你能否据此写代码：
+
+| 标记 | 含义 |
+|---|---|
+| `【目标态】` | 本次架构设计定稿的结构。**代码尚未实现**（见 `STATUS.md`）；落地前不得据此宣称已完成 |
+| `【现状】` | 与仓库当前实现一致，可直接对照代码 |
+| `【已否决】` | 经评估明确不采用的备选，见 4.11.3；不得重新提出而不先推翻记录 |
+
+### 本次（v3 目标架构）改动范围
+
+4.0、4.3（整节）、4.4（整章重写）、4.5.1–4.5.2、4.5.4、4.5.6、4.7.1、4.8.1–4.8.2、4.8.4、4.8.6，以及新增 §4.11。
+
+三条设计轴：**生命周期**、**多线程/执行模型**、**代码文件架构**；外加一条横切轴 **能力单一归属**（§4.11）。
+
+### 已被取代的旧口径（保留于 git 历史，不再作为依据）
+
+- `### 4.8.0 2026-04-25 冻结基线`：handle 以“指针地址整数”交付，已被 4.8.4 的**世代句柄**取代。
+- 原 4.4 的 `CoreSupervisor / CommandQueue(1024) / EventQueue(4096) / 6 步 shutdown`：**从未实现**（`cb_core/src/runtime.rs` 至今是 1 字节空文件），已被 4.4 的“四类执行体 + 六阶段关闭”取代。
+- 原 4.3.1 目录树中不存在的 `transfer/`、`cache/` 模块：并入 `session/transfer/` 与 `runtime/`，见 4.3.1。
+
+### 引用约定
+
+每条硬约束尽量给出工业化出处，写法：约束句后紧跟 `[来源](链接)`。目的：未来有人质疑“为什么不用 XX 方案”时，答案与理由已在文档内，见 4.11.3 与 4.11.5。
+
+---
 
 ## 4.1 设计原则
 
@@ -138,313 +166,352 @@
 
 ## 4.3 Core 模块与文件结构
 
-本节把 Core（Rust）与 Windows FFI（Rust）的**文件结构与模块边界**固定下来，目的是：
-- 任何人打开仓库都知道“该把代码写到哪”
-- 控制耦合：Core 保持跨平台，FFI 只做边界适配（路线 A：C ABI）
-- 为后续章节（4.4 并发/4.5 API/4.6 数据模型/4.9 存储/4.10 测试）提供落点
+本节固定 **Core（Rust）与 C ABI 层的文件结构与模块边界**，目的有三个：
+- 任何人打开仓库就知道“该把代码写到哪”，且**只有一个正确答案**；
+- 用**依赖方向**替代“靠自觉不复制”：能力放在叶子层，人人可用，从结构上消灭“重造轮子”的动机；
+- 给 4.4（执行模型）、4.5（API）、4.9（存储）、4.11（能力归属）提供落点。
 
-> 设计约束回顾：跨平台逻辑尽量放 Core，壳只做系统集成；Core 事件驱动推送状态/元数据；复制默认只广播元数据，正文按需拉取（Lazy Fetch）【。  
-> Wire=B 的 bytes 流传输必须落到实现（头 JSON + raw bytes），不能走 base64 JSON 分块【。
+> `【现状】` 的 crate 布局与仓库一致，可直接对照代码；`【目标态】` 的结构尚未实现（见 `STATUS.md`）。
 
----
+### 4.3.1 crate 布局与 `cb_core/src` 目标结构
 
-### 4.3.1 仓库顶层结构（建议且作为 v1 权威）
-
-> 路径命名与 CI Path Filter、版本管理表保持一致：Core=cb_core；Windows FFI=platforms/windows/core-ffi【。
+**crate 布局 `【现状】`**（与仓库一致，勿再分叉）：
 
 ```
 
 repo-root/
-├── cb_core/                         # Rust Core（跨平台内核，权威数据层）
-│   ├── Cargo.toml
-│   └── src/
-│       ├── lib.rs
-│       ├── prelude.rs
-│       ├── api/                     # 4.5 Core 公共 API 的唯一出口（稳定）
-│       ├── runtime/                 # 4.4：tokio runtime + task 调度 + shutdown
-│       ├── discovery/               # mDNS / LAN 发现（仅“线索”，不做安全）
-│       ├── transport/               # QUIC/TCP 适配（仅承载 bytes 流/streams）
-│       ├── session/                 # 会话状态机 + backoff + 连接生命周期
-│       ├── proto/                   # 3.3.11/3.3.12：消息类型 + CBFrame 编解码
-│       ├── policy/                  # 权限/策略判断（默认拒绝/允许等）
-│       ├── clipboard/               # ingest_local_copy、元数据生成、去重、预览
-│       ├── transfer/                # Lazy Fetch：content/file 拉取、取消、进度
-│       ├── store/                   # 4.9：SQLite + migrations + query
-│       ├── cas/                     # 4.9：内容寻址存储（sha256）+ 落盘策略
-│       ├── cache/                   # 内存缓存（peer 列表、meta LRU 等）
-│       ├── model/                   # 4.6：Domain/DTO/DbRow（命名规则见 4.6）
-│       ├── util/                    # 小工具（时间、uuid、大小限制、hex 等）
-│       └── testsupport/             # 测试辅助：fake transport、inproc peers
-│
+├── cb_core/                          # 跨平台内核（唯一真源）crate-type = ["rlib"]
 ├── crates/
-│   └── cb_core_ffi/                 # ★共享 C ABI 实现（rlib；不产 cdylib、不单独发布、不新增边界）
-│       ├── Cargo.toml               # package 名 cb-core-ffi
-│       └── src/
-│           ├── lib.rs               # 模块聚合 + 共享实现说明
-│           ├── envelope.rs          # 统一 envelope、ret()、catch_unwind 隔离、字符串释放
-│           ├── handle.rs            # cb_handle 生命周期（alive/busy/core take）与幂等 shutdown
-│           ├── marshal.rs           # JSON DTO ↔ cb_core::api、回调封送（原 bridge.rs 内容）
-│           ├── errors.rs            # FFI 错误码映射（原 error.rs 内容）
-│           └── exports.rs           # 唯一的 #[no_mangle] extern "C" 全量导出表（三平台同源）
-│
+│   └── cb_core_ffi/                  # ★共享 C ABI 实现（rlib；不产 cdylib、不单独发布、不新增边界）
+│       └── src/{lib,envelope,handle,marshal,errors,exports}.rs
 ├── platforms/
-│   └── windows/
-│       ├── core-ffi/                # Windows FFI（Rust）：C ABI 边界 package（仍是独立 cdylib）
-│       │   ├── Cargo.toml           # package 名 core-ffi-windows（与编译命令一致）
-│       │   ├── include/
-│       │   │   └── clipbridge_core.h# 4.8：对外 C 头文件（由 cb_core_ffi 的导出表生成，三平台一致）
-│       │   └── src/
-│       │       ├── lib.rs           # 平台入口：pub use cb_core_ffi::exports::*（+ 链接保活）
-│       │       ├── bridge.rs        # 兼容壳：pub use cb_core_ffi::marshal::*（不再是实现）
-│       │       └── error.rs         # 兼容壳：pub use cb_core_ffi::errors::*（不再是实现）
-│       │
-│       └── ClipBridgeShell_CS/      # Windows Shell（C#）
-│
-└── docs/ (可选)                     # 额外设计图/序列图（不强制）
+│   ├── windows/core-ffi/             # package core-ffi-windows，cdylib；pub use cb_core_ffi::exports::*
+│   ├── android/core-ffi/             # package core-ffi-android，cdylib；同上
+│   └── macos/core-ffi/               # package core-ffi-macos，cdylib；同上
+├── platforms/*/include/clipbridge_core.h   # 三份同源头文件（导出面必须完全一致）
+└── platforms/{windows,android,macos}/ClipBridgeShell_*   # 三平台外壳
 
 ```
 
-> 说明：你在项目简介里写的 `cargo build -p core-ffi-windows ...` 依旧成立【；这里我们把“路径”固定为 `platforms/windows/core-ffi/`，把“Cargo package 名”固定为 `core-ffi-windows`，两者不冲突。
+**`cb_core/src` 目标结构 `【目标态】`**：目录 = 执行体所有权 + 能力归属，依赖分层见 4.3.2。
+
+```
+cb_core/src/
+├── lib.rs  prelude.rs
+├── api/            # L3 唯一稳定出口（薄 facade，只做校验+投递，无业务逻辑）
+│   ├── mod.rs config.rs error.rs commands.rs queries.rs events.rs sink.rs
+├── runtime/        # L3 执行体所有权与生命周期（原 runtime.rs 是 1 字节空文件）
+│   ├── mod.rs(CoreRuntime) lifecycle.rs shutdown.rs budget.rs health.rs
+├── planes/         # L2 四个执行体宿主（各自持有唯一资源）
+│   ├── net/  store/  event/  log/        # 每个目录: mod.rs cmd.rs host.rs
+├── session/        # L2 会话业务
+│   ├── mod.rs supervisor.rs dial_policy.rs admit.rs actor.rs handshake.rs meta.rs
+│   ├── auth/{opaque,identity,tofu}.rs
+│   └── transfer/{mod,state,plan,recv,send,registry}.rs
+├── store/          # L1 SQLite（唯一持有写连接）
+│   ├── mod.rs schema.rs items.rs history.rs cache.rs peers.rs reader.rs wal.rs gc.rs
+├── content/        # L1 CAS 能力（被调用，不是执行体；并发由信号量+键序列化控制）
+│   ├── mod.rs blob.rs fsync.rs sweep.rs safety.rs
+├── logs/           # L1 诊断日志库
+├── proto/          # L0 线格式 + limits.rs（线上常量唯一出处）
+├── transport/      # L2 QUIC/rustls 适配（只给字节流，不做安全结论）
+├── discovery/  policy/  clipboard/     # L1/L0 能力
+├── model/          # L0 DTO + hash.rs(Sha256Hex newtype)
+├── util/           # L0 叶子能力：hash.rs path.rs time.rs id.rs size.rs
+└── testsupport/    # TestCore / FakeTransport / in-memory store(复用同一 DDL) / 事件断言
+
+```
+
+`【现状】` 与目标的差异（落地清单，执行细节不在此重复）：`api.rs`(3.4k 行)/`store.rs`(4.3k)/`session/actor.rs`(7.9k)/`cas.rs`(1.8k)/`logs.rs`(1.8k)/`net.rs`(1.7k) 是单文件巨型模块，目标态按上表拆分；**契约先在 4.4/4.5/4.11 定死，再搬代码**。
+
+### 4.3.2 分层与依赖规则（必须遵守）`【目标态】`
+
+**四层 DAG，只允许向下依赖**：
+
+```
+L3  api/  runtime/
+L2  planes/  session/  transport/
+L1  store/  content/  logs/  policy/  clipboard/  discovery/
+L0  util/  model/  proto/          ← 叶子层：零内部依赖，对所有层无条件可见
+```
+
+**为什么必须有 L0 且它无依赖**：这是消灭“复制一份上游能力”的**结构性**手段。当“算哈希”这类能力位于所有层都能用的 L0 时，就没人需要因为它“够不着”而重写一遍（现状证据见 4.11.1）。
+
+**禁止项（评审必查）**：
+
+| # | 禁止 | 理由 |
+|---|---|---|
+| 1 | `L2` 横向依赖 `L2`（`session` → `planes/store` 的具体实现） | 会话只认 `StoreHandle` 命令面，不认实现 |
+| 2 | `transport/`、`proto/`、`discovery/` 依赖 `policy`/`session` | 传输与发现只提供**线索与字节流**，不做安全结论；安全结论只在 `session`/`policy` 落地 |
+| 3 | `store/`、`logs/` 以外的模块 `use rusqlite` | 连接所有权唯一 |
+| 4 | `content/` 依赖 `session/` | CAS 是能力，不是执行体；由 session 调它 |
+| 5 | `api/` 出现 `block_on` / 长时间等待 | 见 4.5.1 |
+| 6 | 平台 crate 出现业务逻辑，或三平台导出面不一致 | 见 4.8.7 |
+
+**crate 级依赖方向（必须单向）**：
+
+```
+platforms/*/core-ffi  →  crates/cb_core_ffi  →  cb_core
+```
+
+层级检查用工具而非“靠自觉”：`cargo-bylaw`（ArchUnit 思路，可约束模块/workspace crate/外部 crate 依赖、定义允许的层方向、拒绝依赖环）`[cargo-bylaw](https://github.com/danielgerlag/cargo-bylaw)`；机制细节见 4.11.4。
+
+### 4.3.3 模块可见性与稳定性
+
+| 层 | 可见性策略 |
+|---|---|
+| `cb_core::api` | **唯一稳定出口**。`pub` 面只放 DTO、命令/查询、事件枚举、错误枚举 |
+| `runtime` | `pub(crate)`。外壳不得感知执行体数量/线程/队列 |
+| `planes` / `session` / `store` / `content` / `logs` | `pub(crate)`，模块间只暴露 `Handle` + `Cmd` + 结果类型 |
+| `util` / `model` / `proto` | `pub`（L0 能力对所有层开放） |
+| `testsupport` | `pub`，但只在 `dev-dependencies` 使用 |
+
+硬约束：`Inner` 之类聚合结构**不得 `pub` 字段**（现状 `api.rs` 的 `Inner` 字段全 `pub`，FFI 直接访问 `handle.core.inner.store`，任何改名都是跨 crate 破坏性变更）。跨 crate 只能看到 `api` 的公开项。
+
+### 4.3.4 文件规模预算与“放哪儿”决策表
+
+**规模预算**：单文件 ≤ **600 行**、单目录 ≤ **8 个条目**（超了建子目录）、一个文件一个“主语”、`mod.rs` 只做导出。
+
+> 行数是**烟雾报警器，不是验收标准**：社区共识是“god file 的定义是职责混叠与变更路径缠绕，不是行数；一个内聚的 300 行模块比五个必须一起打开的 60 行文件更健康” `[separate-responsibilities](https://github.com/mcclowes/skills/blob/94ca07aef1bcf2586091d8f588dd082b907d16dd/skills/separate-responsibilities/SKILL.md)`。真正的验收是：**改一个功能只动一个目录**。有项目把 5 个 7k/8k 行的 god object 拆成 56 个聚焦模块、分 10 阶段完成 `[NO-GOD-OBJECTS](https://github.com/chadbyte/clay/blob/59c03244ebc00124dce64bbc1cf4760674191384/docs/guides/NO-GOD-OBJECTS.md)`——规模感与我们相当。
+
+**“放哪儿”决策表**
+
+| 要做的事 | 落点 |
+|---|---|
+| 新增一条 FFI 命令 | `api/commands.rs` 定 DTO → `api/mod.rs` 投递 → `planes/*/cmd.rs` |
+| 新增一个事件 | `api/events.rs` 加枚举变体（禁止在别处拼 JSON） |
+| 新增一个上限/超时 | 线上值 → `proto/limits.rs`；本地并发/超时 → `runtime/budget.rs` |
+| 新增周期任务 | `runtime/lifecycle.rs` 注册 ticker，实际工作下派 store/content |
+| 新增协议消息 | `proto/ctrl.rs` + `PROTOCOL_VERSION` 递增（无兼容包袱，见 4.7.4） |
+| 新增持久化字段 | `store/schema.rs`（DDL + migration + 版本 +1） |
+| 新增纯计算能力 | `util/`（L0）；若涉及领域类型 → `model/` |
+| 新增平台差异 | 只能在 FFI 层用显式开关；**不得**分裂导出面 |
+
+### 4.3.5 命名与组织约定
+
+- 一目录一职责：`session/` 里不得出现 SQL/路径/平台 API；`store/` 里不得出现协议类型。
+- **同名不同义必须改名**：连接级退避 → `dial_policy::ConnBackoff`；流级自适应 → `transfer::plan::StreamAdapt`（现状两者共用 “backoff” 一词，会导致审查时误判）。
+- 跨边界对象（网络/FFI）必须 `serde` 可序列化且字段向后可忽略。
+- 常量集中在 `limits.rs`/`budget.rs`，禁止在业务代码里写字面量上限。
+- 错误码、事件类型、能力函数三者各自只有一个出处（见 4.11.2）。
 
 ---
 
-### 4.3.2 Crate 边界与依赖规则（必须遵守）
+## 4.4 运行时与执行模型 `【目标态】`
 
-#### A. cb_core（跨平台权威层）
-- **允许依赖**：纯 Rust 跨平台库（tokio、serde、quinn/rustls、sqlite driver 等）
-- **禁止依赖**：任何 OS UI/剪贴板/窗口系统相关库（Win32/WinUI/Android SDK 之类）
-- **职责**：
-  - 协议语义（3.3.11）与线上编码（3.3.12）在这里落地
-  - 负责“设备/会话/数据”的权威状态
-  - 通过事件回调把变化推给壳（壳负责 UI 展示与系统集成）【
+> **本章是 v3 改动最大的一章**：原 4.4 描述的 `CoreSupervisor / CommandQueue(1024) / EventQueue(4096) / 2s / 6 步 shutdown` 抽象**从未实现**，实际运行时是 `net.rs` 自建的 multi-thread runtime + 三方共享 `Arc<Mutex<Store>>` + `mpsc(32)` 满了丢消息。本章改为可直接落地的目标模型。
 
-#### B. platforms/windows/core-ffi（路线 A：C ABI 边界层）
-- **只做三件事**（不掺业务）：
-  1) 把 C ABI 入参转成 cb_core::api 需要的 Rust 类型（建议统一 JSON）
-  2) 把 cb_core 事件回调封送回 C 回调（同样建议 JSON）
-  3) 负责跨语言内存释放（cb_free 等）
-- **禁止**：
-  - 把“业务逻辑”写进 FFI（比如会话状态机、入库、去重、重试策略）
-  - 在 FFI 里自行维护一份“Core 状态”（避免双权威）
-- **实现来源**：这三件事的实现**只写一次**，位于 `crates/cb_core_ffi`；三平台 crate 只做
-  `pub use` 把符号带进各自的 cdylib。同一段实现不得在平台 crate 里复制。
+### 4.4.1 设计公理与不变量
 
-#### C. crates/cb_core_ffi（共享 C ABI 实现；不是新的平台边界）
-- **定位**：`rlib` 依赖，**不产 cdylib、不导出符号给链接器、不单独发布**。它是 B 的实现体，
-  不是第四个平台边界；三个 `platforms/*/core-ffi` 依然是唯一的 ABI 边界。
-- **允许依赖**：`cb_core`、serde/serde_json、anyhow；**禁止**依赖任何 `platforms/*` crate
-  （依赖方向必须单向：`platforms/*/core-ffi → cb_core_ffi → cb_core`）。
-- **职责**（与 B 的三件事一一对应，不得扩张）：
-  - `envelope.rs`：统一 envelope、`ret()`、`catch_unwind` 隔离、字符串所有权
-  - `handle.rs`：`cb_handle` 生命周期（alive/busy/core take）与幂等 shutdown
-  - `marshal.rs`：JSON DTO ↔ `cb_core::api`、回调封送
-  - `errors.rs`：错误码映射
-  - `exports.rs`：**唯一的** `#[no_mangle] extern "C"` 全量导出表
-- **硬约束**：
-  - 三平台导出集必须相同（`clipbridge_core.h` 因此只有一份内容）；平台差异一律走显式开关，
-    不得靠“少抄几个函数”实现。CI 会断言三份导出集一致，并断言都覆盖 4.8 的最小集合。
-  - 修改导出签名/envelope = 修改 ABI，必须同时更新 `include/clipbridge_core.h` 与
-    macOS 文档 4.2.1 的冻结口径。
+**四条公理**（所有决策从它们推出，冲突时回到这里）：
 
----
+1. **每个有状态、需要线性化的资源，只有一个拥有者**（连接、队列、日志库）；
+2. **异步执行体上不允许阻塞**；**阻塞执行体上不允许 async**；
+3. **对外只有三类入口语义**（命令立即返回 / 查询有界同步 / 纯本地常数）；
+4. **回调只有一个线程，且不在任何锁内**。
 
-### 4.3.3 模块可见性与稳定性（给后续 API/DTO 做地基）
+> 与上一版的关键修正：不再要求“每个 OS 资源都有唯一拥有线程”。**无状态文件 I/O 无线程亲和性要求**，只要求按 key 序列化——否则会把并发压死。
 
-- `cb_core::api`：**唯一稳定出口**
-  - 壳 / FFI 只能依赖这一层（以及明确声明为 public 的 model DTO）
-  - 任何跨模块调用尽量通过 api 组织，避免横向耦合
-- `cb_core::proto`：协议实现细节
-  - 内部可拆成 `types/codec/limits` 等，但对外只暴露必要的类型
-- `cb_core::model`：三类模型强制分层（细节在 4.6 完整定义）
-  - Domain：领域对象（业务语义）
-  - DTO：跨 FFI/网络边界的数据对象
-  - DbRow：数据库行镜像（与 schema 对齐）
-- `transport/discovery`：只提供“连接能力与线索”，不做安全结论
-  - 安全/权限结论必须落到 session/policy 中
+**不变量清单**（评审/测试逐条对照）：
 
----
+| # | 不变量 |
+|---|---|
+| I1 | `core.db` 写连接、`logs.db` 连接、事件队列各有唯一拥有者；文件 I/O 只需键序列化 |
+| I2 | net runtime 内零阻塞：无 SQLite、无文件 I/O、无 `blocking_send`、无 `block_on` |
+| I3 | FFI 三类入口语义固定，命令路径**绝不阻塞调用线程** |
+| I4 | 回调只在 `cb-event-pump`，且不在任何锁/队列临界区内；回调内禁止调 `cb_*` |
+| I5 | 所有 `tokio::spawn` 归属某个 `TaskTracker`，owner 退出即取消 |
+| I6 | 所有传输结束只有一个出口 `finish_transfer` |
+| I7 | shutdown 六阶段、每阶段有 deadline、幂等、结束后回调永久静默 |
+| I8 | 事件带 `(instance_id, seq)`；关键通道不可丢，进度通道可合并 |
+| I9 | 所有并发上限有唯一常量出处（`budget.rs` / `limits.rs`） |
+| I10 | 无 `Arc<Mutex<Store>>`；热路径无 `Store::open` |
 
-### 4.3.4 “放哪儿”的快速决策表（写代码时照抄）
+> **I5 状态：本批已实现（2026-11 终验）**。`cb_core/src` 的裸 `tokio::spawn(` **14 → 0**，全部经 `CoreTasks`（`Arc<TaskTracker>` 薄封装）派生：`Inner.tasks`（Core 级）→ `NetManager.tasks`（控制面/数据端点）→ `SessionActor.tasks`（per-session）。会话退出时 `run_actor` 返回后 `close()` + 有界（3s）`wait()`；关闭编排的阶段 4（DrainNet）显式 `close_and_wait_bounded(...)`，**不再依赖 net runtime teardown 的副作用**。门禁 `arch.rs::i5_no_raw_tokio_spawn_in_src` 是**硬断言、无豁免**；测试 harness 的 5 处（非 detached、有主任务）由 `i5b_probe_harness_spawn_is_pinned` 逐文件锁死不得增长。完整偏差销账见 §4.11.6 D1。
 
-- 我监听到系统剪贴板变化，要告诉 Core：
-  - 壳侧组装快照 → 调 `cb_core::api::ingest_local_copy(...)`（实现落 cb_core/clipboard + store）
-- 我需要把元数据广播给对端：
-  - session 触发 → proto 编码（CBFrame）→ transport 发出（实现落 cb_core/session + proto + transport）
-- 我点击历史条目要粘贴正文（Lazy Fetch）：
-  - 调 `cb_core::api::ensure_content_cached(...)` → transfer 拉流 → cas/store 落地（实现落 cb_core/transfer + cas + store）
-- 我要新增一个协议消息类型：
-  - 先改 3.3.11 语义，再改 cb_core/proto/types + codec（必须保持未知字段可忽略、版本可演进）
-- 我需要新增一个 Windows 专属能力：
-  - 先问：能不能放壳？能放就放壳。
-  - 不能放壳才考虑“FFI 加一条薄接口”，但逻辑仍在 cb_core。
+### 4.4.2 执行体清单与所有权
 
----
+| 执行体 | 数量 | 拥有 | 允许阻塞 | 备注 |
+|---|---:|---|---|---|
+| `cb-net`（tokio MT runtime） | `min(avail, 8)`，≥2 | QUIC endpoints、mDNS、全部 `SessionActor`、maintenance ticker、durability 队列消费、ingest 管道 | ❌ | worker 数有实测依据（4→8 +19%） |
+| `cb-store` | 1 | `core.db` **唯一写连接** | ✅ | 所有持久写经命令队列 |
+| `cb-event-pump` | 1 | 事件队列 → C 回调 | ❌ | 唯一回调线程 |
+| `cb-log-writer` | 1 | `logs.db` | ✅ | 现有实现保留 |
+| 只读池 | `min(4, max(2, avail/2))` 连接 | 展示查询 + 纯验证读 | ✅ | `query_only=ON` |
+| tokio blocking 池 | 运行时托管 | fsync、WAL checkpoint（**真阻塞 I/O**） | ✅ | 带信号量 |
+| CPU 槽位 | `Semaphore(min(4, avail))` | SHA-256、Argon2id（**重 CPU**） | ✅ | 走 blocking 池 + 信号量，见 4.4.6 |
 
-### 4.3.5 命名与文件组织约定（避免后期重构地狱）
+**关于 `block_on`（t44 / M1）**：`planes/net/host.rs` 的 `cb-net-manager` 线程与 `runtime/mod.rs` 的 `block_on_worker` / `block_on_runtime` 是**驱动入口（driver）**——它们在自己的专用线程上驱动整个 async 主循环，不是在 async worker 内阻塞；§4.4.1 I2 禁的是后者。`cb_core/tests/arch.rs::m1_block_on_only_at_driver_entries` 把这两处列白名单，其余位置出现 `block_on` 即红。
 
-- 一个目录一个职责：`session/` 里不要出现 `sqlite`、`win32`、`ui`
-- “协议类型”统一在 `proto/`；“业务模型”统一在 `model/`
-- 所有跨边界（网络/FFI）对象都必须可序列化（serde），并且字段向后兼容（未知字段忽略）
-- 大块流程写在 `api/` 组织，底层能力写在对应模块里（transport/store/cas 等）
+**相对现状的关键变化**
 
+| 现状 | 目标 | 原因 |
+|---|---|---|
+| `Arc<Mutex<Store>>` 被 api/net/actor 三方共享 | 只有 `cb-store` 持连接 | 消除“持锁回调/重入死锁”整类问题 |
+| TOFU 在 `spawn_blocking` 里 `Store::open` 两次 | `StoreCmd::TofuPin` 走写连接 | 消除握手期额外连接与竞态 |
+| 双 runtime（net MT + durability CT）+ 隐式 blocking | 1 个 net runtime + 3 个命名线程 | 所有权可数、可 shutdown |
+| 每会话 4 个 `Arc<Mutex<..>>` | 1 个 `SessionShared`（`AtomicU8` + `OnceLock`） | 无锁读、单一 owner |
+| OPAQUE 无并发上限（64 握手 ≈ 1.2 GiB） | CPU 槽位 4（4×19MiB=76MiB） | KSF 内存是真实 DoS 面 |
 
-## 4.4 运行时与并发模型（v1 实现规范）
+### 4.4.3 平面协议（消息即接口）
 
-本节把 Core 的“线程 / tokio / 任务模型 / 回调线程”写成实现级规范，避免后续出现：
-- 多个 tokio runtime 互相打架
-- DB/文件 IO 阻塞拖死网络
-- 回调线程不明确导致壳侧崩溃
-- shutdown 顺序不固定导致死锁/丢数据
+跨执行体**不共享锁**，只传消息。每个执行体一个 `enum Cmd` + `enum Event`，回复用 `oneshot`。
 
-> 你原文里已提出：Core 单实例 tokio、阻塞用 spawn_blocking、回调由 Core 线程直接调用、壳需线程安全。本节把这些口径扩展成可直接编码的规则。
+```rust
+// 示例：store 执行体（写路径）
+enum StoreCmd {
+    Ingest        { plan: IngestPlan, reply: oneshot<IngestOutcome> },
+    InsertRemote  { meta, origin, reply },
+    TofuPin       { account_uid, device_id, fingerprint, reply: oneshot<TofuOutcome> },
+    AdmitServe    { item_id, requester, reply: oneshot<AdmitOutcome> },   // 出站准入
+    AdmitRecv     { item_id, sha, total, reply },
+    MarkPresentBatch { rows: Vec<(Sha256Hex, bool /*durable*/)>, reply },
+    PeerRule      { .. }, DeleteItem { .. }, HistoryPage { .. },
+    // 维护（由 ticker 下派）
+    Retain        { account_uid, keep_rows, reply },
+    Checkpoint    { mode: Passive | Restart | Truncate, db: Core | Logs, reply },
+    Health        { reply },
+}
+```
 
----
+**投递语义（必须区分，这是“不死锁”的关键）**
 
-### 4.4.1 线程与 runtime 所有权（必须一致）
+| 调用位置 | 允许的投递方式 |
+|---|---|
+| `select!` 循环内（会话 actor） | **只能 `try_send`**；满 → 该操作以 `STORE_BUSY`（retryable）失败，**绝不阻塞循环** |
+| `select!` 循环内等回复 | **不许** `reply.await`；把 `oneshot` 转成 actor 的一个 `select` 分支（见下） |
+| API 层的一次性命令 | 允许 `send().await`（无循环依赖，消费者保证前进） |
 
-#### A. Core 实例 = 1 个 runtime
-- 每个 `CoreHandle`（或 cb_init 返回的 handle）内部必须拥有 **且仅拥有 1 个 tokio runtime**。
-- runtime 的创建与销毁完全由 Core 管理；FFI/壳不能创建第二个 runtime 来“接管 Core 任务”。
+```rust
+// 正确形状：store 回复是 actor 的一个分支，而不是分支内的 await
+loop {
+    tokio::select! {
+        Some(msg)   = reader.next()                => self.on_frame(msg).await?,
+        Some(cmd)   = self.cmd_rx.recv()           => self.on_cmd(cmd)?,
+        Some(reply) = self.store_reply_rx.recv()   => self.on_store_reply(reply)?,
+        _           = ticker.tick()                => self.on_tick().await?,
+    }
+}
+```
 
-#### B. “API 调用线程”与“Core 执行线程”解耦
-- 任何壳/FFI 调用 Core API 的线程都称为 **Caller Thread**。
-- Core 内部运行 tokio 的线程（通常 1 条专用线程）称为 **Core Runtime Thread**。
-- 规则：
-  - Caller Thread 永远不直接执行网络/DB/文件 IO
-  - Caller Thread 只负责把“命令”投递给 Core，并同步等待“短返回”或拿到“异步任务 id”
+> 依据：`.send().await` 出现在事件/接收循环内，一旦接收方慢就**拖死整个循环**；同一团队因此踩过 4~6 次生产死锁（含“接收方从未消费，第 64 条后永久阻塞，导致 100% 请求失败数小时”）`[freenet channel-safety](https://raw.githubusercontent.com/freenet/freenet-core/deba3bc3dc7102ebf010677727534b678ec5ded4/.claude/rules/channel-safety.md)`。
 
----
+### 4.4.4 阻塞边界与取消安全
 
-### 4.4.2 Actor / 单写者原则（防止状态机撕裂）
+**阻塞归属表**
 
-Core 内部采用“单写者”原则组织并发：
+| 工作 | 允许执行的地方 |
+|---|---|
+| SQLite 任何语句 | `cb-store` 或只读池连接 |
+| 文件读/写/rename/fsync | blocking 池（带信号量） |
+| 整文件 SHA-256、Argon2id | blocking 池 + **CPU 槽位** |
+| DNS/mDNS/QUIC | net runtime |
+| 回调 | 仅 `cb-event-pump` |
 
-#### A. CoreSupervisor（全局单写者）
-- 维护全局对象的权威状态：
-  - peer 列表、配置快照、限流器、全局传输计数
-- 处理来自 API 的命令（Command），并产生事件（Event）推送给壳
+**取消安全三条规则（`select!` 会立即丢弃输掉的分支）**
 
-#### B. SessionActor（每个 peer 一个单写者）
-- 每个 peer 的 Session 状态机（Connecting/Backoff/Online 等）由对应 SessionActor **单线程推进**
-- 任何会影响 Session 的输入（发现更新、连接成功/失败、Control 消息、心跳超时）都必须进入该 actor 的队列顺序处理
-- 心跳与退避建议策略沿用你 2.2.7 的定义（Online 心跳、N 次失败进入 Backoff、指数退避 1→2→4→…→60s）
+1. **进度必须存在 future 之外**：协议读取的已收字节落临时文件（`TempFileGuard`），任何分支被 drop 都不丢数据；
+2. **禁止在 `select!` 分支里做“读到一半”的裸 `read_exact`/`write_all`**；统一用自带缓冲的类型（`Framed`）或可续的读循环；
+3. **`finish_transfer(id, outcome)` 是唯一的结束出口**——它同时承担“取消时的补偿”（发事件、释放 permit、删 tmp、修 `content_cache`）。
 
-#### C. TransferActor（每个 transfer 一个单写者）
-- 每次 Content/File 拉取创建一个 transfer 对象（以 `transfer_id` 唯一标识）
-- transfer 的状态（Init/Begin/Streaming/Done/Failed/Cancelled）由 TransferActor 顺序推进
-- Cancel（来自壳或网络）必须可随时到达并生效（见 3.3.12.7）
+> 依据：`read_exact` 不是取消安全的——“如果输了竞态，可能已有字节被读走”，从而破坏协议状态 `[Cancellation-Safe IO](https://raw.githubusercontent.com/AgriciDaniel/rustacean/refs/heads/main/wiki/patterns/Cancellation-Safe%20IO.md)`；社区为此专门做 `DeferGuard`，因为“暂存中的 DB 写被半途丢弃会留下脏状态” `[tokio-cancel-guard](https://crates.io/crates/tokio-cancel-guard/0.1.0)`。
 
----
+### 4.4.5 背压三层（现状是“静默丢”，必须改）
 
-### 4.4.3 任务拓扑（v1 必须具备的常驻任务）
+| 层 | 策略 | 现状 |
+|---|---|---|
+| 命令入口（FFI → 执行体） | 队列满 → 同步返回 `CORE_BUSY`/`STORE_BUSY`（retryable），**绝不静默丢** | 无队列上限概念 |
+| 会话命令 | 拆两条 lane：`ctrl`（Shutdown/Cancel/Response，容量 8，`send().await` 永不丢）、`meta`（容量 32，`try_send`；满 → `BACKPRESSURE` 事件 + 重试建议） | 单条 `mpsc(32)`，满了 `drop` + 日志 |
+| 事件（Core → 外壳） | 关键通道不可丢（满则短暂等待，仍满计 `dropped_critical` 并发 `CORE_ERROR`）；进度通道按 `transfer_id` **合并** | 外壳侧无界队列；Core 侧无分级 |
 
-Core runtime 启动后至少应常驻以下任务（概念任务 → 可映射到 tokio task）：
+**为什么必须分级**：丢一条 `ITEM_META_ADDED` 是不可恢复的正确性损失（该条目永远到不了对端）；丢一条 `TRANSFER_PROGRESS` 只是 UI 少刷一帧。业界有项目专门把“静默有界驱逐”改成“关键事件 fail-closed 背压” `[issue #668](https://github.com/Unjuno/agent-interface/issues/668)`。
 
-1) **DiscoveryManager**
-- mDNS 广播与监听
-- 输出：PeerCandidate 更新事件（仅“线索”，不做安全结论）
+### 4.4.6 并发预算（唯一出处：`runtime/budget.rs` / `proto/limits.rs`）
 
-2) **SessionSupervisor**
-- 维护 `device_id -> SessionActor` 映射
-- 根据发现结果/手工配置触发 dial / 更新候选地址
-- 负责全局 backoff 限流（避免连接风暴）
+| 资源 | 值 | 依据 |
+|---|---:|---|
+| net runtime workers | `min(avail,8)`，≥2 | 现有实测 |
+| 入站控制 / 数据会话 | 64 / 64 | 现有 |
+| **CPU 槽位（hash / Argon2id）** | `min(4, avail)` | 4×19MiB KSF = 76MiB |
+| 每会话 sender / receiver | 8 / 8 | 现有 |
+| 每传输数据流 / 每会话数据流 | 6 / 24 | ADR-002 |
+| 单 receiver 在途 / pending | 12MiB / 4MiB | 现有 |
+| store 写队列 | 256 | 新增 |
+| 只读池 | `min(4,max(2,avail/2))` | 从 2 提升 |
+| 事件队列 | 4096 | 新增 |
+| 日志 sink | 4096 / 批 256 | 现有 |
 
-3) **StoreExecutor**
-- 所有 SQLite 访问统一入口（避免多连接乱序）
-- 任何阻塞 DB 操作必须进入 `spawn_blocking` 或专用阻塞线程池
+> 取舍记录：业界建议“重 CPU → rayon + channel，不要把阻塞池喂满” `[async-rust pitfalls](https://raw.githubusercontent.com/AgriciDaniel/rustacean/refs/heads/main/research/04-async-rust.md)`。我们**先不引入第二个线程池**：tokio 的 blocking 池与 worker 池本就隔离，真正的风险是并发数与内存，用信号量即可封住。**升级触发条件**：哈希吞吐成为瓶颈或阻塞池排队时间可见 → 再换专用 CPU 池（记录于 4.11.3）。
 
-4) **CasExecutor**
-- 负责 CAS 落盘/读取、容量统计、LRU/清理
-- 大文件写入必须流式落盘；不得把整个文件读到内存
+### 4.4.7 故障隔离
 
-5) **EventPump（回调泵）**
-- 从内部事件队列读取 Event，调用 FFI 回调推给壳
-- 回调线程规则见 4.4.5
+| 故障 | 处理 |
+|---|---|
+| 会话内 panic | tokio 天然隔离；`SessionSlot` 显式迁移到 `Closed`，由 supervisor 决定 backoff |
+| `cb-store` / `cb-log-writer` 单条命令 panic | 每条命令包 `catch_unwind` → 回复 `INTERNAL_ERROR` + 执行体 `health = Unhealthy` + `CORE_ERROR{scope: Plane}`，**线程存活** |
+| net runtime 整体不可用 | Core 进入 `Degraded`（网络关闭，其余执行体继续），外壳可提示“重启网络”而非重启进程 |
+| 连续失败（重连风暴） | 熔断：`ConnBackoff` 连续 N 次失败 → `Offline` + `PEER_REQUIRES_ATTENTION`，停止自动重连 |
 
-> 备注：你在“流程概览”里列了复制/拉取的关键链路（ingest_local_copy / ensure_content_cached 等），这些链路在实现上就是 CoreSupervisor + Store/CAS/Transfer 的组合。
+> `catch_unwind` 的定位：现代 Rust 中 panic 穿过 `extern "C"` 是 **abort**（不是 UB），所以 `catch_unwind` 的目的不是防 UB，而是**别让用户进程直接死掉** `[catch_unwind](https://doc.rust-lang.org/stable/std/panic/fn.catch_unwind.html)`、`[Nomicon: FFI and panics](https://android.googlesource.com/toolchain/rustc/+/ff3f07ae99a30006dd85b9d73084edd9355c9db6%5E%21/src/doc/nomicon)`。熔断语义参照 OTP supervisor 的 meltdown 阈值 `[ractor-supervisor](https://crates.io/crates/ractor-supervisor/0.1.3)`。
 
----
+### 4.4.8 Core 生命周期与启动
 
-### 4.4.4 Command / Event 队列（接口与背压）
+```
+New ──init()──► Running ⇄ Degraded
+                  │
+                  └──shutdown(deadline)──► ShuttingDown ──► Stopped
+New ──init() 失败（路径/DB）──► Failed
+```
 
-#### A. CommandQueue（Caller → Core）
-- API 调用统一转换成 `Command`
-- 建议实现为：`tokio::mpsc::Sender<Command>`
-- Command 分类：
-  - 立即型：如 list_history、get_peers（快速读）
-  - 触发型：如 ingest_local_copy、ensure_content_cached（会产生后续事件）
+- **5 态**（不设 `Prepared` 中间态：外壳已用“先出窗口 + 后台线程调用 init”解决，再加一层是重复解决同一问题）。
+- **`init()` 内部并发**：`{store open·migrate}` ∥ `{cas init·reconcile·orphan sweep}` ∥ `{bind socket·mDNS}` 三组并发 join，之后启动 maintenance ticker 与事件泵，最后首次 GC。
+- **启动进度可见**：每步发 `CORE_PHASE { phase: Initializing, step }`，外壳可显示进度而不是白屏。
+- **`Degraded` 是一等状态**：网络失败只降级不崩；`get_status().health` 暴露各执行体状态与队列深度。
+- **失败语义**：路径/DB 失败 → `Failed`（返回错误 envelope）；网络/CAS 失败 → `Degraded` 并继续。
 
-规则：
-- CommandQueue 必须有容量上限（默认 1024），满了就返回 `CORE_BUSY`（或等价错误）
-- 任何需要阻塞等待结果的命令，必须使用 oneshot 返回（Caller Thread 最多等待一个短超时，例如 2s；超时返回 `TIMEOUT`，但命令可继续在 Core 内执行）
+### 4.4.9 Shutdown 六阶段（每阶段有 deadline，幂等）
 
-#### B. EventQueue（Core → Shell）
-- Core 内部事件统一进入 EventQueue，再由 EventPump 触发回调
-- Event 需要覆盖（最小集合）：
-  - PeerOnline / PeerOffline / SessionStateChanged
-  - ItemMeta（新元数据）
-  - TransferProgress / TransferDone / TransferFailed
-  - Error（含 scope=Session/Transfer/Core）
+| # | 阶段 | 动作 | deadline |
+|---|---|---|---:|
+| 1 | **Seal** | `phase = ShuttingDown`；除 `cb_shutdown`/`cb_free_string` 外所有入口返回 `CORE_SHUTTING_DOWN`；发 `CORE_PHASE{ShuttingDown}` | 立即 |
+| 2 | **Quiet** | **静默窗口 50–100ms**：让已提交的命令落地，避免“seal 瞬间提交的 ingest 半执行” | 100ms |
+| 3 | **Quiesce** | mDNS 反注册；停 accept loop；全量 `CancelTransfer`（尽力发 `ContentCancel`）；停 maintenance ticker | 1s |
+| 4 | **Drain net** | 各会话发 `Close` + `conn.close`；`TaskTracker::close + wait`；`rt.shutdown_timeout` | 3s |
+| 5 | **Drain store/content** | store 队列排空 → `Checkpoint{Truncate}`（core+logs）；fsync 队列排空（未完成者保持 `durable=0`，下次启动 sweep 兜底） | 5s |
+| 6 | **Stop pump & join** | 事件泵发 `CORE_PHASE{Stopped}` 后**永久静默**；join 全部线程；释放句柄槽位 | 2s |
 
-背压策略（v1 必须写死一种，避免 UI 卡死）：
-- EventQueue 有容量上限（默认 4096）
-- 若队列满：
-  - 进度类事件（TransferProgress）允许合并/丢弃（保留最新）
-  - 状态变更/错误/完成事件不得丢弃（必要时优先踢掉旧进度事件）
+规则：超时即放弃并记录“哪个执行体未按时退出”（`get_status` 可见），**绝不死等**；第二次 `cb_shutdown` 立即返回成功；阶段 6 之后**保证不再有任何回调**。
 
----
+> 依据：分阶段 draining —— 先翻 readiness 拒新活、**等路由延迟过去**、再关监听、最后收尾落盘；且 drain window 与平台 termination deadline 要分别 sizing `[graceful-shutdown](https://raw.githubusercontent.com/Amey-Thakur/AI-SKILLS/main/skills/backend/graceful-shutdown/SKILL.md)`、`[AISIX](https://docs.api7.ai/ai-gateway/dev/deployment/graceful-shutdown)`。`rt.shutdown_timeout(d)` 会同时给 worker 与 blocking 池设上限 `[tokio Runtime::shutdown_timeout](https://docs.rs/tokio/latest/tokio/runtime/struct.Runtime.html#method.shutdown_timeout)`。
 
-### 4.4.5 回调线程模型（FFI/壳必须遵守）
+### 4.4.10 会话 / 传输 / 资源生命周期
 
-你已声明“回调由 Core 内部线程直接调用，壳需线程安全”。v1 进一步规定：
+**会话**（`session/supervisor.rs` + `session/actor.rs`）
+- 唯一拨号决策点：`DialPolicy`（合并现状 `pending_dials`/`backoff_map`/`known_peers` 三处散落状态），避免双拨、双会话；
+- `SessionSlot { generation, handle, tracker }`：迟到通知与旧句柄操作按 generation 丢弃；
+- 预认证预算：`PreAuth` → `Authenticating` 共享同一个 deadline，**PAKE 排队时间计入预算**；
+- 关闭原因枚举化：`Normal / PeerClosed / HandshakeTimeout / AuthFailed / PinMismatch / HeartbeatTimeout / ProtocolError / LocalShutdown / PlaneError` → 决定 `Backoff` 还是 `Offline`，并直接映射 `PEER_OFFLINE.reason`；
+- 退避：`min(base·2^n, cap) × (1 ± 20% jitter)`，成功一次归零；超熔断阈值转 `Offline`。
 
-- 回调发生在 **Core Runtime Thread**（或 EventPump 专用线程），**绝不保证是 UI 线程**
-- 壳侧必须把回调内容 marshal 到自己的 UI 线程（WinUI Dispatcher 等）
-- 回调必须是 **非阻塞**：
-  - 回调中不允许进行长时间 IO 或等待网络
-  - 如果壳需要做重操作，应把工作放到壳自己的后台线程/队列
+**传输**（`session/transfer/*`）：`Planned → Negotiating → Streaming → Finalizing → Committed`（或 `Failed / Cancelled`），**`finish_transfer` 唯一收口**。每个传输持有 4 件随 Drop 回收的东西：`TempFileGuard`、`PermitSet`、`Deadline`、`EventId`。
 
----
+**资源**：tmp 文件（启动按年龄清理）、blob（GC/孤儿清扫 + 启动对账）、会话（supervisor + `TerminatedGuard`）、传输（`finish_transfer` + 空闲 sweep）、句柄（世代槽位）。
 
-### 4.4.6 取消、超时与资源限制（v1 默认值）
-
-- 心跳：
-  - Online 状态通过 Control 通道发送心跳，超时/连续失败进入 Backoff（策略见 2.2.7）
-- Transfer：
-  - Content/File 传输必须支持取消（用户取消、UI 切换、Session 掉线触发）
-  - v1 不做断点续传：失败后由上层决定是否重拉（Step 1 已定义）
-- 限流（与 Step 1 的默认值对齐）：
-  - 单 peer 同时 transfer 上限 2
-  - 全局同时 transfer 上限 4
-  - 超过上限返回 `RATE_LIMITED`（或等价错误）并产生 Error 事件
+**崩溃恢复不变量**（测试必须断言）：
+1. `content_cache.present=1 ⇒ blob 存在`（启动对账修复反向违反）；
+2. `durable=0` 的行一定能在下次启动被 sweep 到；
+3. `history ∖ items` 为空；
+4. `tmp/` 无超龄文件；
+5. 任意一次 shutdown 后 `core.db` 可被下一次 `init()` 无迁移地打开。
 
 ---
 
-### 4.4.7 Shutdown 顺序（必须固定，避免丢数据/死锁）
-
-当调用 `cb_shutdown(handle)`（或等价 API）时：
-
-1) 标记 Core 进入 `ShuttingDown`（拒绝新 Command）
-2) 触发全局 cancel：
-- 取消所有 transfer（通知对端并停止本地写入）
-- 关闭所有 Session（优雅关闭 Control stream）
-3) 停止 Discovery 广播与监听
-4) flush：
-- 等待 StoreExecutor 完成已入队的关键写入（有超时上限）
-- CAS 落盘收尾（关闭文件句柄）
-5) 停止 EventPump：
-- 发出 `CoreStopped`（可选）事件后停止回调
-6) join runtime thread，释放 handle 相关资源
-
-规则：
-- shutdown 必须是幂等（多次调用只生效一次）
-- shutdown 允许超时“硬退出”（防止卡死），但必须保证不会再调用壳回调
-
-
-## 4.5 Core 公共 API（v1：实现级规范）
+## 4.5 Core 公共 API
 
 本节定义 **Core 对外的“唯一可调用入口”**（Rust API + C ABI FFI 的等价映射）。
 目标是：Shell 只要按这章写，就能把 v1 跑通（M1~M3）。
+
+> **口径**：本章混合 `【目标态】` 与 `【现状】`，以各小节标题后的标记为准（规则见 4.0）。
 
 > 约束回顾（必须一致）：
 > - Core 事件驱动：通过回调把“设备上线/离线、元数据到达、传输完成/失败”等推给壳
@@ -453,27 +520,30 @@ Core runtime 启动后至少应常驻以下任务（概念任务 → 可映射�
 
 ---
 
-### 4.5.1 API 形态（v1 选型：Command + Event）
+### 4.5.1 API 形态（三类入口，语义固定）
 
-v1 采用两类 API：
+Core 对外只有三类入口，**语义边界必须严格遵守**（这是 4.4 执行模型在 API 上的投影）：
 
-1) **Command（命令）**：壳发起动作，Core 立即返回“是否成功入队/参数是否合法”，后续结果通过 Event 回来
-- 适用：网络连接、广播元数据、Lazy Fetch、取消传输等（可能耗时）
-2) **Query（查询）**：壳查询本地状态/历史，Core 可同步返回 JSON（建议壳在后台线程调用）
-- 适用：分页拉历史、读配置、读状态快照
+| 类 | 语义 | 归属 | 例子 |
+|---|---|---|---|
+| **命令 Command** | 校验参数 → 投递 → **立即返回** `{accepted}` 或错误码；业务结果**一律走事件** | 异步 | `cb_ingest_local_copy`、`cb_ensure_content_cached`、`cb_cancel_transfer`、`cb_set_peer_policy`、`cb_delete_item_*` |
+| **查询 Query** | 允许阻塞**调用方线程**，但必须有上限（`QUERY_DEADLINE`，默认 2s，超时返回 `QUERY_TIMEOUT`） | 有界同步 | `cb_list_history`、`cb_get_item_meta`、`cb_list_peers`、`cb_get_status`、`cb_query_*_stats` |
+| **纯本地 Local** | 常数时间，不触达任何执行体 | 同步 | `cb_get_ffi_version`、`cb_free_string` |
 
-这样做的原因：
-- 避免 UI 线程被网络/磁盘阻塞
-- 能统一“进度/失败/取消”的表达（全走事件）
+两条硬约束：
 
----
+1. **命令入口禁止阻塞**。尤其 `cb_ingest_local_copy`：`sha256` 计算与落库/落盘都在 Core 的 ingest 管道里做，**不得在调用线程（外壳 UI 线程）上算哈希**。外壳只拿 `request_id`，结果等 `ITEM_META_ADDED` / `INGEST_REJECTED`。
+2. **查询禁止在持锁或持队列临界区时等待**；查询只读只读连接池或内存快照，因此“有界同步”不会造成内核内部的优先级反转。
+
+> 依据：阻塞调用必须离开异步执行体 `[tokio spawn_blocking](https://docs.rs/tokio/latest/tokio/task/fn.spawn_blocking.html)`；“事件循环内 `.send().await` 拖死整个循环”是被反复踩中的生产事故模式 `[freenet channel-safety](https://raw.githubusercontent.com/freenet/freenet-core/deba3bc3dc7102ebf010677727534b678ec5ded4/.claude/rules/channel-safety.md)`。
 
 ### 4.5.2 线程与回调契约（必须遵守）
 
-- 所有回调（Event）由 Core 的 EventPump 线程触发（见 4.4 并发模型）
-- **壳侧必须线程安全**：回调可能不在 UI 线程
-- 回调必须“快”：禁止在回调里做阻塞 IO/长计算；需要的话把数据转发到壳自己的队列再处理
-- Core 禁止在 `shutdown` 完成后继续调用任何回调（幂等 + 无悬挂调用）
+- **回调只有一个线程**：所有事件由 `cb-event-pump` 线程调用 `on_event`，且**不在任何锁/队列临界区内**（见 4.4.2/4.4.4）。
+- **回调内禁止同步调用任何 `cb_*` 命令入口**：会造成事件泵线程重入并可能自锁。需要回流时先入壳侧队列再异步处理。
+- 回调必须“快”：禁止在回调内做阻塞 I/O / 长计算；需要重活就转发到壳自己的队列。
+- **`cb_shutdown` 返回后，Core 永久停止回调**（幂等 + 无悬挂调用）；外壳此时可安全释放 `user_data`。
+- 外壳必须线程安全：不得假设回调线程 == UI 线程，必须自行 marshal（WinUI Dispatcher / SwiftUI MainActor / Android Handler）。
 
 ---
 
@@ -489,40 +559,45 @@ v1 采用两类 API：
 
 ---
 
-### 4.5.4 Rust 侧 API（权威接口，FFI 只是镜像）
+### 4.5.4 Rust 侧 API（权威接口，FFI 只是镜像）`【目标态】`
 
-> 下面是“能力面”的清单；具体函数名你可以按 Rust 风格落地，但语义必须一致。
+按 4.5.1 三类入口组织。**Rust 侧接口是权威定义，C ABI 只是它的 JSON 投影**（见 4.8）。
 
-#### A) 生命周期
-- `Core::init(config) -> CoreHandle`
-- `Core::shutdown(handle)`
+**A. 生命周期**
 
-#### B) 本机复制注入（本机 -> Core）
-- `ingest_local_copy(snapshot: ClipboardSnapshot) -> item_id`
-  - 做的事：入库（meta + content 指针/摘要）+ 广播 ITEM_META（给在线对端）
+```rust
+Core::init(cfg: CoreConfig, sink: Arc<dyn CoreEventSink>) -> Result<Core>  // 内部并发初始化，见 4.4.8
+core.phase() -> CorePhase          // Running | Degraded | ShuttingDown | Stopped
+core.health() -> CoreHealth        // 各执行体健康 + 队列深度 + 丢弃计数
+core.shutdown(deadline: Duration)  // 六阶段，见 4.4.9；幂等
+```
 
-#### C) 历史与元数据查询（本地 DB）
-* `list_history(query) -> HistoryPage`
-  * 分页（必填）：`cursor` (上次的最后一条 sort_ts_ms，第一页为 null)，`limit` (v1 建议最大 50，默认 20)。**严禁一次性拉取全量历史**。
-  * 过滤：`kind` / `device_id` / `time_range`
-  * 返回：包含 `items: Vec<ItemMeta>` 和 `next_cursor`。
-* `get_item_meta(item_id) -> ItemMeta`
+**B. 命令（立即返回 `request_id` / `accepted`）**
 
-#### D) Lazy Fetch（拉正文/文件）
-- `ensure_content_cached(req) -> transfer_id`
-  - req 包含：`item_id`、`part`（content/file-entry）、可选 mime
-  - 结果通过事件回传：成功返回 `LocalContentRef`（文本/图片/文件路径或 URI）
+- `ingest_local_copy(snapshot) -> request_id`
+- `ensure_content_cached(item_id, file_id) -> transfer_id`（`transfer_id` 在边界生成，**不再等待 NetManager 回包**）
+- `cancel_transfer(transfer_id)`、`delete_item_local/global(item_id)`
+- `set_peer_policy(peer_id, share_to, accept_from)`、`clear_peer_fingerprint(peer_id)`、`clear_local_cert()`
+- `clear_cache()`、`run_gc(reason)`
 
-- `cancel_transfer(transfer_id)`
+**C. 查询（有界同步 + 增量）**
 
-#### E) 设备与策略（v1 最小集）
-- `list_peers() -> PeerList`（本机已知对端 + 在线状态）
-- `set_global_policy(policy)`（默认允许/默认拒绝的最低能力）
-- `set_peer_rule(device_id, rule)`（可选：以后扩展）
+```rust
+list_history(query) -> HistoryPage          // 见下：必须支持 after_seq
+get_item_meta(item_id) -> Option<ItemMeta>
+list_peers(after_seq: Option<u64>) -> PeerPage
+get_status() -> CoreStatus                   // 含 instance_id / event_seq / 健康快照
+query_cache_stats / query_net_stats / query_activity_stats
+```
 
-#### F) 诊断
-- `get_status() -> CoreStatus`（在线 peer 数、队列长度、版本等）
-- `dump_state()`（可选：用于调试）
+**增量查询契约（必须实现，见 4.5.6）**：每个可列举对象都提供 `after_seq` 语义——外壳只需拉取“上次 `seq` 之后的变化”，**禁止每收到一个事件就全量 Refresh**。
+
+```rust
+pub struct HistoryPage { pub items: Vec<ItemMeta>, pub deleted: Vec<String>, pub next_seq: u64, pub has_more: bool }
+pub struct PeerPage    { pub peers: Vec<PeerStatus>,      pub next_seq: u64 }
+```
+
+> 依据：不持久化 cursor 的消费者会“从最新边缘重启并静默丢掉停机期间的全部事件”；有界重放 + 水位才能把重启变成无空洞续传 `[CursorStore](https://pub.dev/documentation/bluesky/2.15.6/firehose/CursorStore-class.html)`、`[holon #2648](https://github.com/holon-run/holon/issues/2648)`。
 
 ---
 
@@ -565,43 +640,62 @@ C ABI 只做“薄镜像”：
 
 ---
 
-### 4.5.6 事件（Event）规范（壳必须实现）
+### 4.5.6 事件（Event）规范（壳必须实现）`【目标态】`
 
-所有事件走一个统一回调入口，例如：
-- `on_event(json_event)`
+**统一封装（信封）**，替代原先“字段平铺 + 大小写混用”的写法：
 
-事件 JSON 通用字段：
-- `type`：事件类型（字符串）
-- `ts_ms`
-- `payload`：事件负载对象
-- 可选：`severity` / `code`（错误码）/ `message`
+```json
+{ "instance_id": "uuid", "seq": 1234, "ts_ms": 1730000000000, "type": "ITEM_META_ADDED", "payload": { } }
+```
 
-v1 必备事件类型（覆盖 M1~M3）：
+| 字段 | 规则 |
+|---|---|
+| `instance_id` | 每次 `cb_init` 生成。**变化即代表 Core 重建（账号切换/重启），外壳必须清空全部 store 并全量对齐** |
+| `seq` | 该 instance 内**单调递增**，外壳据此检测缺口 / 做增量拉取 |
+| `type` | 来自 `CoreEvent` 枚举（Rust 侧 `#[serde(tag = "type")]`，禁止手写字符串） |
+| `payload` | 枚举变体载荷，禁止“三种形状兼容” |
 
-1) Peer / Session
-- `PEER_ONLINE { device_id, name?, addr? }`
-- `PEER_OFFLINE { device_id, reason? }`
+**增量游标契约（t30 + t44 + v6，外壳/外部消费者必读）**：外壳拉增量时，`after_seq` **必须**用**上一次查询返回的 `next_seq`**（= **`change_seq` 变更序水位**，v6 起；早期版本误用 `history.history_id` 插入序，无法发现删除）；事件信封里的 `seq` 只表示“有新数据”的唤醒信号，**不能**当游标用——两者不同源（`seq` 是事件泵计数器，重启后从 0 起）。收到事件 → 用上次的 `next_seq` 拉一次增量 → 用新的 `next_seq` 覆盖本地水位。详见 §4.8.8 的 `cb_list_history` 与本节下方「双游标契约」。
 
-2) Meta
-* `ITEM_META_ADDED { meta, policy? }`
+**双游标契约（历史页翻页 + 增量消费，外壳/外部消费者必读）**：`cb_list_history` 有两个**互斥**游标，**跑在两个不同的序列上**——这是 v6 的关键修正，混用会出错：
 
-  * `meta`：ItemMeta（必填）
-  * `policy`：可选，仅用于 UI 决策提示（不影响协议正确性）
+| 请求 | 序列 | 语义 | 返回排序 | 下一页游标 |
+|---|---|---|---|---|
+| `after_seq` | **`change_seq`**（变更序） | 增量：返回 `change_seq > after_seq` 的**变更**（插入**与删除**） | **升序** | `next_seq`（本页最大 `change_seq`） |
+| `before_seq` | `history_id`（插入序） | 浏览更旧：`history_id < before_seq` | **倒序** | `prev_seq`（本页最小 `history_id`） |
+| 都不给 | `history_id` | 首拉（最新一页） | **倒序** | `prev_seq`；`next_seq = MAX(change_seq)` |
 
-    * `needs_user_confirm: bool`
-    * `strategy: "MetaOnlyLazy" | "MetaPlusAutoPrefetch"`
+- **`after_seq` 能发现删除**：`deleted` 可能包含**已不在 `history` 表里**的 item_id（保留策略硬删后仍有变更记录）。早期用 `history_id` 做水位时做不到这点。
+- **`after_seq` 是有界契约**：变更日志按 TTL 裁剪（默认 7 天，`CB_CHANGE_LOG_TTL_MS`），**只保证窗口内的变更可被发现**；滞后超过窗口的消费者必须全量对账。
+- 两个游标同时给非 0 → `INVALID_MESSAGE`（`after_seq = 0` 等同未指定，可与 `before_seq` 共存）。
+- `prev_seq` 是 **`number|null`、字段恒存在**：`null` 表示该方向没有下一页；**不要用"字段缺失"判断终止**。
+- 两个方向都用 keyset，**不用 `OFFSET`**——期间有新条目写入时 OFFSET 会跳条/重复。
+- `has_more` 指的是**当前请求方向**是否还有下一页。
 
-3) Transfer / Lazy Fetch
-- `TRANSFER_PROGRESS { transfer_id, bytes_done, bytes_total? }`
-- `CONTENT_CACHED { transfer_id, item_id, local_ref }`
-- `TRANSFER_FAILED { transfer_id, code, message? }`
-- `TRANSFER_CANCELLED { transfer_id }`
+**事件目录（替代原 4.5.6 的旧清单）**
 
-> 约束：主页图表（Cache/Network）不通过事件推送；Shell 通过 `cb_query_cache_stats/cb_query_net_stats` 周期拉取。Core 可在后台更新统计快照，但不要求额外事件类型。
+| 通道 | 事件 | 说明 |
+|---|---|---|
+| **关键（不可丢）** | `CORE_PHASE { phase, step? }` | `Initializing/Running/Degraded/ShuttingDown/Stopped`；`step` 用于启动进度 |
+| | `PEER_ONLINE { device_id, name?, addr? }` | |
+| | `PEER_OFFLINE { device_id, reason }` | `reason` 来自 `SessionCloseReason` 枚举 |
+| | `PEER_CHANGED { device_id, share_to_peer, accept_from_peer }` | 命名统一大写 |
+| | `PEER_REQUIRES_ATTENTION { device_id, reason }` | 熔断：连续失败超阈值，已停止自动重连，等用户处置 |
+| | `ITEM_META_ADDED { meta, origin, policy? }` | `origin = local \| remote` |
+| | `ITEM_DELETED { item_id, origin }` | |
+| | `INGEST_REJECTED { request_id, code, message? }` | ingest 全异步后的失败出口 |
+| | `CONTENT_CACHED { request_id, transfer_id, local_ref }` | |
+| | `TRANSFER_FAILED { transfer_id, code, message? }` | |
+| | `TRANSFER_CANCELLED { transfer_id }` | |
+| | `CORE_ERROR { code, scope, retryable, affects_session, message? }` | 同时包含执行体降级（`scope = Plane`） |
+| | `BACKPRESSURE { target, dropped, reason }` | 背压显式上报，见 4.4.5 |
+| **进度（可合并/可丢）** | `TRANSFER_PROGRESS { transfer_id, bytes_done, bytes_total }` | **采样产生**（200ms），不在数据面 push |
 
-4) Error / Diagnostic（可选但强烈建议）
-- `CORE_ERROR { code, message?, context? }`
-- `CORE_LOG { level, message, fields? }`
+**三条约束**
+
+1. **不再有 `LOG_WRITTEN` 事件**：日志走 `cb_logs_*` 查询接口。当前外壳伪造该事件的实现必须删除（否则 Core 事件流里混入非 Core 产生的事件，`seq` 语义被破坏）。
+2. **关键通道不可丢**：队列满时允许短暂等待，仍满则计 `dropped_critical` 并发 `CORE_ERROR`，绝不静默驱逐。业界为此专门从“静默有界驱逐”改为“critical 事件 fail-closed 背压”：naive latest-only 丢掉了 7/7 条关键事件 `[issue #668](https://github.com/Unjuno/agent-interface/issues/668)`。
+3. **进度通道可合并**：同一 `transfer_id` 只保留最新一条（状态可替换 ≠ 事件可丢，两者缓冲语义必须分开）。
 
 ---
 
@@ -898,7 +992,7 @@ DbRow 示例（结构示意）：
 
 
 
-## 4.7 错误模型与版本策略（v1：实现级规范）
+## 4.7 错误模型与版本策略
 
 本节定义：
 - Core 内部统一错误对象（含：错误码、是否可重试、影响范围）
@@ -908,18 +1002,38 @@ DbRow 示例（结构示意）：
 协议错误码“枚举与含义”以 3.3.11.4 为准（GEN/CONN/TLS/AUTH/POLICY/CONTENT）；
 错误使用原则与“是否影响 Session”以 3.3.11.5~3.3.11.6 为准。
 
+> **口径**：本章混合 `【目标态】` 与 `【现状】`，以各小节标题后的标记为准（规则见 4.0）。
+
 ---
 
-### 4.7.1 统一错误对象（CoreError）
+### 4.7.1 统一错误对象（CoreError）`【目标态】`
 
-Core 内部所有失败必须归一到同一种结构（便于日志、UI、重试）：
+结构保持不变，但 **`code` 从字符串升级为枚举**（`api/error.rs::ErrorCode`，`#[non_exhaustive]`）：
+
+```rust
+#[derive(Serialize, Clone, Copy)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ErrorCode {
+    // GEN
+    InvalidMessage, ProtocolMismatch, InternalError,
+    // 生命周期与执行体
+    CoreBusy, CoreShuttingDown, StoreBusy, QueryTimeout, PlaneDegraded, EventBackpressure,
+    // CONN / TLS / AUTH
+    ConnTimeout, ConnClosed, TlsHandshakeFailed, TlsPinMismatch,
+    AuthAccountMismatch, OpaqueFailed,
+    // POLICY
+    PermissionDenied, ContentTooLarge, RateLimited,
+    // CONTENT
+    ItemNotFound, ItemExpired, ContentUnavailable, TransferCancelled, IoError,
+}
+```
 
 ```json
 {
   "type": "CoreError",
-  "code": "GEN_INVALID_MESSAGE",
+  "code": "ITEM_NOT_FOUND",
   "message": "human readable, optional",
-  "scope": "Core|Session|Transfer|Store|Cas|Ffi",
+  "scope": "Core|Session|Transfer|Store|Cas|Ffi|Plane",
   "retryable": false,
   "affects_session": false,
   "device_id": "optional-uuid",
@@ -927,14 +1041,13 @@ Core 内部所有失败必须归一到同一种结构（便于日志、UI、重�
   "request_id": "optional-uuid",
   "detail": { }
 }
-````
+```
 
-字段规则：
-
-* `code`：必须来自 3.3.11.4 的错误码集合（或未来新增的同前缀枚举）
-* `message`：仅用于人类阅读；程序逻辑只看 `code`（遵循 3.3.11.5）
-* `retryable` 与 `affects_session` 由本章 4.7.2 规则决定（不允许“随便填”）
-* `detail`：可放调试字段（例如：期望版本/实际版本、size limit、sqlite 扩展信息等）
+规则：
+- `code` 只能来自该枚举；**禁止字符串字面量**（现状 `"ITEM_TOO_LARGE"` 在 `policy.rs` 与 `session/actor.rs` 共出现 5 次，属多处事实源）。
+- `message` 仅供人类阅读，程序逻辑只看 `code`。
+- `retryable` / `affects_session` 由 4.7.2 的表格决定，不允许随手填。
+- 枚举需可被代码生成导出到外壳侧强类型（C# enum / Swift enum），使外壳的 `switch` 能被编译器查穷尽。
 
 ---
 
@@ -1076,33 +1189,41 @@ v1 至少需要管理 3 类版本：
 
 
 
-## 4.8 FFI（C ABI）合约与头文件（v1：实现级规范）
+## 4.8 FFI（C ABI）合约与头文件
 
 本节定义 Windows Shell（C#）调用 Rust Core 的 **C ABI 边界**：
 - 采用“全 JSON 入参/出参 + 单一事件回调”的薄封装（路线 A）
 - 明确：字符串所有权、回调线程、错误返回、版本兼容、资源释放
-- 头文件路径为：`platforms/windows/core-ffi/include/clipbridge_core.h`
+- 头文件路径为：`platforms/windows/include/clipbridge_core.h`（另两份在 `platforms/{android,macos}/include/`，三份必须逐字相同）
 
 > 设计原则：FFI 只做封送，不写业务逻辑；业务逻辑必须留在 `cb_core`（见 4.3）。
+>
+> **口径**：本章混合 `【目标态】` 与 `【现状】`，以各小节标题后的标记为准（规则见 4.0）。
 
 ---
 
-### 4.8.1 ABI 版本与兼容策略
+### 4.8.1 ABI 版本与实例标识 `【目标态】`
 
-- `CB_FFI_ABI_MAJOR` / `CB_FFI_ABI_MINOR`：FFI ABI 版本
-- 兼容规则：
-  - major 不同：不兼容（初始化失败，返回错误）
-  - major 相同 minor 不同：兼容（新增函数/字段必须向后兼容）
-
-Shell 在 `cb_init` 后可调用 `cb_get_ffi_version()` 进行记录与诊断。
+- `CB_FFI_ABI_MAJOR` / `CB_FFI_ABI_MINOR`：ABI 版本；major 不同即不兼容（`cb_init` 失败并返回 `PROTOCOL_MISMATCH`），minor 不同向后兼容。
+- `cb_get_ffi_version()`：诊断用。
+- **新增 `instance_id`**：`cb_init` 成功后返回 `{"ok":true,"data":{"instance_id":"uuid","event_seq":0,"handle":"..."}}`。
+  - `instance_id` 标识“这一次 Core 实例”，每次 `cb_init` 都不同；
+  - 外壳持久化上次的 `instance_id`；**不一致就丢弃本地投影、全量重查**。这替代当前 Windows 外壳手写的 `_coreLifecycleEpoch`，把生命周期语义从外壳搬回契约。
+- 预 v1 阶段不承诺跨版本互通：协议与 ABI 均以“同版本才握手”为前提（见 4.7.4）。
 
 ---
 
-### 4.8.2 线程模型（再次强调，Shell 必须适配）
+### 4.8.2 线程模型（Shell 必须适配）`【目标态】`
 
-- Core 的事件回调 **不会在 UI 线程**；回调来自 Core 的 EventPump 线程（见 4.4/4.5）
-- Shell 必须把事件 marshal 回 UI 线程（WinUI Dispatcher）
-- 回调不得阻塞：回调内不允许做长时间 IO/等待，否则会拖慢 Core 的网络与存储
+| 入口类 | 调用线程要求 | Core 行为 |
+|---|---|---|
+| 命令 | 任意线程 | 只做校验 + 投递，**立即返回**；绝不阻塞调用线程 |
+| 查询 | 任意线程，**但不得是 UI 线程** | 允许阻塞至 `QUERY_DEADLINE`（默认 2s），只读只读池或内存快照 |
+| 纯本地 | 任意线程 | 常数时间 |
+| 事件回调 | **固定 `cb-event-pump` 线程** | 不在任何锁内；外壳必须 marshal 到自己的 UI 线程 |
+
+- 同一句柄的调用**允许来自多线程**（句柄表内部并发安全，见 4.8.4）；但外壳仍应避免在回调线程内发起命令（重入禁令，见 4.5.2）。
+- 回调线程不承诺与任何外壳线程相同；跨平台外壳不得依赖线程标识做逻辑判断。
 
 ---
 
@@ -1128,20 +1249,25 @@ FFI 所有字符串都用 UTF-8 `char*`。
 
 ---
 
-### 4.8.4 句柄（handle）与生命周期
+### 4.8.4 句柄（handle）与生命周期 `【目标态】`
 
-- `cb_handle_t`：不透明指针（Core 内部实例）
-- 规则：
-  - 只能通过 `cb_init` 创建
-  - 必须通过 `cb_shutdown` 销毁（幂等：重复调用只生效一次）
-  - `cb_shutdown` 完成后，Core 不得再触发任何回调
+**用世代句柄表替代“导出指针地址”。**
 
-**Handle 的 FFI 表示（v1 实现约定）**
+```rust
+// crates/cb_core_ffi/src/handle.rs
+pub type Handle = u64;                       // (index << 32) | generation
+struct HandleTable { slots: RwLock<Slab<Arc<CoreHandle>>> }  // 或 Vec<Option<(u32, Arc<_>)>>
+```
 
-* `cb_init(...)` 同步返回统一 JSON envelope：`{"ok": true, "data": {"handle": <u64>}}`，其中 `handle` 是 Core 内部不透明指针地址按“指针宽度整数”导出（实现为 `usize`）。
-* 壳侧必须将该整数当作 **进程内指针** 使用：在后续调用中把它作为 `cb_handle*` 传回。
-* 该 handle **仅在创建它的同一进程内有效**：不得持久化、不得跨进程/跨机器传递。
-* `cb_shutdown(handle)` 会释放该指针指向的实例；释放后再次使用该 handle 属于未定义行为（壳侧需自行置空）。
+规则：
+1. `cb_init` 成功返回的 `handle` 是**不透明整数**，外壳不得解引用、不得持久化、不得跨进程传递；
+2. 每次释放槽位 `generation += 1`，于是**所有旧句柄自动失效**（ABA/use-after-free/double-free 在类型层不可能）；
+3. 句柄失效后任何入口返回 `CORE_SHUTTING_DOWN`，**不 panic、不解引用已释放内存**；
+4. `cb_shutdown` 幂等：第一次真正关闭并释放槽位，之后返回成功空 envelope；
+5. 允许同一句柄被多线程并发调用（内部 `RwLock` + `Arc` 保证共享只读）。
+
+> 依据：世代索引是跨 FFI 边界管理对象生命周期的标准做法，用 generation 解决 ABA 且 `#[repr(C)]` 跨语言稳定 `[goud-engine handle](https://docs.rs/goud-engine-core/0.0.828/goud_engine/core/handle/)`；同类方案见 `OpaqueTracker/Handle<T>` `[safer_cffi](https://docs.rs/safer_cffi/0.2.0/src/safer_cffi/lib.rs.html)`。安全目标是 uniffi 的立身原则：“即使外部语言以极其错误或恶意的方式调用，也绝不可能触发 Rust 的 UB” `[uniffi design principles](https://github.com/mozilla/uniffi-rs/blob/39baae76c21fc47603f890d702072254592f7dd8/docs/manual/src/internals/design_principles.md)`。
+
 ---
 
 ### 4.8.5 回调接口（事件驱动：单入口）
@@ -1153,34 +1279,57 @@ v1 使用 **单一事件回调**：
 
 ---
 
-### 4.8.6 错误返回规则（同步返回 vs 异步事件）
+### 4.8.6 错误返回规则（同步返回 vs 异步事件）`【目标态】`
 
-#### A) 同步返回（函数立即返回的错误）
-只用于：
-- JSON 语法错误 / 缺字段 → `GEN_INVALID_MESSAGE`
-- Core 不可用（队列满/已 shutdown）→ `CORE_BUSY` / `CORE_SHUTTING_DOWN`
-- 参数超限（例如本机 snapshot 超过 v1 限制）→ `CONTENT_TOO_LARGE`（或等价）
+#### A) 同步返回（仅表达“入口层”失败）
 
-同步返回的 JSON 统一格式：
+| 场景 | 码 |
+|---|---|
+| JSON 语法错 / 缺字段 / 参数非法 | `INVALID_MESSAGE` |
+| 命令队列满、执行体忙 | `CORE_BUSY` / `STORE_BUSY`（**可重试**） |
+| 已进入 `ShuttingDown` / 句柄失效 | `CORE_SHUTTING_DOWN` |
+| 查询超时 | `QUERY_TIMEOUT` |
+| 本机 snapshot 超硬上限 | `CONTENT_TOO_LARGE` |
+
 ```json
-{ "ok": false, "error": { "code": "...", "message": "...", "scope": "Ffi", "retryable": false } }
-````
+{ "ok": false, "error": { "code": "STORE_BUSY", "message": "…", "scope": "Ffi", "retryable": true } }
+```
 
 #### B) 异步错误（执行过程中失败）
 
-* 一律通过事件回调发出（`TRANSFER_FAILED` / `CORE_ERROR`）
-* 错误码与 4.7 规则一致（affects_session / retryable 等不可乱填）
+- 一律走事件：`INGEST_REJECTED` / `TRANSFER_FAILED` / `CORE_ERROR`；
+- 错误码、`retryable`、`affects_session` 必须符合 4.7.2 的分层表；
+- **`affects_session = true` 时必须同时产生会话状态迁移**（进入 `Backoff` 或 `Offline`），不允许只报错不改状态。
+
+#### C) `cb_shutdown` 属“有界同步”（t44）
+
+`cb_shutdown` 在返回前同步串完六阶段关闭（每阶段有 deadline）并等事件泵 `Quiet`；最坏耗时小于 `sum(阶段 deadline) + Quiet`（典型 < 2 s）。它**不保证“立即返回”**，但**保证“一定返回”**；返回后不再有任何回调，之后所有入口返回 `CORE_SHUTTING_DOWN`。外壳若不想阻塞自己的线程，请在后台线程调用；本批不改为投递式关闭（投递式需要 `accepted` 语义与 `CORE_PHASE{STOPPED}` 收尾，属于后续演进）。
 
 ---
 
-### 4.8.7 头文件规范：clipbridge_core.h（v1）
+### 4.8.7 头文件规范：clipbridge_core.h `【目标态】`
 
-> 这是“规范级”头文件，实际代码可以按此落地（函数名/字段名尽量一致）。
+> 规范级头文件。**三平台共用同一份内容**（导出面必须完全一致，见 4.3.2 禁止项 6）；
+> 物理路径为 `platforms/windows/include/clipbridge_core.h`，另两份在 `platforms/{android,macos}/include/`；
+> CI 断言三份文件逐字相同，且 `crates/cb_core_ffi/src/exports.rs` 的导出集与本头文件一致。
+>
+> 本节与 4.8.1（ABI/实例标识）、4.8.4（世代句柄）、4.8.6（同步/异步错误）、4.5.1（三类入口）保持一致。
+> `【目标态】` = 尚未实现；`现状` 差异见每条注释。
+
+**导出面：共 35 个符号（33 个在用 + 2 个废弃保留）**
+
+| 类 | 数量 | 说明 |
+|---|---:|---|
+| 生命周期 | 4 | 版本、init、shutdown、释放字符串 |
+| 命令 | 10 | 立即返回 `request_id`/`transfer_id`/`accepted`，结果走事件 |
+| 查询 | 7 | 有界同步（`QUERY_DEADLINE`，默认 2s），支持 `after_seq` 增量 |
+| 日志 | 9 | 唯一使用 `int` 返回 + 出参的风格，理由见注释 |
+| 维护/导出 | 3 | 备份、清库 |
+| 废弃保留 | 2 | 符号保留、语义为空操作，避免旧外壳链接失败 |
 
 ```c
 #pragma once
 #include <stdint.h>
-#include <stddef.h>
 
 #ifdef _WIN32
   #define CB_CALL __cdecl
@@ -1198,119 +1347,146 @@ v1 使用 **单一事件回调**：
 extern "C" {
 #endif
 
-// -------- ABI version --------
+/* ==================== ABI 版本（4.8.1） ==================== */
 #define CB_FFI_ABI_MAJOR 1
 #define CB_FFI_ABI_MINOR 0
 
-// -------- Opaque handle --------
-typedef struct cb_handle_t cb_handle_t;
+/* ==================== 句柄（4.8.4） ====================
+ * 世代索引，不是指针：(index << 32) | generation。
+ * - 0 恒非法；任何入口收到 0 返回 CORE_SHUTTING_DOWN 的 envelope，绝不解引用。
+ * - 槽位释放时 generation+1，所有旧句柄自动失效（UAF / double-free / ABA 不可能）。
+ * - 不得持久化、不得跨进程或跨机器传递。
+ * - 允许同一句柄被多线程并发调用（内部 RwLock + Arc，只共享只读）。
+ */
+typedef uint64_t cb_handle;
+#define CB_HANDLE_INVALID ((cb_handle)0)
 
-// -------- Callback --------
+/* ==================== 事件回调（4.8.5） ====================
+ * - 恒定在 cb-event-pump 单一线程上调用；外壳必须自行 marshal 到 UI 线程。
+ * - event_json_utf8 只在回调期间有效，外壳必须立即拷贝。
+ * - 回调内禁止同步调用任何 cb_* 入口（重入禁令，见 4.5.2），否则事件泵可能自锁。
+ * - 回调必须快：禁止阻塞 I/O 或长计算；重活转发到外壳自己的队列。
+ */
 typedef void (CB_CALL *cb_on_event_fn)(const char* event_json_utf8, void* user_data);
 
-// 未来如果你要加更多回调，可扩展这个 struct；但 v1 先保持最小
-typedef struct cb_callbacks_t {
-  cb_on_event_fn on_event;   // required
-} cb_callbacks_t;
+/* ==================== 统一 envelope（4.7.1 / 4.8.6） ====================
+ * 成功: {"ok":true,"data":...}
+ * 失败: {"ok":false,"error":{"code":"...","message":"...","scope":"Ffi","retryable":true|false}}
+ * 所有返回 const char* 的入口，结果必须由 cb_free_string 释放；不得用 free()/CoTaskMemFree()。
+ * code 取自 ErrorCode 枚举（4.7.1），外壳应生成强类型 enum 以查穷尽。
+ */
 
-// -------- Version / diag --------
-CB_API void CB_CALL cb_get_ffi_version(uint32_t* out_major, uint32_t* out_minor);
+/* ---------------- 生命周期 ---------------- */
+CB_API void        CB_CALL cb_get_ffi_version(uint32_t* out_major, uint32_t* out_minor);
+/* cfg 内含 data_dir/cache_dir/device_id/account_uid/limits 等（见 4.8.8.1）。
+ * 成功: {"ok":true,"data":{"handle":"<u64 十进制字符串>","instance_id":"uuid","event_seq":0}}
+ * 失败: Failed 语义（路径/DB 不可用）。
+ * 注意：init 内部并发完成 store/cas/net 初始化，并逐阶段发 CORE_PHASE；网络或 CAS 失败降级为
+ *      Degraded 而不是失败。外壳可先出窗口再在后台线程调用本函数。 */
+CB_API const char* CB_CALL cb_init(const char* cfg_json, cb_on_event_fn on_event, void* user_data);
+/* 幂等。六阶段关闭（4.4.9），超时即放弃但保证返回后不再有任何回调。
+ * 之后所有入口（除 cb_free_string）返回 CORE_SHUTTING_DOWN。 */
+CB_API const char* CB_CALL cb_shutdown(cb_handle h);
+CB_API void        CB_CALL cb_free_string(const char* s);
 
-// -------- Lifecycle --------
-// config_json: JSON（包含 data_dir、log_level、limits、device_name 等）
-// callbacks: 事件回调
-// user_data: 原样回传给回调
-CB_API const char* CB_CALL cb_init(
-  const char* config_json_utf8,
-  const cb_callbacks_t* callbacks,
-  void* user_data,
-  cb_handle_t** out_handle
-);
+/* ---------------- 命令（立即返回；业务结果走事件；4.5.1） ----------------
+ * data 形态: {"request_id":"uuid"} | {"transfer_id":"uuid"} | {"accepted":true}
+ * 同步失败仅限入口层: INVALID_MESSAGE / CORE_BUSY / STORE_BUSY / CORE_SHUTTING_DOWN / CONTENT_TOO_LARGE
+ */
 
-// 幂等；调用后不再触发回调
-CB_API void CB_CALL cb_shutdown(cb_handle_t* handle);
+/* 本机复制。sha256 与落库/落盘都在 Core 的 ingest 管道内完成，绝不在调用线程算哈希。
+ * 结果事件: ITEM_META_ADDED{origin:local} 或 INGEST_REJECTED{request_id,code} */
+CB_API const char* CB_CALL cb_ingest_local_copy(cb_handle h, const char* snapshot_json);
 
-// -------- Memory --------
-CB_API void CB_CALL cb_free(const char* ptr);
+/* 请求正文落地。transfer_id 在边界生成并立即返回，不再等待 NetManager 回包。
+ * 结果事件: CONTENT_CACHED / TRANSFER_FAILED / TRANSFER_CANCELLED */
+CB_API const char* CB_CALL cb_ensure_content_cached(cb_handle h, const char* req_json);
 
-// -------- Commands / Queries (JSON in / JSON out) --------
+CB_API const char* CB_CALL cb_cancel_transfer(cb_handle h, const char* transfer_id_json);
+CB_API const char* CB_CALL cb_delete_item_local(cb_handle h, const char* item_id_json);
+CB_API const char* CB_CALL cb_delete_item_global(cb_handle h, const char* item_id_json);
+/* policy_json: {"peer_id":"...","share_to_peer":true,"accept_from_peer":false}；成功后发 PEER_CHANGED */
+CB_API const char* CB_CALL cb_set_peer_policy(cb_handle h, const char* policy_json);
+CB_API const char* CB_CALL cb_clear_peer_fingerprint(cb_handle h, const char* peer_id_json);
+CB_API const char* CB_CALL cb_clear_local_cert(cb_handle h);
+CB_API const char* CB_CALL cb_clear_cache(cb_handle h);
+/* 目标态新增：主动触发一次 GC。reason_json: "Manual"|"CacheLimit"|"HistoryLimit" */
+CB_API const char* CB_CALL cb_run_gc(cb_handle h, const char* reason_json);
 
-// 快照注入：本机剪贴板 -> Core
-CB_API const char* CB_CALL cb_ingest_local_copy(
-  cb_handle_t* handle,
-  const char* snapshot_json_utf8
-);
+/* ---------------- 查询（有界同步，≤ QUERY_DEADLINE；4.5.4） ----------------
+ * 必须在非 UI 线程调用。超时返回 QUERY_TIMEOUT 且命令仍在 Core 内继续。
+ * 每个可列举对象都支持 after_seq 增量：外壳只需拉“上次 seq 之后的变化”，
+ * 禁止每收到一个事件就全量 Refresh（见 4.5.6 / 4.11）。
+ */
+/* query_json: {after_seq?:u64, before_seq?:u64, limit:u32, kind?, device_id?, from_ms?, to_ms?}
+ * 两个游标互斥（同时给非 0 → INVALID_MESSAGE）；after_seq:0 等同未指定。
+ * data: {items:[ItemMeta], deleted:[item_id], next_seq:u64, prev_seq:u64|null, has_more:bool} */
+CB_API const char* CB_CALL cb_list_history(cb_handle h, const char* query_json);
+CB_API const char* CB_CALL cb_get_item_meta(cb_handle h, const char* item_id_json);
+/* query_json: {after_seq?:u64}；data: {peers:[PeerStatus], next_seq:u64}
+ * 与旧签名 cb_list_peers(h) 相比增加 query_json 参数（预 v1，无兼容包袱） */
+CB_API const char* CB_CALL cb_list_peers(cb_handle h, const char* query_json);
+/* data: {instance_id, event_seq, phase, health:{...}, counts:{...}} */
+CB_API const char* CB_CALL cb_get_status(cb_handle h);
+/* query_json: {start_ts_ms?, end_ts_ms?, bucket_sec?}；0/0 表示 Core 选默认窗口 */
+CB_API const char* CB_CALL cb_query_cache_stats(cb_handle h, const char* query_json);
+CB_API const char* CB_CALL cb_query_net_stats(cb_handle h, const char* query_json);
+CB_API const char* CB_CALL cb_query_activity_stats(cb_handle h, const char* query_json);
 
-// 历史分页查询
-CB_API const char* CB_CALL cb_list_history(
-  cb_handle_t* handle,
-  const char* query_json_utf8
-);
+/* ---------------- 日志（int 返回 + 出参） ----------------
+ * 这是全库唯一的非 const char* 风格，保留原因：需同时返回受影响行数/新 ID。
+ * 约定：返回 0 = 成功（out_* 为结果），非 0 = 失败（out_json 为 error envelope）。
+ * 日志**不走事件**：删除 LOG_WRITTEN 的设计（4.5.6 约束 1）。
+ */
+CB_API int CB_CALL cb_logs_write(cb_handle h, int level, const char* component, const char* category,
+                                 const char* message_en, const char* message_zh_cn,
+                                 const char* exception, const char* props_json,
+                                 int64_t ts_utc, int64_t* out_id);
+CB_API int CB_CALL cb_logs_query_latest(cb_handle h, int level_min, const char* like, int limit,
+                                        const char* lang, const char** out_json);
+CB_API int CB_CALL cb_logs_query_after_id(cb_handle h, int64_t after_id, int level_min, const char* like,
+                                          int limit, const char* lang, const char** out_json);
+CB_API int CB_CALL cb_logs_query_before_id(cb_handle h, int64_t before_id, int level_min, const char* like,
+                                           int limit, const char* lang, const char** out_json);
+CB_API int CB_CALL cb_logs_query_range(cb_handle h, int64_t start_ms, int64_t end_ms, int level_min,
+                                       const char* like, int limit, int offset, const char* lang,
+                                       const char** out_json);
+CB_API int CB_CALL cb_logs_stats(cb_handle h, const char** out_json);
+CB_API int CB_CALL cb_logs_source_stats(cb_handle h, const char** out_json);
+CB_API int CB_CALL cb_logs_delete_before(cb_handle h, int64_t cutoff_ms, int64_t* out_deleted);
+CB_API int CB_CALL cb_logs_delete_by_ids(cb_handle h, const char* ids_json, int64_t* out_deleted);
 
-// 查询单条 ItemMeta
-CB_API const char* CB_CALL cb_get_item_meta(
-  cb_handle_t* handle,
-  const char* item_id_json_utf8
-);
+/* ---------------- 维护 / 导出 ---------------- */
+/* 单向导出备份；目标必须为空目录或不存在。data: BackupInfo（见 4.9.10） */
+CB_API const char* CB_CALL cb_export_backup(cb_handle h, const char* req_json);
+CB_API const char* CB_CALL cb_clear_core_db(cb_handle h);
+CB_API const char* CB_CALL cb_clear_logs_db(cb_handle h);
 
-// Lazy Fetch：确保 content/file 已缓存到本地；返回 transfer_id（或错误）
-CB_API const char* CB_CALL cb_ensure_content_cached(
-  cb_handle_t* handle,
-  const char* req_json_utf8
-);
-
-// 取消传输
-CB_API const char* CB_CALL cb_cancel_transfer(
-  cb_handle_t* handle,
-  const char* transfer_id_json_utf8
-);
-
-// peers / policy / status
-CB_API const char* CB_CALL cb_list_peers(cb_handle_t* handle);
-CB_API const char* CB_CALL cb_set_global_policy(cb_handle_t* handle, const char* policy_json_utf8);
-CB_API const char* CB_CALL cb_get_status(cb_handle_t* handle);
-
-// --- Policy / Status ---
-CB_API const char* CB_CALL cb_get_status(
-  cb_handle_t* handle
-);
-
-CB_API const char* CB_CALL cb_set_global_policy(
-  cb_handle_t* handle,
-  const char* policy_json_utf8
-);
-
-// --- Local delete (v1) ---
-CB_API const char* CB_CALL cb_delete_local(
-  cb_handle_t* handle,
-  const char* delete_req_json_utf8
-);
-
-// --- Cache control (v1) ---
-CB_API const char* CB_CALL cb_cache_control(
-  cb_handle_t* handle,
-  const char* cache_req_json_utf8
-);
-
-// --- Stats query (v1) ---
-CB_API const char* CB_CALL cb_query_cache_stats(
-  cb_handle_t* handle,
-  const char* stats_query_json_utf8
-);
-
-CB_API const char* CB_CALL cb_query_net_stats(
-  cb_handle_t* handle,
-  const char* stats_query_json_utf8
-);
+/* ---------------- 废弃保留（符号仍在，语义为空操作） ----------------
+ * 预 v1 阶段可随时删除；保留是为了避免旧外壳链接失败。
+ * 实现必须返回 {"ok":true,"data":{"deprecated":true}}，不得报错，不得执行任何副作用。
+ */
+/* 废弃：ingest 已全异步，plan 阶段内化为 ingest 管道的第一步（4.5.1） */
+CB_API const char* CB_CALL cb_plan_local_ingest(cb_handle h, const char* snapshot_json);
+/* 废弃：stats.db 子系统已删除，统计改由 query_*_stats 从 core.db/CAS/history 实时计算 */
+CB_API const char* CB_CALL cb_clear_stats_db(cb_handle h);
 
 #ifdef __cplusplus
-} // extern "C"
+}
 #endif
 ```
+
+**三条使用约束（写给外壳实现者）**
+
+1. `cb_init` 的 `handle` 是十进制字符串（`u64` 超出 JSON 安全整数范围），外壳必须按无符号 64 位解析，**不能**用双精度浮点。
+2. 查询入口返回的是**分页 + 增量**结构，外壳应按 `next_seq` 维护自己的水位；`instance_id` 变化时清空全部本地投影（4.8.1）。
+3. 事件里出现的 `request_id`/`transfer_id` 与命令返回值一一对应；外壳不应用“事件顺序”推断因果关系（ORDER 由 `seq` 决定）。
 
 ---
 
 ### 4.8.8 FFI JSON 负载约定（v1 最小集）
+
+> **增量查询的游标（t30 + t44 + v6）**：`cb_list_history` / `cb_list_peers` 的 `after_seq` 取**上一次查询返回的 `next_seq`**（`cb_list_history` 的水位是 **`change_seq` 变更序**，能发现插入与删除；`cb_list_peers` 仍是内存快照水位）；事件 `seq` 只作“有新数据”的唤醒，不能当游标（两者不同源）。`deleted` 可能包含已不在 `history` 表中的 item_id（保留策略硬删后仍有变更记录）。变更日志按 TTL（默认 7 天）裁剪，**只保证窗口内可发现**，滞后超窗需全量对账。头文件 `cb_list_history` 的注释里写了同一条契约。
 
 #### 4.8.8.1 cb_init(config_json)
 
@@ -2120,9 +2296,315 @@ GcReport 建议包含：
 
 ---
 
+## 4.11 能力单一归属与架构门禁 `【目标态】`
 
+本节解决一类不写在代码里的架构债：**同一个能力在多个地方各造一遍轮子**。这不是洁癖问题——每次复制都可能让两处实现慢慢分叉，而分叉在安全相关的判定上就是漏洞。
 
+### 4.11.1 现状审计：同一能力有几份实现
 
+以“算 SHA-256”为例（`grep` 实测）：
 
+| # | 实现 | 位置 | 使用者 |
+|---|---|---|---|
+| 1 | `util::sha256_hex(&[u8])` | `util.rs:9` | `clipboard.rs`（ingest，3 处）、`session/actor.rs:2848`（证书指纹） |
+| 2 | **私有** `fn sha256_file_hex(path)` | `session/actor.rs:2568` | finalize 校验（`actor.rs:4347`）、测试 |
+| 3 | 内联 `Sha256::new()` 流式 | `cas.rs:1102` | CAS 自校验 |
 
-------
+三个问题叠加：②是“**私有 fn 承担公共能力**”，埋在全仓最大的 7.9k 行文件里，别的模块想用只能再抄；①与③**没有共享字节驱动序列**，是“同一文件两个实现算出不同 hash”这类 bug 的温床；`SHA256_HEX_LEN` 与 `validate_hash` 住在 `cas.rs`，但校验是**通用**需求（远端 `ItemMeta` 里的 sha 同样是不可信输入）。
+
+**同类问题（同一审计方法的产出）**
+
+| 能力 | 现状 | 证据 |
+|---|---|---|
+| 事件构造 | 26 处 `serde_json::json!`、20 处手写 `"type":"..."` 字面量，散在 `api.rs` / `session/actor.rs` / 测试 | `api.rs:1367/1635/1656/1695/1779/1856`、`actor.rs:658/2465/3208/…` |
+| 错误码 | `"ITEM_TOO_LARGE"` **5 次**、`"AUTH_ACCOUNT_UID_MISMATCH"` **3 次** | `policy.rs:110/172`、`actor.rs:1472/4079/6357/3492/3497`、`fake_transport.rs:45` |
+| 路径安全 | `validate_hash` 在 cas、`file_name()` 白名单在 cas、备份路径在 `api.rs:1057`、`canonicalize` 在 `cas.rs:471` | 三处各写一半，无统一入口 |
+| 会话共享态 | 一个会话 **4 个** `Arc<Mutex<..>>`：`state`/`peer_id`/`peer_data_ports`/`load` | `session.rs:106/108/121`、`actor.rs:2651/2652/2697` |
+| 退避 | 连接级在 `net.rs`、流级在 `actor.rs`，**共用同一个词** | 审查时无法区分语义 |
+| 上限常量 | 散落 6 个文件，无单一出处 | 见 4.4.6 |
+
+**造轮子的三个真实动因**（设计要消灭动因，而不只是禁止行为）：
+1. 需要的能力在**下游**（依赖方向不允许反向引用）→ 只能复制；
+2. 能力被写成**私有 fn** 或埋在 god-file 里 → 看不见，只能重写；
+3. 没有“唯一出处”的约定 → 不知道该调谁。
+
+### 4.11.2 能力分类与归属清单（唯一出处）
+
+| 类 | 定义 | 实现形式 | 例子 |
+|---|---|---|---|
+| **A 纯计算** | 确定性、无状态、无 I/O、可任意并行 | 一个 `pub fn`（**不抽 trait**） | hash、hex、时间、路径安全、限额判定 |
+| **B 资源** | 拥有句柄/连接/队列 | 唯一拥有执行体 + 命令面 | store、logs、事件队列、net |
+| **C 决策** | 纯函数但**分叉即安全漏洞** | 唯一实现 + 枚举化输出 | 准入、限额、错误码、退避公式 |
+
+| # | 能力 | 唯一归属 | 类 | 现状份数 |
+|---|---|---|---:|
+| 1 | SHA-256（内存/流式/文件） | `util/hash.rs` | A | **3** |
+| 2 | hex 编解码 | `util/hash.rs` | A | 散落 |
+| 3 | sha256 hex 校验 | `model/hash.rs::Sha256Hex`（newtype，构造即校验） | A | 1（在 cas） |
+| 4 | SHA-512 / HMAC（OPAQUE 专属） | `session/auth/opaque.rs` | A | 1（不外借） |
+| 5 | 时间源 | `util/time.rs::now_ms()` | A | 基本 1 |
+| 6 | 路径安全（join/穿越/白名单） | `util/path.rs` | A | **3 处各一半** |
+| 7 | 上限/超时常量 | `proto/limits.rs` + `runtime/budget.rs` | A | 6 文件 |
+| 8 | 限额判定 | `policy::decide()` | C | 1（外壳另有一份，应删） |
+| 9 | 准入判定（出站/入站） | `session/admit.rs` | C | 2（散落 actor） |
+| 10 | 连接退避 | `session/dial_policy.rs::ConnBackoff` | C | 1（须改名） |
+| 11 | 流级自适应 | `session/transfer/plan.rs::StreamAdapt` | C | 1（须改名） |
+| 12 | 错误码 | `api/error.rs::ErrorCode`（枚举） | C | **5+** |
+| 13 | 事件构造 | `api/events.rs::CoreEvent`（枚举） | C | **20+** |
+| 14 | SQLite 访问 | `store/` + `planes/store/` | B | 1（但 3 处共享 Mutex） |
+
+**`util/hash.rs` 的接口形状（作为 A 类能力的模板）**
+
+```rust
+pub const SHA256_HEX_LEN: usize = 64;
+pub fn sha256_hex(bytes: &[u8]) -> String;                          // 一次性
+pub fn sha256_reader<R: std::io::Read>(r: &mut R) -> io::Result<(String, u64)>;  // 流式（唯一分块驱动）
+pub fn sha256_file(p: &Path) -> io::Result<(String, u64)>;          // 内部只调 sha256_reader
+pub fn is_sha256_hex(s: &str) -> bool;                              // 唯一校验入口
+```
+
+五条实现约束：①一次性与流式**共用同一段驱动**；②`hex::encode` **只允许出现在本文件**；③文件版返回 `(hex, bytes_read)`，让 finalize **一次遍历**同时得到 hash 与大小；④hash 模块**不做 I/O 策略**（进度/取消由调用方用 reader 包装注入），保持纯、可并行、可单测；⑤触发者白名单只有 3 个——ingest 管道、transfer finalize、cert fingerprint，**出现第 4 处即缺陷**。
+
+**注意：单一归属 ≠ 抽 trait。** 对 A 类能力抽 trait 只增加间接层（与 4.11.3 否决 `Repo` trait 同一逻辑）；正确做法是“一个 `pub fn` + 机械门禁禁止第二份”。
+
+### 4.11.3 已否决的架构备选（不得重新提出而不先推翻记录）
+
+| 备选 | 业界做法 | 否决理由 |
+|---|---|---|
+| **Transactional Outbox** | DB 提交与事件发布必须原子，否则“DB 成功但通知失败 → 下游不知道” `[AWS](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html)` | Core 是**进程内库**，与外壳同生共死；崩溃窗口对两侧同时生效，重启后由 `instance_id` + 启动全量对齐兜底。加 outbox 表 + 发布游标 = 多一表多一循环，换不来可用性。只取其两个便宜果实：`instance_id` 与 `seq` 水位 |
+| **uniffi 替换手写 C ABI** | uniffi 有原生 async 与生产级 Swift/Kotlin 生成 `[对比](https://github.com/weavefoundry/weaveffi/blob/5731932f1162a5876fdf1079f4b5fef9ae679ba2/docs/src/comparison.md)` | 我们要的正是“**一种 ABI + JSON envelope**”：三平台共享一份实现、契约可单测、外壳不必学 Rust 类型系统。uniffi 会把契约绑到它的类型系统并引入 build 复杂度，与“薄壳”目标相反。**但采纳 uniffi 的 Safety-First 验收标准**（见 4.8.4） |
+| **插件/能力注册框架**（KDE Connect 的 plugin 模型） | 电池/通知/剪贴板各自是 plugin `[KDE Connect](https://github.com/kde/kdeconnect-kde)` | 当前只有一个域（剪贴板）。加 seam 属过度设计；扩域时再引入 |
+| **`Repo` trait 抽象层** | 无文献支持“单一后端抽 trait” | 只有 SQLite 一个实现；`Transaction<'_>` 难以对象化。改为**物理拆分**：`impl Store` 分散到 `store/*.rs` 多个 `impl` 块 |
+| **两段式启动 `cb_prepare`/`cb_start`** | 无 | 外壳已用“先出窗口 + 后台线程 init”解决；再拆一层是重复解决同一问题 |
+| **第二个 CPU 线程池（rayon）** | 重 CPU 用 rayon 是主流 `[async-rust](https://raw.githubusercontent.com/AgriciDaniel/rustacean/refs/heads/main/research/04-async-rust.md)` | 先用信号量封并发。**升级触发条件**：哈希吞吐成瓶颈或阻塞池排队可见 |
+| **句柄“泄漏 Box 换安全”** | — | 世代句柄表已能同时做到安全与不泄漏（4.8.4） |
+| **`Plane` trait + `Box<dyn>` 注册表** | — | 只有 4 个实现、顺序固定；用具体字段 + 固定顺序函数即可，保留编译期检查 |
+| **手写 `InMemoryStore`** | — | 用 SQLite `:memory:` + 同一份 DDL，零新代码且语义一致 |
+
+### 4.11.4 机械门禁（架构即代码，不靠自觉）
+
+“能力只有一个出处”这类约束必须有机器检查，否则会被逐步侵蚀——有团队 grep 了自己仓库里 10 条“这是唯一写入点”的声明，**9 条是假的** `[one-source-of-truth](https://raw.githubusercontent.com/margince/margince/f581ef30ce17272a70a21f1a475fea49930d55d5/docs/principles/one-source-of-truth.md)`。
+
+**G1–G7：能力唯一性（`clippy.toml`）**
+
+```toml
+# 路径级禁用，豁免处必须自带 reason，编译期生效，零自定义脚本
+disallowed-methods = [
+  { path = "sha2::Sha256::new",          reason = "哈希只有 util/hash.rs 一个实现（4.11.2）" },
+  { path = "std::time::SystemTime::now", reason = "时间只有 util/time.rs 一个来源" },
+  { path = "serde_json::json",           reason = "事件只能由 api/events.rs 构造（4.5.6）" },
+]
+```
+
+配套：`cb_core` 顶层 `#![deny(clippy::disallowed_methods, clippy::disallowed_types)]`，只在白名单位置 `#![allow(..., reason)]`。该机制在工业项目中已被用来强制“core 除 `src/native/` 外不许碰时钟/文件系统/环境变量/线程/网络” `[clippy.toml 实例](https://raw.githubusercontent.com/intigraph/seeds/main/clippy.toml)`。
+
+**G8：分层与循环依赖**：用 `cargo-bylaw` 表达 4.3.2 的 L0–L3 方向与禁止项（ArchUnit 思路，支持模块/crate/外部 crate 约束与环检测）`[cargo-bylaw](https://github.com/danielgerlag/cargo-bylaw)`。
+
+**G9：文件规模**：单文件 ≤600 行、单目录 ≤8 条目（烟雾报警，见 4.3.4）。
+**本批已收敛为纯硬预算**：SIZE-cleanup 把 15 个超 600 行的文件全部拆到 ≤600（最大 `session/transfer/plan.rs` 596），并**删除 `arch.rs` 里的全部 file-line 豁免**。注入实验证明：把任一文件改到 601 行 → `cargo test -p cb_core --test arch` 立刻红（报“G9 是纯硬预算，没有登记豁免的通道”），恢复后逐字节一致。⇒ 现在**没有任何文件规模豁免可依赖**。
+
+**G10：字面量残留**：事件类型串只许出现在 `api/events.rs`；错误码串只许出现在 `api/error.rs`；路径校验调用只许出现在 `util/path.rs` 的调用者白名单内（G1–G7 未覆盖的部分用同一 `clippy.toml` 补齐）。
+
+**落地顺序**：G1–G8 属于同一个 CI 变更（`ci-config` 作业内联调用），不得拆成多轮——否则中间状态会长期红。
+
+### 4.11.5 外部依据索引
+
+写 ADR/评审时直接引用，不必再论证一遍。
+
+| 主题 | 出处 |
+|---|---|
+| SQLite 单写者 actor | [ADR-0013 Single-Write-Owner Actor](https://github.com/Dicklesworthstone/eidetic_engine_cli/blob/b9c283a11fc9cc3b896dec5ede4848f93394b4a3/docs/adr/0013-single-write-owner-actor.md) |
+| WAL + 单写连接 + busy_timeout | [SQLite 锁冲突设计记录](https://raw.githubusercontent.com/langoai/lango/refs/heads/main/openspec/changes/archive/2026-02-18-fix-sqlite-db-locking/design.md) |
+| 事件分级背压（关键事件 fail-closed） | [issue #668](https://github.com/Unjuno/agent-interface/issues/668)、[ADR-0007 丢弃策略](https://raw.githubusercontent.com/hollis-labs/tether/refs/tags/v0.6.0/docs/adr/0007-event-bus-drop-policy.md) |
+| 有界通道死锁（禁止循环内 `.send().await`） | [freenet channel-safety](https://raw.githubusercontent.com/freenet/freenet-core/deba3bc3dc7102ebf010677727534b678ec5ded4/.claude/rules/channel-safety.md) |
+| 取消安全 I/O | [Cancellation-Safe IO](https://raw.githubusercontent.com/AgriciDaniel/rustacean/refs/heads/main/wiki/patterns/Cancellation-Safe%20IO.md)、[tokio-cancel-guard](https://crates.io/crates/tokio-cancel-guard/0.1.0) |
+| 结构化并发与关闭 | [TaskTracker](https://docs.rs/async-task-tracker/latest/async_task_tracker/struct.TaskTracker.html)、[Supervisor 示例](https://docs.rs/rustrade-supervisor/latest/rustrade_supervisor/supervisor/struct.Supervisor.html) |
+| 分阶段 graceful shutdown | [graceful-shutdown skill](https://raw.githubusercontent.com/Amey-Thakur/AI-SKILLS/main/skills/backend/graceful-shutdown/SKILL.md)、[AISIX](https://docs.api7.ai/ai-gateway/dev/deployment/graceful-shutdown) |
+| `shutdown_timeout` 与阻塞池 | [tokio Runtime](https://docs.rs/tokio/latest/tokio/runtime/struct.Runtime.html#method.shutdown_timeout) |
+| 阻塞 I/O 与重 CPU 的归置 | [async-rust pitfalls](https://raw.githubusercontent.com/AgriciDaniel/rustacean/refs/heads/main/research/04-async-rust.md)、[spawn_blocking](https://docs.rs/tokio/latest/tokio/task/fn.spawn_blocking.html) |
+| FFI panic 边界 | [catch_unwind](https://doc.rust-lang.org/std/panic/fn.catch_unwind.html)、[Nomicon: FFI and panics](https://android.googlesource.com/toolchain/rustc/+/ff3f07ae99a30006dd85b9d73084edd9355c9db6%5E%21/src/doc/nomicon) |
+| 世代句柄 / FFI 安全 | [generational handles](https://docs.rs/goud-engine-core/0.0.828/goud_engine/core/handle/)、[safer_cffi](https://docs.rs/safer_cffi/0.2.0/src/safer_cffi/lib.rs.html)、[uniffi Safety First](https://github.com/mozilla/uniffi-rs/blob/39baae76c21fc47603f890d702072254592f7dd8/docs/manual/src/internals/design_principles.md) |
+| FFI 绑定层选型 | [weaveffi 对比](https://github.com/weavefoundry/weaveffi/blob/5731932f1162a5876fdf1079f4b5fef9ae679ba2/docs/src/comparison.md) |
+| 回调线程与 marshal | [LiveKit EventThreadingModel](https://github.com/livekit/client-sdk-unity/blob/5740a5b0e37ebef207580d6bb622aae6e70c7c46/EventThreadingModel.md) |
+| 事件游标 / 有界重放 | [CursorStore](https://pub.dev/documentation/bluesky/2.15.6/firehose/CursorStore-class.html)、[holon #2648](https://github.com/holon-run/holon/issues/2648) |
+| epoch/水位单调性 | [agentmux SPEC](https://raw.githubusercontent.com/agentmuxai/agentmux/f12d2e650f3c3c555c3fd01da79f9df29b8de980/docs/specs/SPEC_TAB_WINDOW_RENDER_ARCHITECTURE_2026_08_31.md) |
+| 退避抖动与熔断 | [RATIS-2408](https://issues.apache.org/jira/browse/RATIS-2408)、[ractor-supervisor](https://crates.io/crates/ractor-supervisor/0.1.3)、[asupersync supervision](https://docs.rs/asupersync/0.2.9/src/asupersync/supervision.rs.html) |
+| 单一真源与边界 | [one-source-of-truth](https://raw.githubusercontent.com/margince/margince/f581ef30ce17272a70a21f1a475fea49930d55d5/docs/principles/one-source-of-truth.md) |
+| god object 与拆分 | [NO-GOD-OBJECTS](https://github.com/chadbyte/clay/blob/59c03244ebc00124dce64bbc1cf4760674191384/docs/guides/NO-GOD-OBJECTS.md)、[separate-responsibilities](https://github.com/mcclowes/skills/blob/94ca07aef1bcf2586091d8f588dd082b907d16dd/skills/separate-responsibilities/SKILL.md) |
+| 架构规则机器化 | [clippy.toml disallowed-*](https://raw.githubusercontent.com/intigraph/seeds/main/clippy.toml)、[cargo-bylaw](https://github.com/danielgerlag/cargo-bylaw) |
+| 域内先例 | [KDE Connect 核心架构](https://github.com/kde/kdeconnect-kde)、[LocalSend/SyncClipboard/ClipCascade 对比](https://www.pistack.xyz/posts/2026-10-18-clipboard-sync-clipcascade-syncclipboard-localsend/) |
+
+### 4.11.6 实现状态与验证证据（目标态首批落地）
+
+> 本节记录 §4.0–§4.11 的**首批落地**实测证据与剩余偏差。标 **✔** 的均可用给出的命令复现；标 **偏差** 的必须写 owner 与销账条件，不允许停留在口头。
+
+#### A. 硬门禁（全绿，可复现）
+
+| 命令 | 结果 |
+|---|---|
+| `cargo fmt --all -- --check` | EXIT 0 |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | EXIT 0 |
+| `cargo test --workspace --locked` | **22 个测试二进制，0 失败**（**505 passed / 0 failed / 20 ignored**）；`cb_core` 371 passed / 0 failed / 12 ignored |
+| `cargo test -p cb_core --test arch` | **23 断言**通过（加固轮后：G1–G11 + H5 三连） |
+| `pwsh -NoProfile -File scripts/verify-headers.ps1` | 三份头文件 9507 B / SHA256 `4A3FCB79…` 逐字一致；声明集 == 导出集 == **35 符号** |
+| Windows 外壳 `dotnet build`（Core + 主应用） | 0 警告 0 错误 |
+
+#### B. 门禁自身的有效性（防止"规则写了但不生效"）
+
+- **注入实验**：临时移除 `cb_core/src/util/hash.rs` 顶部白名单 `#![allow(clippy::disallowed_methods, clippy::disallowed_types)]` → `cargo clippy -p cb_core -- -D clippy::disallowed_methods` 立即报 `use of a disallowed type 'sha2::Sha256'`；恢复后文件 SHA256 一致、退出码 0。⇒ §4.11.2 #1「哈希唯一实现」的门禁**真的会红**，不是装饰。
+- 结论：**架构规则必须可被违反时才可被信任**；后续任何新增 lint 条目都应附一次这样的注入记录。
+
+#### C. 实现期对目标态的三处修正（以本节为准）
+
+1. **增量游标（v6 修正）**：`after_seq` 的水位是**变更序号 `change_seq`**（append-only `history_changes` 表，`AUTOINCREMENT` 单调不复用），**不是** `history.history_id`。早期版本用 `history_id`（插入序）时，**删除不会给行分配新序号**，所以旧条目的删除（无论软删还是保留策略硬删）对增量消费者永久不可见——现已修正。首拉（`after_seq = None / Some(0)`）的 `next_seq` 取该账号 `MAX(change_seq)`。详见 §4.5.6「双游标契约」。
+   - **这不是被否决的 Transactional Outbox**（§4.11.3）：该表**没有发布者、没有投递游标/ack/重试状态**，只是查询侧 `pull` 的变更日志；被否决的是"事件发布原子性"那套 outbox，二者不同。
+   - **有界契约**：变更日志按 TTL 裁剪（默认 7 天，`CB_CHANGE_LOG_TTL_MS` 可覆盖），**只保证窗口内的变更可被发现**；滞后超过窗口的消费者必须全量对账。
+2. **事件 `seq` 与查询水位不同源**：事件 `seq` 是 `EventSink` 计数器，**只作"有新数据"的唤醒信号**；外壳必须用查询返回的 `next_seq` 作为下一次 `after_seq`。拿 `event_seq` 当游标会漏/重数据。理由：同源意味着事件泵要读 DB 自增，违反 §4.3.2 分层。
+3. ~~硬删除不可被增量发现~~ **已修正（v6）**：插入、用户软删、`keep_latest` 软删、保留策略硬删**都在同一事务内**追加 `history_changes` 记录，因此 `deleted` 能报出**已不在 `history` 里**的 item_id。增量方向返回的 `deleted` 允许包含 `history` 中已消失的条目——这正是变更日志存在的目的。**唯一限制是上面的 TTL 窗口**。
+
+#### D. 已知偏差（必须销账）
+
+| # | 偏差 | 现状 | 销账条件 |
+|---|---|---|---|
+| D1 | ~~I5 `TaskTracker` 统一托管~~ **已销账** | `cb_core/src` 的裸 `tokio::spawn(` **14 → 0**；`CoreTasks` 三级传递（`Inner` → `NetManager` → `SessionActor`）；会话退出 `close` + 有界 3s `wait`；关闭阶段 4 显式 `close_and_wait_bounded`（5ms 粒度轮询 `len()` 归零，超时不 panic 不死等） | 已完成：`arch.rs::i5_no_raw_tokio_spawn_in_src` **硬断言无豁免**（17 → 19 断言）。测试 harness 的 5 处非 detached 任务由 `i5b_probe_harness_spawn_is_pinned` 锁死不得增长 |
+| D2 | **Android 外壳未编译验证** | 代码完成 + 4 条静态门禁绿；构建需 JDK 21 与 Gradle 依赖联网下载，本批未执行 | 下批在具备网络与 JDK 21 的环境跑 `:app:compileDebugJavaWithJavac` |
+| D3 | ~~ring 版哈希第二实现~~ **已销账** | `recv.rs` 的 ring 版 `sha256_file_hex` 已删除（33 行），2 个调用点改调 `util::hash::sha256_file`（返回 `(hex, bytes_read)`，调用点适配 `bytes_read`）；`clippy.toml` 新增 `ring::digest::Context::new` 条目堵住同类漏网（`sha2::` 条目跨 crate 抓不到） | 已完成：`grep -rn 'ring::digest' cb_core/src` = **0**；`clippy.toml` 现 4 条 disallow |
+| D4 | ~~`api` 直连 rusqlite~~ **已销账** | `sqlite_vacuum_into`/`sqlite_count` 下沉到 `store/wal.rs`（`Store::vacuum_into` / `Store::count_table_rows` + 连接级版本供 logs.db 复用）；`api` 侧改经 `run_write` 与连接级 helper，两个自由函数删除 | 已完成：生产 `api/**` 代码行 `rusqlite` = **0**。**注意**：`arch.rs` 的 2 条 rusqlite 豁免是**测试代码**豁免（`api/tests`、`testsupport`），不可删 |
+| D5 | ~~3 条回归测试 `#[ignore]`~~ **已销账** | ①`STORE_BUSY` 快速失败恢复（`StoreError::Busy` + `try_call_blocking` + `probe_store_try_write` 钩子），队列满返回可重试 `STORE_BUSY` 而非阻塞；②关闭阶段 deadline 用 `t41` 的 `__test_block_shutdown_phase` 钩子启用，隔离到独立二进制 `shutdown_timeout.rs`（进程级静态钩子不能同进程并行）；③传输中取消用最小钩子 `Core::__test_transfer_finish` 启用 | 已完成：`cb_core/tests` 的 `#[ignore]` **9 → 6**；三条断言**未放宽**（`overrun_ms >= 1` 那条改为 `overrun_ms < 60_000` + `detail` 非空，因为 0 是毫秒取整的合法值，原断言把时钟粒度当契约） |
+| D6 | **测试钩子在公开面** | 钩子面 5 → **7**（`probe_store_write` / `probe_store_try_write` / `probe_cas` / `probe_event_sink` / `__test_transfer_finish` / `__test_block_shutdown_phase` / `is_shutdown`），全部 `#[doc(hidden)]`、不进 FFI | `arch.rs::l3_test_hook_surface_only_shrinks` 锁成只减（基准已随用途上调并注明），到期 2027-03-31；终态应改 `cfg(test)` 或 feature gate |
+
+#### E. 实现期验证过的三条工程纪律（写进流程，不靠记性）
+
+1. **任务粒度必须匹配单个执行者的上下文预算**：跨 6 文件 / 20+ 处的改造必须拆成"每步可独立编译"的多步。本项目有 4 个任务因粒度过大而接力 3–4 次。
+2. **任务契约的 `inScope` 必须覆盖全部产物**：目录化拆分（`net.rs → net/`、`cas.rs → content/`、`session.rs → session/`）会把产物放到原声明之外，导致完成时被判 `undeclared`。派单前用符号 grep（如 `grep -rn 'fn outbound_share_allowed' cb_core/src`）校准真实位置。
+3. **"完成"必须包含编译验证**：`rustfmt --check` 不能替代 `cargo check`。曾有一次交付"格式全绿但编译不过"，由后续任务兜底才发现；`t33` 的最终验收证据来自 `t19` 的 `cargo check --workspace --all-targets`。
+
+### 4.11.7 加固轮：修掉"门禁看不见"的五类洞
+
+> §4.11.4 的门禁能抓的是**结构**（分层、行长、能力唯一出处、spawn 归属）。本节记录另一类问题：**门禁结构上看不见、但会真实咬人**的五处，以及修它们的方式。核心原则不变——**改 API 形状优先于加守卫，外部工具优先于改代码，门禁驱动优先于一次性大改**。
+
+#### A. 单写者不再是"无超时的全局串行点"
+
+- **问题**：`cb-store` 命令面原为 `blocking_send` + `blocking_recv`，**无任何 deadline**；全仓 54 处 `run_write`，任一闭包卡住 → 256 深队列填满 → 所有写者无限阻塞（FFI 同步命令会冻住外壳）。
+- **做法**：`planes/store/port.rs` 引入 **三类过载策略**（参照 actor 框架的 Block / TryBusy / Drop 与 SQLite 的 `busy_timeout` + 单写者队列）：
+  | 类别 | 发送 | 满/超时 | 典型调用 |
+  |---|---|---|---|
+  | 可靠写 | 有界等容量 | `Timeout`（`QUERY_TIMEOUT`，可重试） | ingest 落库、policy、删除 |
+  | 可重试/观察 | `try_send` | `Busy`（`STORE_BUSY`，可重试） | reconcile、列表、health |
+  | 可丢/维护 | 满即丢 + 计数 | — | 幂等对账（下一轮重做） |
+- `run_write` **签名不变**（54 处调用点零改动），deadline 常量放 `runtime/budget.rs`（`CB_STORE_CALL_DEADLINE_MS`，0 = 排障无界）。
+- **注意**：tokio 的 `Sender::blocking_send` **没有超时入口**，故可靠写用有界 `try_send` 等待实现；`blocking_send` 仅留给 Shutdown/排障（理由写在 `port.rs` 模块文档）。
+
+#### B. init 失败不再泄漏执行体线程
+
+- **问题**：`Core::init` 在 log-writer / store 线程已启动后 `panic!`，panic 被 FFI `catch_unwind` 接住，**但线程仍活着**；用户修好权限重试会再泄漏一轮。
+- **做法**：`Core::try_init -> Result<Core, InitError>`，每成功一步登记一个回滚动作，失败时**逆序执行**——**直接复用 §4.4.9 的 `ShutdownAction` 引擎**（抽出 `run_one` / 新增 `run_rollback`），一套机制两个用途。`cb_init` 失败映射为既有 `INTERNAL_ERROR`（`message` 含失败步骤与回滚摘要），**不新增错误码**。
+- 测试（此前 0 覆盖）：不可写 `data_dir` → `Err` 而非 panic；连续失败 3 次后第 4 次成功且 `remove_dir_all` 可用（Windows 上证明无残留句柄）；失败后事件泵不再回调。
+
+#### C. async/阻塞边界从"约定"变成"门禁"
+
+- **问题**：`run_write` 是阻塞 API，在 async 任务里调用**不会报错**，只是静默阻塞一个 tokio worker。类型令牌方案（`BlockingCtx`）被判定为过度设计（54 处签名全改）。
+- **做法**：①**改 API 形状**——`run_write_async`（`send().await` + `timeout`，与阻塞版共用一份 deadline 预算），6 处真实 async 调用点迁移；②**G11 启发式门禁**——扫 `src` 的 `async fn` 直接函数体，命中 `run_write(` / `run_write_retryable(` / `run_write_droppable(` / `call_blocking(` / `blocking_send(` 即红；注释明确"文本启发式，不是类型证明"；豁免须带 reason + owner，且**登记未命中也失败**（防豁免腐烂）。注入验证：把 `sync_pending_entry` 改回同步 `run_write` → G11 红，恢复后绿。
+- **后续**：`cargo-perf`（内置 `async-block-in-async` 规则、认语法树）可在 CI 允许安装第三方子命令时替换/并行 G11。
+
+#### D. 主链路第一次有了端到端证据
+
+- **问题**：整轮重构后，"A 复制 → B 出现"**从未被自动化验证**；所有证据是结构正确与单元正确。
+- **做法**：`cb_core/tests/two_peer_sync.rs` —— 两个 `TestCore` + `FakeTransport::connect_pair`，**控制面字节走生产编解码器** `CBFrameCodec`（不是 JSON 假帧）。覆盖：双向同步、同帧重放幂等、`PEER_OFFLINE` → 断线期 `Disconnected` → 重连重传、半帧重组。
+- `cb_core/tests/transfer_state_model.rs` + `transfer/tests/state_model.rs`：7×7 全矩阵（12 允许 / 37 拒绝）、6 线程撞车只一条生效、7^4=2401 序列 walk。
+- **已知接缝**：`Core::__test_transfer_finish` 恒按 `Planned` 登记，故 `committed` 在该钩子上不可达（§4.4.10 只允许 `Finalizing → Committed`）；成功路径由单元层满覆盖，并用 `committed_cannot_win_through_the_public_hook` 把边界钉住。**不给钩子加"跳过状态机"的捷径**。
+
+#### E. `Inner` 的耦合从"无人管"变成"门禁管"
+
+- **问题**：`api/mod.rs` 从 3050 行拆到 379 行，但 `Inner` 仍是 **23 个 `pub(crate)` 字段**、**143 处**字段直访——文件拆了，耦合没拆。
+- **做法（顺序不可颠倒）**：①**字段全部私有**（`pub struct Inner` 体内 `pub(crate)` 归零），143 处直访改为 **19 个窄访问器**；**8 个零外部访问的字段私有且不给访问器**（"没有全字段 getter"的硬证据）；②**门禁**：能力白名单扩到 **`api/**`**，用 **能力组集合**（不是计数——计数会被"删 store 换 net"绕过）做 freeze 基线（只许收紧），未登记文件从 **0 组**起算；`impl Inner` 只许出现在 `inner.rs` + `diagnostics.rs`（否则"把方法搬出去"是暗道）；`InnerInit` 组装 DTO 只许在 `inner.rs` + `lifecycle.rs`；字段数基线 23（只减不增）。③注入实验：`queries.rs` 多碰一组 → 红；`maintenance.rs` 碰 `net` → 红。
+- **本轮不拆**：`api/mod.rs`(7 组) / `ingest.rs`(6) / `commands.rs`(6) / `queries.rs`(5) —— 已作为下一轮候选写入白名单注释。
+
+#### F. 本轮后的门禁总数与仍存的已知项
+
+- **架构断言：19 → 23**（新增 G11 async/阻塞启发式、能力白名单、`impl Inner` 位置、`InnerInit` 位置等）。
+- **已闭环项**（本轮收尾时补掉）：
+  1. ~~FFI 的 `after_seq` 未接线（非 0 返回 `PROTOCOL_MISMATCH`）~~ **已闭环**：`cb_list_history` / `cb_list_peers` 直接走 `Core::list_history_page` / `list_peers_page`；`reject_after_seq` 占位删除。
+  2. ~~`health` 的 `queues.store_cmd` / `dropped.store` 投影延后~~ **已闭环**：`Inner::health()` 现填 `Some(store.queue_depth())` 与 `dropped_commands()`（真执行体 + 生产容量 256 的满队列测试断言 `dropped.store > 0`、排空后 `store_cmd == 0` 而非 null）。
+  3. ~~历史页只能看最新一页（`after_seq` 只能向前）~~ **已闭环**：改为**双向 keyset**（`before_seq`/`prev_seq`），见 §4.5.6「双游标契约」；外壳 3 条分页 MSTest 覆盖连续翻页无重复。
+
+- 仍存的已知项（都不影响当前行为，但需后续批次处理）：
+  1. **8 处** async fn 仍在 `spawn_blocking` 内调具名阻塞命令（`tofu_pin` / `get_peer_rule` / `get_item_mime` / `mark_cache_missing`）与只读池查询——彻底消除需给这些命令补 `_async`（不在 G11 needle 集内）。
+  2. `cargo-perf` 未接入 CI（需允许网络安装）。
+  3. `Inner` 仍有 `test_transfer_registry` 一个测试专用字段（不可 `cfg(test)`，因集成测试经公开钩子访问；已私有+具名方法）。
+  4. `cb_list_history` 的过滤字段（`kind` / `device_id` / `from_ms` / `to_ms`）头文件已声明但 **FFI 尚未实现**（A1 之前即如此，非本轮引入）。
+
+### 4.11.8 性能基线与两处优化（v6 实测）
+
+> 全部数据来自 `--release` 探针，**同一机器、同一会话、交错 A/B**。判据优先 **p50**——`mean` 会被离群值带偏（本会话见过单次 217ms）。
+
+#### A. 基线（优化前）
+
+| 场景 | n | p50 | p95 | p99 |
+|---|---:|---:|---:|---:|
+| `Core::init`（空目录，网络关） | 3 | 50.8 ms | 64.7 | 64.7 |
+| `list_history_metas_paged` limit=100 @100 行（内部探针，非 FFI 路径） | 100 | 267 µs | 346 | 371 |
+| `list_history_metas_paged` limit=100 @**1000 行** | 100 | 286 µs | 376 | 416 |
+| **`list_history_page` @100 行（FFI 实际走的路径）** | 100 | **890 µs** | — | — |
+| **`list_history_page` @1000 行** | 100 | **858 µs** | — | — |
+| **ingest 文本 120 B**（用户可见路径） | 200 | **3.01 ms** | 3.62 | 4.12 |
+| ingest 文本 64 KiB | 50 | 4.56 ms | 16.1 | 34.0 |
+| `run_gc`（1000 行 / 288 blob） | 50 | 1000 µs | 1051 | 1114 |
+| CAS 写 1 MiB（含 sha256） | 10 | 1.93 ms | 2.20 | 2.20 |
+| CAS 读 1 MiB | 10 | 4.45 ms | 6.58 | 6.58 |
+| 空闲 CPU（网络关 / 网络开，5s 窗口） | — | **0.94 % / 1.56 % 单核** | | |
+| 磁盘占用（1000 条 + blobs + WAL） | — | 37.7 MiB | | |
+
+> **注意两个方法别混**：`list_history_metas_paged` 一直是单条 JOIN；**N+1 在 `list_history_page`**（FFI 与外壳实际走的那个）。早期探针只测了前者，所以"从 100 行到 1000 行只涨 7%"的结论只对前者成立——后者的页成本原本**随账号总行数线性上涨**（见优化 3）。
+
+#### B. 优化 1：`AfterIngest` GC 按时间节流
+
+- **问题**：`run_gc("AfterIngest")` 每次 ingest 都跑（实测 1000µs），占小文本复制路径 ~31%。节流状态放 `CoreRuntime`（**不是** `Inner`——H5 字段基线 23 锁死），`compare_exchange_weak` 抢窗口保证并发下只有一个线程跑 GC。
+- **常量**：`GC_AFTER_INGEST_MIN_INTERVAL_MS`（默认 1000，`CB_GC_AFTER_INGEST_MIN_INTERVAL_MS` 覆盖，**0 = 旧行为**）。
+- **不受节流**：`cb_run_gc("Manual"/"CacheLimit"/"HistoryLimit")` 与维护 tick。
+- **效果**：120 B p50 **3.01 → 2.01 ms**；分阶段探针里 `gc` 段全程 ≈0。
+
+#### C. 优化 2：`apply` 合并两次 store 写往返
+
+- **问题**：`apply` 占 ingest 97%，其中 `apply·db ≈ 987µs` 是**两次**单写者往返。
+- **做法**：`insert_meta_and_history_with_cache` —— 同一事务：cache 行 `INSERT OR IGNORE` → items → history → 变更日志（§4.11.7 A）→ 读旧 `present` → 结算 cache 行。present/durable 与 touch 的 SQL 抽成单一出处，避免 SET 语义漂移。
+- **效果（交错 A/B，各 4 轮，逐轮 after 全优）**：120 B `apply·db` **952 → 641 µs（−33%）**、64 KiB **1073 → 620 µs（−42%）**；total p50 2142 → 1974、2371 → **1926 µs**。
+
+#### D. 优化 3：`list_history_page` 去 N+1 + 计划提示
+
+- **问题**：`assemble_history_page` 每行调一次 `query_item_meta_by_id`（limit=100 → 100 次子查询）。
+- **做法**：三条方向各一条 JOIN 带回整页 `ItemMeta`——`history` **LEFT JOIN** `items`/`content_cache`；增量方向 `history_changes` LEFT JOIN `history` 再 LEFT JOIN 两者。`LEFT JOIN` 是**必须**的：历史行还在、item 已被硬删时 meta 列为 NULL（归入 `deleted`），`INNER JOIN` 会**静默少一行**。
+- **另一个隐藏成本**：不加 `NOT INDEXED` 时 SQLite 选 `idx_history_account_sort(account_uid)` + `USE TEMP B-TREE FOR ORDER BY`，**先 JOIN 出该账号全部历史行再排序再 LIMIT** → 页成本随总行数线性上涨。加提示后计划变成 `history_id` 主键倒序范围扫描，账号过滤在 JOIN 前生效，只访问本页 101 行。
+- **效果（交错 A/B，各 4 轮，p50 中位数）**：
+
+| 方向 | @100 行 | @1000 行 |
+|---|---|---|
+| 首拉 | 888 → **298 µs（3.0×）** | 858 → **201 µs（4.3×）** |
+| 浏览（`before_seq`） | 890 → **279 µs（3.2×）** | 864 → **201 µs（4.3×）** |
+| 增量（`after_seq`） | 883 → **270 µs（3.3×）** | 789 → **217 µs（3.6×）** |
+
+**关键点**：@1000 行比 @100 行**还快**，说明页成本已经与账号总行数解耦——这才是这条改动的真正价值，不只是"少 100 次子查询"。
+
+#### E. 尾延迟归因（结论：不是我们的代码路径）
+
+分阶段探针（`dispatch_wait / plan / apply(db,cas) / gc / emit`）证明：
+
+- 串行路径 `dispatch_wait` p99 ≤ **62 µs** → **CPU 槽位排队不是根因**；
+- 尾部样本最大段几乎全是 `apply·db`（`cb-store` 写线程往返），但同一时刻队列中 job 的 `dispatch_wait` 也同步涨到同量级 → **同一次停顿被记到两段**，说明是**整进程偶发停顿**（写回 / AV / 调度），不是某段代码慢；
+- `CB_FSYNC_POLICY=never` 对照：各段 p50 与尾巴幅度**无变化** → **与 fsync 无关**；
+- burst 并发（8×25 抢 4 槽）：`dispatch_wait` 升到 ~50%，p50 放大 2.6× → 槽位是**放大器**而非根因。
+
+**结构性解法已落地**：`cb_ingest_local_copy` 从同步桥改为**投递式**（§4.8.7 原本的承诺），调用线程不再吃这段停顿——现在契约、Core、外壳三方一致，同时修掉外壳 `IngestAck.RequestId` 恒 null 的 bug。
+
+#### F. 已裁决不做的项（防重新提议）
+
+| 候选 | 裁决 | 理由 |
+|---|---|---|
+| 去掉 CAS 写后 `blob_exists` 复核 | **否** | 省一次 stat（~5%），丢 AV 隔离护栏 |
+| 小文本免 tmp+rename | **否** | 破坏原子写；剪贴板最容易被并发读 |
+| CAS 塞进单写者闭包以保持失败顺序 | **否** | 文件 IO 占单写者，违反 §4.4.2；孤儿 blob 有两条兜底且内容寻址可复用 |
+| 降 fsync 阈值 | **否** | 实测收益 ≈0（见 D）；且不改变 64 KiB 路径 |
+| 小文本内联进 DB（省 ~50%） | **待专门设计** | 动「内容统一住 CAS」不变量（去重/GC/导出/对端拉取/备份均依赖） |
+
+**测量方法学**（防止再犯）：按常规"改前 N 轮 / 改后 N 轮"测会得出误导结论（会话中期有 ±8% 漂移）；正确做法是保存两份 release 二进制、**同会话交错 A/B**、逐轮对比取中位数。已固化进 `api/ingest/tests.rs` 模块注释。
+

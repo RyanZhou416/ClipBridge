@@ -215,6 +215,68 @@ public class CredentialStoreTests
     }
 
     [TestMethod]
+    public async Task SaveAsync_DefersDpapiAndFileWorkToBackgroundScheduler()
+    {
+        // WinUI 的 UI 线程不能同步执行 DPAPI/文件 IO。把调度器换成“只排队、不执行”的实现后，
+        // SaveAsync 必须立即返回未完成的 Task，且在队列被 drain 之前不产生任何落盘副作用。
+        var scheduler = new ManualTaskScheduler();
+        var store = new DpapiFileCredentialStore(_dataRoot, scheduler);
+
+        var saveTask = store.SaveAsync(Username, Password);
+
+        Assert.IsFalse(saveTask.IsCompleted, "SaveAsync must not run DPAPI/file work inline on the caller thread.");
+        Assert.IsFalse(File.Exists(store.FilePath), "credential file must not exist before the background work runs.");
+
+        scheduler.RunAll();
+        await saveTask;
+
+        Assert.IsTrue(File.Exists(store.FilePath));
+        Assert.AreEqual(1, Directory.GetFiles(_dataRoot).Length);
+    }
+
+    [TestMethod]
+    public async Task ReadAsync_DefersDiskReadAndDpapiDecryptToBackgroundScheduler()
+    {
+        var store = new DpapiFileCredentialStore(_dataRoot);
+        await store.SaveAsync(Username, Password);
+
+        var scheduler = new ManualTaskScheduler();
+        var deferredStore = new DpapiFileCredentialStore(_dataRoot, scheduler);
+
+        var readTask = deferredStore.ReadAsync();
+
+        Assert.IsFalse(readTask.IsCompleted, "ReadAsync must not decrypt on the caller thread.");
+
+        scheduler.RunAll();
+        var result = await readTask;
+
+        Assert.IsTrue(result.Found);
+        Assert.IsTrue(result.PasswordAvailable);
+        Assert.AreEqual(Username, result.Username);
+        Assert.AreEqual(Password, result.Password);
+    }
+
+    [TestMethod]
+    public async Task ClearAsync_DefersFileDeleteToBackgroundScheduler()
+    {
+        var store = new DpapiFileCredentialStore(_dataRoot);
+        await store.SaveAsync(Username, Password);
+
+        var scheduler = new ManualTaskScheduler();
+        var deferredStore = new DpapiFileCredentialStore(_dataRoot, scheduler);
+
+        var clearTask = deferredStore.ClearAsync();
+
+        Assert.IsFalse(clearTask.IsCompleted, "ClearAsync must not delete on the caller thread.");
+        Assert.IsTrue(File.Exists(store.FilePath), "credential file must still exist before the background work runs.");
+
+        scheduler.RunAll();
+        await clearTask;
+
+        Assert.IsFalse(File.Exists(store.FilePath));
+    }
+
+    [TestMethod]
     public async Task Save_WhenDataRootIsNotWritable_Throws()
     {
         // 让 dataRoot 的父路径是一个普通文件：创建目录/写文件必然失败，
@@ -251,6 +313,48 @@ public class CredentialStoreTests
 
         var decrypted = DpapiProtector.Unprotect(ciphertext, entropy);
         CollectionAssert.AreEqual(plaintext, decrypted);
+    }
+
+    /// <summary>
+    /// 只收集任务、由测试显式执行一次的调度器：用来证明生产代码把同步工作
+    /// 交给后台调度器（TaskScheduler.Default → 线程池），而不是在调用线程内联执行。
+    /// </summary>
+    private sealed class ManualTaskScheduler : TaskScheduler
+    {
+        private readonly List<Task> _queued = new();
+
+        protected override void QueueTask(Task task)
+        {
+            lock (_queued)
+            {
+                _queued.Add(task);
+            }
+        }
+
+        protected override bool TryExecuteTaskInline(Task task, bool taskWasPreviouslyQueued) => false;
+
+        protected override IEnumerable<Task>? GetScheduledTasks()
+        {
+            lock (_queued)
+            {
+                return _queued.ToArray();
+            }
+        }
+
+        public void RunAll()
+        {
+            Task[] pending;
+            lock (_queued)
+            {
+                pending = _queued.ToArray();
+                _queued.Clear();
+            }
+
+            foreach (var task in pending)
+            {
+                TryExecuteTask(task);
+            }
+        }
     }
 
     private static void AssertDoesNotContainPlaintext(byte[] haystack, string plaintext)

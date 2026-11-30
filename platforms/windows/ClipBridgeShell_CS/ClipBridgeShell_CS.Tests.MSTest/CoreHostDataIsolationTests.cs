@@ -143,7 +143,7 @@ public class CoreHostDataIsolationTests
     }
 
     [TestMethod]
-    public void StashLogs_WriteAndClearOnlyTheInjectedRoot()
+    public async Task StashLogs_WriteAndClearOnlyTheInjectedRoot()
     {
         using var first = new TestDataDirectory("StashLogIsolation.first");
         using var second = new TestDataDirectory("StashLogIsolation.second");
@@ -154,6 +154,7 @@ public class CoreHostDataIsolationTests
 
         firstLogs.WriteLog(new LogEntry { Id = 1, TsUtc = 1, Message = "first synthetic log" });
         secondLogs.WriteLog(new LogEntry { Id = 2, TsUtc = 2, Message = "second synthetic log" });
+        await Task.WhenAll(firstLogs.FlushAsync(), secondLogs.FlushAsync());
         var firstPath = first.PathUnderRoot("logs", "stash.log");
         var secondPath = second.PathUnderRoot("logs", "stash.log");
         Assert.IsTrue(File.Exists(firstPath), "stash log must use the first injected root");
