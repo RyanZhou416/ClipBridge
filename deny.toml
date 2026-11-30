@@ -29,13 +29,23 @@ ignore = [
     #   - `cargo update -p curve25519-dalek` 已无更高兼容版本（可达范围内最高即 4.1.3）。
     # 即：**当前不存在可用的修复版本**，这不是配置问题。
     #
-    # 为什么受影响路径在本配置下不可达：
-    #   该缺陷位于 AVX-512 后端。本仓库没有任何 `target-cpu` / `target-feature` /
-    #   RUSTFLAGS 启用 avx512（可搜索 .cargo、Cargo.toml、CI 脚本验证），
-    #   构建使用默认 x86_64 基线，AVX-512 后端不会被编译进产物。
+    # 为什么受影响路径在本配置下不可达（依据：公告的版本分档表 + 官方 workaround）：
+    #   公告对 4.0.0–4.1.3 一档的启用条件写得很明确：**必须用 nightly 编译**，
+    #   且运行它的 CPU 要有 avx512ifma/avx512vl（运行时后端选择）。
+    #   而本仓库 rust-toolchain.toml 把工具链钉死在 **stable 1.99.1**（profile=minimal，
+    #   无 RUSTC_BOOTSTRAP、无 #![feature(...)]），CI 通过 rustup 读该文件。
+    #   ⇒ nightly-only 的 AVX-512 后端根本不会被编译进来。
+    #   公告给出的 workaround 原文包含 “or compile on stable”——我们正是这一条。
+    #   附：完整公告还要求手工设 target-cpu/target-feature 类开关，本仓库同样没有任何设置。
+    #
+    # 影响面（若真的可达，仅作参考）：该缺陷是**密码学正确性**问题而非内存安全——
+    #   对攻击者选定的 Edwards/Ristretto 点做标量乘会得到错误结果；x25519 的 x-only
+    #   乘法不受影响，ed25519 表现为“合法签名被判为无效”。在 OPAQUE 路径上表现为
+    #   认证失败（fail-closed），不是密钥泄露。
     #
     # 约束（必须在以下任一条件出现时重新评估，否则本豁免立刻失效）：
-    #   1) 任何构建开始启用 AVX-512（如 `-C target-cpu=native` 于 AVX-512 机器、或 CI 加 target-feature）；
+    #   1) 工具链改为 nightly（或出现 RUSTC_BOOTSTRAP / feature gate），
+    #      或任何构建开始启用 AVX-512（-C target-cpu=native 于 AVX-512 机器、target_feature 等）；
     #   2) curve25519-dalek ≥5.1.0 发布且 opaque-ke 依赖其 5.x；
     #   3) 按 docs/adr/001-auth-opaque-removal.md 移除 opaque-ke 依赖。
     "RUSTSEC-2026-0620",
