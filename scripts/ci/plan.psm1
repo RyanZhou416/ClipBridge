@@ -605,11 +605,16 @@ function Get-MarkdownLinkTargets {
         if ($line -match '^\s*(```|~~~)') { $inFence = -not $inFence; continue }
         if ($inFence) { continue }
 
-        foreach ($match in [regex]::Matches($line, '!?\[[^\]]*\]\(\s*(?:<([^>]+)>|([^)\s]+))\s*(?:"[^"]*")?\s*\)')) {
+        # CommonMark：行内代码跨度（`...`）与围栏代码块一样不会渲染成链接。
+        # 文档里描述链接写法时（例如「约束句后紧跟 `[来源](链接)`」）必须跳过，
+        # 否则会把示例文字当成真实目标去解析，报出并不存在的路径。
+        $probe = [regex]::Replace($line, '`[^`]*`', '')
+
+        foreach ($match in [regex]::Matches($probe, '!?\[[^\]]*\]\(\s*(?:<([^>]+)>|([^)\s]+))\s*(?:"[^"]*")?\s*\)')) {
             $target = if ($match.Groups[1].Success) { $match.Groups[1].Value } else { $match.Groups[2].Value }
             $targets.Add([pscustomobject]@{ Target = $target.Trim(); Line = $lineNo })
         }
-        if ($line -match '^\s*\[[^\]]+\]:\s*(\S+)') {
+        if ($probe -match '^\s*\[[^\]]+\]:\s*(\S+)') {
             $targets.Add([pscustomobject]@{ Target = $Matches[1].Trim(); Line = $lineNo })
         }
     }
