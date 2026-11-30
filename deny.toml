@@ -19,6 +19,26 @@ ignore = [
     # 约束：若将来把 cipher suite 换成 NIST 曲线，必须重新评估此豁免（crypto.rs 有同样的注释）。
     # 真正的解法在上游：opaque-ke 迁到 RustCrypto 0.11 一代（crypto-bigint ≥0.7.6）后即可删除本条。
     "RUSTSEC-2026-0387",
+
+    # RUSTSEC-2026-0620：curve25519-dalek 4.1.3 的 **AVX-512 后端**标量乘法算术缺陷。
+    # 引入链：opaque-ke 4.0.1（非可选）→ curve25519-dalek 4.1.3。
+    #
+    # 为什么现在无法升级（已核实，非偷懒）：
+    #   - 公告建议 "Upgrade to >=5.1.0"，但 crates.io 上最新为 5.0.0、5.1.0 尚未发布；
+    #   - opaque-ke 4.0.1 的依赖声明是 `curve25519-dalek = "4"`，结构性无法使用 5.x；
+    #   - `cargo update -p curve25519-dalek` 已无更高兼容版本（可达范围内最高即 4.1.3）。
+    # 即：**当前不存在可用的修复版本**，这不是配置问题。
+    #
+    # 为什么受影响路径在本配置下不可达：
+    #   该缺陷位于 AVX-512 后端。本仓库没有任何 `target-cpu` / `target-feature` /
+    #   RUSTFLAGS 启用 avx512（可搜索 .cargo、Cargo.toml、CI 脚本验证），
+    #   构建使用默认 x86_64 基线，AVX-512 后端不会被编译进产物。
+    #
+    # 约束（必须在以下任一条件出现时重新评估，否则本豁免立刻失效）：
+    #   1) 任何构建开始启用 AVX-512（如 `-C target-cpu=native` 于 AVX-512 机器、或 CI 加 target-feature）；
+    #   2) curve25519-dalek ≥5.1.0 发布且 opaque-ke 依赖其 5.x；
+    #   3) 按 docs/adr/001-auth-opaque-removal.md 移除 opaque-ke 依赖。
+    "RUSTSEC-2026-0620",
 ]
 
 # ---- License checking ----
