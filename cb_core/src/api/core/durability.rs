@@ -259,7 +259,7 @@ async fn durability_worker(
 				// （只 PASSIVE 不会复位，见 `checkpoint_wal_threshold`）。
 				if let Some(maintainer) = &wal_checkpointers.core {
 					let wal_bytes = maintainer.wal_size_bytes();
-					if wal_bytes >= CORE_WAL_BACKLOG_THRESHOLD_BYTES {
+					if wal_bytes > CORE_WAL_BACKLOG_THRESHOLD_BYTES {
 						checkpoint_wal_threshold(
 							Arc::clone(maintainer),
 							"core.db",
@@ -276,7 +276,7 @@ async fn durability_worker(
 				// logs.db：写入频率高但每行很小，用 8 MiB 阈值保持 -wal 很小。
 				if let Some(maintainer) = &wal_checkpointers.logs {
 					let wal_bytes = maintainer.wal_size_bytes();
-					if wal_bytes >= LOGS_WAL_BACKLOG_THRESHOLD_BYTES {
+					if wal_bytes > LOGS_WAL_BACKLOG_THRESHOLD_BYTES {
 						checkpoint_wal_threshold(
 							Arc::clone(maintainer),
 							"logs.db",

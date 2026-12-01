@@ -326,6 +326,13 @@ fn init_pragmas_are_applied() {
 		.unwrap();
 	assert_eq!(journal_size_limit, 8_388_608);
 
+	// 回归：WAL 积压阈值必须严格大于 journal_size_limit，避免 RESTART 后
+	// 文件停在阈值上导致逐秒复位（日志自持回路）。
+	assert!(
+		crate::api::core::maintenance::CORE_WAL_BACKLOG_THRESHOLD_BYTES > journal_size_limit as u64,
+		"core WAL backlog threshold must stay above journal_size_limit"
+	);
+
 	let temp_store: i64 = store
 		.conn
 		.pragma_query_value(None, "temp_store", |r| r.get(0))

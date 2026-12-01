@@ -23,10 +23,15 @@ pub(crate) const GC_CAS_ACCOUNT_TRIGGER_DIVISOR: i64 = 10;
 pub(super) const DURABILITY_SWEEP_BATCH: i64 = 64;
 
 /// P5：`core.db` 的 -wal 超过该值时触发「PASSIVE 回填 + RESTART 复位」。
-pub(super) const CORE_WAL_BACKLOG_THRESHOLD_BYTES: u64 = 32 * 1024 * 1024;
+pub(crate) const CORE_WAL_BACKLOG_THRESHOLD_BYTES: u64 = 32 * 1024 * 1024;
 
 /// P5：`logs.db` 写入频率高、单次很小，用更低的阈值保持 -wal 很小。
-pub(super) const LOGS_WAL_BACKLOG_THRESHOLD_BYTES: u64 = 8 * 1024 * 1024;
+///
+/// **必须严格大于 `journal_size_limit`（8 MiB）**：RESTART 后的下一次提交只会把
+/// `-wal` 截回 `journal_size_limit`，若阈值等于它，`wal_bytes >= threshold` 会
+/// 恒成立，维护线程就会每秒复位一次，并且每次复位都写一条 info 日志——那条日志
+/// 本身又写入 logs.db/WAL，形成自持回路（历史 bug：阈值曾是 8 MiB）。
+pub(crate) const LOGS_WAL_BACKLOG_THRESHOLD_BYTES: u64 = 16 * 1024 * 1024;
 
 /// P5：阈值 RESTART 允许在“持有 WAL 写锁”期间回填的最大剩余帧数（约 4 MiB）。
 ///
@@ -41,7 +46,7 @@ const WAL_RESTART_MAX_REMAINING_FRAMES: i64 = 1024;
 /// 完全由这里负责：
 /// - 维护线程每 [`WAL_CHECKPOINT_TICK`] 检查一次 `-wal` 大小；
 /// - 低于阈值时每 [`WAL_CHECKPOINT_INTERVAL`] 做一次 `PASSIVE`（不阻塞写者）；
-/// - 超过阈值（core 32 MiB / logs 8 MiB）时改为每 1 s 一次
+/// - 超过阈值（core 32 MiB / logs 16 MiB，均严格大于各自的 `journal_size_limit`）时改为每 1 s 一次
 ///   「PASSIVE + RESTART」：PASSIVE 先回填，RESTART 再复位 WAL 头，让下一次
 ///   提交把 `-wal` 截回 `journal_size_limit`（≈8 MiB）。只做 PASSIVE 时
 ///   SQLite 不会复位/截断 WAL 文件，`-wal` 会随写入无限增长——这是实测结论，
@@ -259,6 +264,12 @@ pub(super) async fn checkpoint_wal_threshold(
 						"{label} WAL 阈值复位未完成（读者/写者仍持有快照），下一个节拍重试"
 					)),
 				);
+			} else if outcome.wal_bytes_after >= threshold_bytes {
+				// 防御：正常配置下 RESTART 后的下一次提交会把 -wal 截到
+				// journal_size_limit（< 阈值）。如果这里仍不低于阈值，说明阈值与
+				// journal_size_limit 的关系被破坏；此时绝不逐秒写 info（那条日志会
+				// 继续写入 WAL，把复位变成自持回路），只留 debug 线索。
+				log_sink.log_debug("Store", &format!("{detail}: still >= threshold"), None);
 			} else {
 				log_sink.log_info(
 					"Store",
