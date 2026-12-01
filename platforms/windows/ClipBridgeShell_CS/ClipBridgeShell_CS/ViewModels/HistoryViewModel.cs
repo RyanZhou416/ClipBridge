@@ -19,6 +19,10 @@ public partial class HistoryViewModel : ObservableRecipient, IDisposable
     private readonly IClipboardService _clipboardService;
     private readonly MainViewModel _mainViewModel;
     private bool _disposed;
+    // 历史筛选的在途合并：一次首屏加载未完成时只保留最新条件（见 ApplyFilters）。
+    private bool _filterRefreshInFlight;
+    private HistoryFilter? _pendingFilter;
+    private int _filterWatchdogToken;
 
     public IAsyncRelayCommand<ItemMetaPayload> CopyCommand
     {
@@ -107,6 +111,7 @@ public partial class HistoryViewModel : ObservableRecipient, IDisposable
         DeleteItemCommand = new AsyncRelayCommand<ItemMetaPayload>(DeleteItemAsync);
         GlobalDeleteItemCommand = new AsyncRelayCommand<ItemMetaPayload>(GlobalDeleteItemAsync);
         Source = new HistoryIncrementalCollection(_coreService);
+        Source.FirstPageLoaded += OnFirstPageLoaded;
         FilterText = string.Empty;
 
         _historyStore.Items.CollectionChanged += OnHistoryStoreItemsChanged;
@@ -274,8 +279,57 @@ public partial class HistoryViewModel : ObservableRecipient, IDisposable
             Kind = SelectedKind
         };
 
-        // 调用集合的刷新方法，这会清空列表并重新触发第一页的加载
+        // 在途合并：一次刷新尚未完成时只保留最新条件，避免每敲一个字符都 Clear+重查。
+        // 旧筛选的在途结果会由集合的过滤代次丢弃，不会插入新列表。
+        if (_filterRefreshInFlight)
+        {
+            _pendingFilter = filter;
+            return;
+        }
+
+        StartFilterRefresh(filter);
+    }
+
+    private void StartFilterRefresh(HistoryFilter filter)
+    {
+        _filterRefreshInFlight = true;
+        _pendingFilter = null;
         Source.Refresh(filter);
+        WatchFilterRefresh();
+    }
+
+    private void OnFirstPageLoaded(object? sender, EventArgs e)
+    {
+        var dispatcher = App.MainWindow?.DispatcherQueue;
+        if (dispatcher is not null && !dispatcher.HasThreadAccess)
+        {
+            dispatcher.TryEnqueue(() => OnFirstPageLoaded(sender, e));
+            return;
+        }
+
+        if (_disposed || !_filterRefreshInFlight) return;
+        _filterRefreshInFlight = false;
+
+        if (_pendingFilter is { } pending)
+        {
+            StartFilterRefresh(pending);
+        }
+    }
+
+    /// <summary>
+    /// 兜底：列表不可见/核心不可用时首屏可能永远不会加载，2 s 后释放“在途”并把积压的最新条件补上。
+    /// </summary>
+    private async void WatchFilterRefresh()
+    {
+        var token = ++_filterWatchdogToken;
+        await Task.Delay(TimeSpan.FromSeconds(2));
+        if (_disposed || token != _filterWatchdogToken || !_filterRefreshInFlight) return;
+
+        _filterRefreshInFlight = false;
+        if (_pendingFilter is { } pending)
+        {
+            StartFilterRefresh(pending);
+        }
     }
 
     /// <summary>

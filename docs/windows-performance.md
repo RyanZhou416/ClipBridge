@@ -37,6 +37,7 @@
 - **首页 hero 默认背景图按 1280 宽解码。** 原来 XAML `Image.Source` 绕过 `DecodePixelWidth`，首次加载按 3840×2160 全尺寸解码；现在与用户自定义图共用 1280 常量。配对/同口径对比私有字节约 **−9 MB**。
 - **日志页实例常驻 + 会话内复用 WebView2**（[ADR-010](adr/010-windows-logs-page-residency.md)）：`NavigationCacheMode = Required`；离开页面只 `SuspendTracking()`（停轮询/合并窗口、作废在途），返回 `ResumeTrackingAsync()` 补一次增量。再次进入 **≈40 ms**（原 422–751 ms），首次打开不变；挂起期间零 Core 查询（新增 MSTest）。另有 `EnableLogsPage` 设置（关闭后隐藏导航项、拒绝导航并释放 WebView2）与 5 分钟空闲回收（页面/VM 保留，返回时按需重建）。
 - **core：修掉 logs.db WAL 复位回路**（见 §3-E）。`logs.db` 的积压阈值从 8 MiB 提到 16 MiB（必须严格大于 `journal_size_limit`）、触发条件改严格 `>`、复位后仍不达标时不再逐秒写 info；新增两条不变量测试。
+- **历史页搜索合并**：`HistoryViewModel.ApplyFilters` 改为“在途只保留最新条件”——一次首屏加载未完成时不再逐键 `Clear`+重查，完成后再补最新条件一次；`HistoryIncrementalCollection` 增加过滤代次，旧条件的在途结果直接丢弃（不会把旧筛选插进新列表），并新增 `FirstPageLoaded` 事件作为合并完成信号；2 s 看门狗防止列表不可见时永远卡在“在途”。新增 MSTest：在途查询 + 再次 Refresh → 旧页丢弃、只通知一次首屏完成。
 - 验证：`scripts/ci/windows.ps1 -OutDir dist/ci/perf-batch1` 通过（240 项 MSTest、0 失败、`dotnet format --verify-no-changes` 全绿）；本轮日志页常驻与 WAL 修复另跑一次全量验证（见提交说明）。
 - 效果：托盘后台 120 s 平均 CPU **0.98% → 0.48%（单核）**；可见空闲的 `ui_cpu_ms_per_frame` 旧 0.307 → 新 0.263（配对 3 对）；首页 idle 帧 p99 8.6 → 7.3 ms（单轮）。
 
@@ -113,7 +114,8 @@
 | — | ~~视差改合成层~~（**已评估，不可用**） | 合成层能省 −1.3 ms/帧，但命中测试不跟随 → 卡片点击错位 | 只剩视觉方案：缩小被变换子树（需产品决策） |
 | P2 | **亚克力默认值 / 类型** | 关：UI −11%、进程 −27%、GPU −62 MB；另有 ~28 MB 私有 | 视觉产品决策；可先试 in-app 亚克力（`AcrylicInAppFillColorDefaultBrush`）再决定 |
 | P2 | **hero 遮罩换实现** | 约 24 MB 私有 + 27 MB GPU，但与布局耗时无关 | 视觉：能否用 `Image.OpacityMask`/预烘焙渐变图替代离屏遮罩 |
-| P2 | 历史页搜索逐键 `Clear`+游标重置重查；每卡 realize 约 5 次视觉树遍历 | `HistoryViewModel`/`HistoryIncrementalCollection`、`MainPage.Loaded` | 低风险，可直接排期 |
+| — | ~~历史页搜索逐键重查~~（**已落地**） | 在途合并 + 过滤代次丢弃旧结果 + `FirstPageLoaded`；突发输入从 O(按键数) 次清空/重查降为 ≤2 次 | 后续可补“按键 → 列表更新”的实测延迟 |
+| — | ~~卡片/历史行 realize 预计算~~（**已实测否决**） | 基线：首页卡片 0.49 ms/张、状态徽标 0.11 ms、历史行 0.21 ms/行（n=4）；缓存引用/画刷的改动落在噪声内（0.98 vs 0.49） | 收益 <1 ms/次且一次性，不值得复杂度，已回退 |
 | P3 | 网络吞吐统计恒为 0 仍每 5 s 查询/重绘 | `query_net_stats` 固定返回一个 0 点 | 功能决策：删图或等真实计数器 |
 | P3 | 设备页每次导航 N+1 次设置读取、Timer 订阅不撤 | `DevicesViewModel` | 顺手可修 |
 | P3 | `Microsoft.Graphics.Win2D` 已无代码引用，仍是包引用 | 全仓无 `CanvasControl`/`Microsoft.Graphics.*` | 清理可缩发布体积 |

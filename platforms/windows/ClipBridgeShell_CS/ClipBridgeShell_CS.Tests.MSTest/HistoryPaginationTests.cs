@@ -53,6 +53,36 @@ public sealed class HistoryPaginationTests
     }
 
     [TestMethod]
+    public async Task RefreshDuringInFlightLoad_DiscardsStalePage_AndRaisesFirstPageLoadedOnce()
+    {
+        var core = new PagingCoreHost();
+        core.AddRows(Enumerable.Range(1, 25).Select(id => (long)id).ToArray());
+        var source = new HistoryIncrementalCollection(core);
+        var firstPageLoaded = 0;
+        source.FirstPageLoaded += (_, _) => firstPageLoaded++;
+
+        // 第一次刷新的查询被闸门挡住，模拟“用户还在等结果时又改了筛选条件”。
+        source.Refresh();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        core.NextQueryGate = gate;
+        var staleLoad = source.LoadPageAsync(20, incremental: false);
+
+        source.Refresh();
+        var latestLoad = source.LoadPageAsync(20, incremental: false);
+
+        Assert.AreEqual(20, await latestLoad, "最新一代必须正常加载");
+        CollectionAssert.AreEqual(DescendingIds(25, 6), source.Select(item => item.ItemId).ToArray());
+        Assert.AreEqual(1, firstPageLoaded, "只有最新一代的首屏完成才通知一次");
+
+        // 旧查询现在才返回：代次已过期，必须丢弃，不能把旧筛选的结果插进新列表。
+        gate.SetResult();
+        Assert.AreEqual(0, await staleLoad, "过期代次返回 0，不得写入集合");
+        CollectionAssert.AreEqual(DescendingIds(25, 6), source.Select(item => item.ItemId).ToArray());
+        Assert.AreEqual(1, firstPageLoaded, "过期结果不触发首屏完成通知");
+        Assert.AreEqual(2, core.Queries.Count);
+    }
+
+    [TestMethod]
     public async Task IncrementalRefreshUsesAfterSeqOnlyAndKeepsBrowseTerminationIndependent()
     {
         var core = new PagingCoreHost();
@@ -138,12 +168,30 @@ public sealed class HistoryPaginationTests
             }
         }
 
-        public Task<HistoryPage> ListHistoryAsync(HistoryQuery query)
+        /// <summary>测试用闸门：设置后下一笔查询会先等待它，用于制造“在途查询 + 再次 Refresh”的竞态。</summary>
+        public TaskCompletionSource? NextQueryGate
         {
+            get;
+            set;
+        }
+
+        public async Task<HistoryPage> ListHistoryAsync(HistoryQuery query)
+        {
+            TaskCompletionSource? gate;
             lock (_sync)
             {
                 Queries.Add(query);
+                gate = NextQueryGate;
+                NextQueryGate = null;
+            }
 
+            if (gate is not null)
+            {
+                await gate.Task;
+            }
+
+            lock (_sync)
+            {
                 var limit = Math.Clamp(query.Limit, 1, 500);
                 var ids = _historyIds.OrderBy(id => id).ToArray();
                 var accountMax = ids.Length == 0 ? 0L : ids[^1];
@@ -153,14 +201,14 @@ public sealed class HistoryPaginationTests
                     // 增量方向：history_id > after 的升序页；prev_seq 恒为 null。
                     var newer = ids.Where(id => id > after).ToArray();
                     var pageIds = newer.Take(limit).ToArray();
-                    return Task.FromResult(new HistoryPage
+                    return new HistoryPage
                     {
                         Items = pageIds.Select(Item).ToList(),
                         // 无新行时保持请求水位（与 A4 契约一致）。
                         NextSeq = pageIds.Length == 0 ? after : pageIds[^1],
                         PrevSeq = null,
                         HasMore = newer.Length > limit,
-                    });
+                    };
                 }
 
                 // 首拉 / 历史浏览：history_id < before 的倒序页（before 缺省 = 账号最新页）。
@@ -168,7 +216,7 @@ public sealed class HistoryPaginationTests
                 var older = ids.Where(id => id < before).OrderByDescending(id => id).ToArray();
                 var page = older.Take(limit).ToArray();
                 var hasMore = older.Length > limit;
-                return Task.FromResult(new HistoryPage
+                return new HistoryPage
                 {
                     Items = page.Select(Item).ToList(),
                     // 首拉/浏览的 next_seq 是账号 MAX(history_id)，不会推低增量水位。
@@ -176,7 +224,7 @@ public sealed class HistoryPaginationTests
                     // 有更旧行时 prev_seq = 本页最小 history_id；否则 null（字段恒存在）。
                     PrevSeq = hasMore && page.Length > 0 ? page[^1] : null,
                     HasMore = hasMore,
-                });
+                };
             }
         }
 

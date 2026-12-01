@@ -26,6 +26,13 @@ public class HistoryIncrementalCollection : ObservableCollection<ItemMetaPayload
 
     public bool HasMoreItems => _hasMoreItems;
 
+    /// <summary>刷新后的第一页真正加载完成（用于调用方做“在途只保留最新条件”的合并）。</summary>
+    public event EventHandler? FirstPageLoaded;
+
+    // 过滤代次：Refresh 递增；在途查询返回时若代次已变则丢弃，避免旧筛选结果插进新列表。
+    private int _filterGeneration;
+    private bool _firstPagePending;
+
     public HistoryIncrementalCollection(ICoreHostService coreService)
     {
         _coreService = coreService;
@@ -69,6 +76,8 @@ public class HistoryIncrementalCollection : ObservableCollection<ItemMetaPayload
         }
 
         _isLoading = true;
+        var loadGeneration = Volatile.Read(ref _filterGeneration);
+        var firstPageRequested = !incremental && _firstPagePending;
 
         try
         {
@@ -86,6 +95,12 @@ public class HistoryIncrementalCollection : ObservableCollection<ItemMetaPayload
 
             // 2. 调用 Core API (我们在第一步封装的方法)；await 保持在后台线程
             var page = await _coreService.ListHistoryAsync(query);
+
+            // 过期筛选：查询期间又发生了 Refresh，旧结果不得写入新列表（也不得推进水位）。
+            if (loadGeneration != Volatile.Read(ref _filterGeneration))
+            {
+                return 0;
+            }
 
             // 3. ObservableCollection 不是线程安全的：集合修改与水位更新统一回到 UI 线程
             var added = 0;
@@ -144,6 +159,13 @@ public class HistoryIncrementalCollection : ObservableCollection<ItemMetaPayload
                 }
             });
 
+            // 首屏加载完成：允许调用方提交在途期间积压的最新筛选条件。
+            if (firstPageRequested)
+            {
+                _firstPagePending = false;
+                FirstPageLoaded?.Invoke(this, EventArgs.Empty);
+            }
+
             // Count 反映实际添加到集合中的条目数（跳过锁定项、原地更新不计入）
             return added;
         }
@@ -165,6 +187,10 @@ public class HistoryIncrementalCollection : ObservableCollection<ItemMetaPayload
         {
             _activeFilter = newFilter;
         }
+
+        // 新一代筛选：旧的在途查询结果会被代次校验丢弃。
+        Interlocked.Increment(ref _filterGeneration);
+        _firstPagePending = true;
 
         _afterSeq = null;
         _beforeSeq = null;
