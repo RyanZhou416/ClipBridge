@@ -56,6 +56,11 @@ public sealed partial class MainPage : Page
             ViewModel = App.GetService<MainViewModel>();
             StartupTrace.Mark("mainpage-vm-resolved");
             InitializeComponent();
+
+            // 首页 XAML 膨胀 + 首次布局在返回时仍要 65-86 ms；页面实例由 Frame 缓存，
+            // 再次进入只重跑订阅/图表脏标记/背景图检测，不重建可视树。
+            NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
+
             StartupTrace.Mark("mainpage-xaml-inflated");
             InitCardContextMenu();
             StartupTrace.Mark("mainpage-ctor-exit");
@@ -332,15 +337,9 @@ public sealed partial class MainPage : Page
                 this.ActualThemeChanged -= OnPageThemeChanged;
             }
 
-            // 页面已经离开可视树（导航离开 / 窗口销毁）：丢弃 hero 背景图的解码位图。
-            // 解码后的 BGRA 位图是原生内存（默认 3840x2160 背景图约 33MB），页面不可见时没有保留价值，
-            // 置空 Source 能立即归还，而不是等页面对象被 GC 终结。
-            // 返回时由 OnPageLoaded → DeferStartupWorkUntilAfterFirstFrame → LoadBackgroundImageAsync
-            // 重新加载；新页面实例本来就带 XAML 默认源，因此不会出现空白 hero。
-            if (HeroImage != null)
-            {
-                HeroImage.Source = null;
-            }
+            // 页面已经离开可视树（导航离开 / 窗口销毁）。
+            // 页面实例被 Frame 缓存后，保留已解码的 hero 位图（1280 宽解码约 3.5 MB），
+            // 返回时无需重新解码，避免 hero 短暂空白；页面本身就在缓存里，这点位图不是新增开销。
         }
         catch (Exception ex)
         {

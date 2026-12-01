@@ -49,7 +49,7 @@
                     Spacing="{StaticResource SettingsGroupSpacing}"
                     Padding="0,0,0,0"
                     Margin="0,0,0,0">
-                    <StackPanel Spacing="{StaticResource SettingsItemSpacing}">
+                    <StackPanel x:Name="SettingsGroupPersonalization" Spacing="{StaticResource SettingsItemSpacing}">
                         <TextBlock l:Uids.Uid="Settings_Personalization" Style="{StaticResource GroupHeaderTextStyle}"/>
                         <!-- 主题 -->
                         <ctk:SettingsCard l:Uids.Uid="Settings_Theme"
@@ -92,7 +92,7 @@
 
                     </StackPanel>
 
-                    <StackPanel Spacing="{StaticResource SettingsItemSpacing}">
+                    <StackPanel x:Name="SettingsGroupGeneral" Spacing="{StaticResource SettingsItemSpacing}" Visibility="Collapsed">
                         <TextBlock l:Uids.Uid="Settings_General" Style="{StaticResource GroupHeaderTextStyle}"/>
 
                         <ctk:SettingsCard l:Uids.Uid="Settings_CloseBehavior_SettingsCard"
@@ -116,7 +116,7 @@
                     </StackPanel>
 
                     <!-- 性能：左上角标题，一条一个开关 -->
-                    <StackPanel Spacing="{StaticResource SettingsItemSpacing}">
+                    <StackPanel x:Name="SettingsGroupPerformance" Spacing="{StaticResource SettingsItemSpacing}" Visibility="Collapsed">
                         <TextBlock l:Uids.Uid="Settings_Performance" Style="{StaticResource GroupHeaderTextStyle}"/>
                         <ctk:SettingsCard l:Uids.Uid="Settings_Performance_EnableAcrylicOnCards_SettingsCard"
                                           HeaderIcon="{ui:FontIcon Glyph=&#xE9F5;}"
@@ -138,7 +138,7 @@
                         </ctk:SettingsCard>
                     </StackPanel>
 
-					<StackPanel Spacing="{StaticResource SettingsItemSpacing}">
+					<StackPanel x:Name="SettingsGroupClip" Spacing="{StaticResource SettingsItemSpacing}" Visibility="Collapsed">
 						<TextBlock l:Uids.Uid="Settings_Clip" Style="{StaticResource GroupHeaderTextStyle}"/>
 						<!-- 剪贴板捕获开关 -->
 						<ctk:SettingsCard l:Uids.Uid="Settings_IsClipboardCaptureEnabled_SettingsCard"
@@ -175,7 +175,7 @@
 					</StackPanel>
 
 					<!-- 数据库 -->
-					<StackPanel Spacing="{StaticResource SettingsItemSpacing}">
+					<StackPanel x:Name="SettingsGroupDatabase" Spacing="{StaticResource SettingsItemSpacing}" Visibility="Collapsed">
 						<TextBlock l:Uids.Uid="Settings_Database" Style="{StaticResource GroupHeaderTextStyle}"/>
 						<!-- 清空元数据库（core.db） -->
 						<ctk:SettingsCard l:Uids.Uid="Settings_DeleteCloudDb_SettingsCard"
@@ -236,7 +236,7 @@
 					</StackPanel>
 
 					<!-- Debugging -->
-					<StackPanel Spacing="{StaticResource SettingsItemSpacing}">
+					<StackPanel x:Name="SettingsGroupDebugging" Spacing="{StaticResource SettingsItemSpacing}" Visibility="Collapsed">
                         <TextBlock l:Uids.Uid="Settings_Debugging" Style="{StaticResource GroupHeaderTextStyle}"/>
                         <!-- 用于显示应用文件夹路径，可删除 -->
                         <ctk:SettingsCard l:Uids.Uid="Settings_Reset_SettingsCard"
@@ -253,7 +253,7 @@
                     </StackPanel>
 
 					
-					<StackPanel Spacing="{StaticResource SettingsItemSpacing}">
+					<StackPanel x:Name="SettingsGroupAbout" Spacing="{StaticResource SettingsItemSpacing}" Visibility="Collapsed">
                         <TextBlock l:Uids.Uid="Settings_About" Style="{StaticResource GroupHeaderTextStyle}"/>
                         <TextBlock l:Uids.Uid="AppName"/>
                         <TextBlock l:Uids.Uid="Settings_AboutDescription"/>

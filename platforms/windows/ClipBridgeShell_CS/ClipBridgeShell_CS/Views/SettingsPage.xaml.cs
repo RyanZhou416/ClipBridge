@@ -25,8 +25,51 @@ public sealed partial class SettingsPage : Page
         ViewModel = App.GetService<SettingsViewModel>();
         InitializeComponent();
 
+        // 设置页控件多、首次布局约 180-200 ms；页面实例由 Frame 缓存，
+        // 再次进入只跑 OnNavigatedTo 的数据刷新，不再重新膨胀 XAML。
+        NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
+
         ViewModel.PropertyChanged += ViewModel_PropertyChanged;
         ViewModel.StartupChangeCompleted += OnStartupChangeCompleted;
+
+        // 18 个 SettingsCard 一次性布局约 135 ms，是首次进入设置页的主要卡顿。
+        // 首帧只布局第一组；其余组在后续帧逐个展开（内容与顺序不变，只是把一次大布局
+        // 拆到几帧里）。页面被 Frame 缓存，第二次进入时全部已展开，直接跳过。
+        _deferredGroups = new[]
+        {
+            SettingsGroupGeneral,
+            SettingsGroupPerformance,
+            SettingsGroupClip,
+            SettingsGroupDatabase,
+            SettingsGroupDebugging,
+            SettingsGroupAbout,
+        };
+
+        Loaded += OnPageLoaded;
+    }
+
+    private readonly StackPanel[] _deferredGroups;
+    private int _deferredGroupIndex;
+
+    private void OnPageLoaded(object sender, RoutedEventArgs e)
+    {
+        if (_deferredGroupIndex >= _deferredGroups.Length) return;
+
+        // Low 优先级：让首帧先提交，再逐帧展开剩余组。
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, LoadNextGroup);
+    }
+
+    private void LoadNextGroup()
+    {
+        if (_deferredGroupIndex >= _deferredGroups.Length) return;
+
+        _deferredGroups[_deferredGroupIndex].Visibility = Visibility.Visible;
+        _deferredGroupIndex++;
+
+        if (_deferredGroupIndex < _deferredGroups.Length)
+        {
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, LoadNextGroup);
+        }
     }
 
     private async void OnStartupChangeCompleted(bool success, string message)

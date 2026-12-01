@@ -41,6 +41,12 @@
 - **视差改为 hero-only 合成层平移**：`ParallaxContentContainer` 不再带 XAML `TranslateTransform`；滚动时只对 hero 背景 `ImageGrid`（非交互、被透明度遮罩）写合成层 `Translation`。实测滚动 UI **2.19–2.53 → 1.30–1.52 ms/帧**（关视差为 1.36–1.43），视差效果保留在背景上；卡片/统计/图表不再逐帧参与变换（视觉变化已获确认）。
 - **P3 清理**：网络吞吐统计不再每 5 s 轮询/重绘（core 无字节计数器，恒返回单点 0；图表保持“暂无数据”，等真实计数器再接）；设备页本地别名按 `device_id` 缓存（每轮刷新只对未知对端读设置，编辑时同步缓存）；移除已无代码引用的 `Microsoft.Graphics.Win2D` 包引用。
 - **历史搜索延迟实测**（隐藏桌面、真实数据根、模拟快速输入 a/ab/abc）：每键数据完成 1.6–4.8 ms，下一渲染帧 12.2–15.8 ms；Core 查询次数 4（首屏 1 + 三次输入 1 次/键，此数据量下前一笔已完成，合并没有被触发——合并主要防突发并发/旧结果覆盖，已有 MSTest 覆盖）。
+- **页面切换：缓存 + 首帧分组布局**
+  - `MainPage`、`SettingsPage` 改为 `NavigationCacheMode.Required`：再次进入只重跑订阅与数据刷新，不再重建 XAML 可视树；
+  - 首页 hero 位图在缓存页上保留（1280 宽解码约 3.5 MB），返回时不再短暂空白；
+  - 设置页首帧只布局第一组卡片，其余 6 组在后续帧逐个展开（内容/顺序不变，把一次约 135 ms 的大布局拆到几帧）。
+  - 实测（隐藏桌面、真实数据根、程序化导航）：重复切换 Settings **181–208 → 29–40 ms**、Main **65–86 → 37–45 ms**，History ≈23–27 ms、Devices ≈15–16 ms；UI 停顿 p99 **71 → 26–37 ms**、最大 **302 → 102–121 ms**。
+  - 每个进程首次打开仍有一次成本（History XAML 首次膨胀 ≈90 ms，Settings 首帧 177 → 115 ms），之后复用缓存。
 - 验证：`scripts/ci/windows.ps1 -OutDir dist/ci/perf-batch1` 通过（240 项 MSTest、0 失败、`dotnet format --verify-no-changes` 全绿）；本轮日志页常驻与 WAL 修复另跑一次全量验证（见提交说明）。
 - 效果：托盘后台 120 s 平均 CPU **0.98% → 0.48%（单核）**；可见空闲的 `ui_cpu_ms_per_frame` 旧 0.307 → 新 0.263（配对 3 对）；首页 idle 帧 p99 8.6 → 7.3 ms（单轮）。
 
