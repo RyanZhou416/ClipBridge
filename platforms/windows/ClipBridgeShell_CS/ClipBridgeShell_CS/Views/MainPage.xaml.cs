@@ -118,16 +118,17 @@ public sealed partial class MainPage : Page
     private const int BackgroundDecodePixelWidth = 1280;
 
     /// <summary>
-    /// 视差速度：卡片区相对页面滚动**额外**移动的比例。
+    /// hero 背景的视差速度：页面滚动 1 份时，背景额外向下平移 1×HeroParallaxSpeed 份，
+    /// 观感上比页面慢一拍（传统背景视差）。
     ///
-    /// 视觉总速度 ≈ 1 + ParallaxSpeed（页面本身滚 1 份 + Transform 再推 ParallaxSpeed 份），
-    /// 所以 1.1 会让卡片区的观感速度接近 2.1 倍 —— 这是"轻轻一滚就飞出去"的根源。
-    /// 现在改为 0.2：卡片区比页面略快，保留层次感，但不放大滚动速度。
-    ///
-    /// 取值建议：0 = 关闭视差；0.15~0.25 = 轻微层感（推荐）；≥0.5 = 明显的快速前景。
-    /// RenderTransform 不参与布局，单次开销只是一次 2D 平移。
+    /// 只在 hero 背景（ImageGrid，非交互、被透明度遮罩）上做，且通过合成层 Translation 写入：
+    /// 不经过 XAML 属性系统，不会让卡片/统计/图表的亚克力子树逐帧重新合成。
+    /// 取值建议：0 = 关闭；0.15~0.25 = 轻微层感。
     /// </summary>
-    private const double ParallaxSpeed = 0.2;
+    private const double HeroParallaxSpeed = 0.2;
+
+    // hero 背景的合成层 visual（Translation 由滚动驱动，见 OnScrollViewChanged）。
+    private Visual? _heroParallaxVisual;
 
     // 首绘是否还挂在合并重绘队列里（用于只打一次 mainpage-charts-deferred 标记）
     private bool _initialChartDrawPending;
@@ -164,12 +165,18 @@ public sealed partial class MainPage : Page
 
                 ViewModel.RecentItems.CollectionChanged += OnRecentItemsChanged;
 
-                // 视差滚动：用 RenderTransform 驱动（不影响布局），在 OnPageUnloaded 里配对退订。
+                // 视差滚动：只在 hero 背景上做（合成层 Translation，不经过 XAML 属性系统）。
                 // 注意：这里只订阅一次；重复进页面时先退订再订阅，避免重复回调。
-                if (ContentScrollViewer != null && ParallaxContentContainer != null)
+                if (ContentScrollViewer != null)
                 {
                     ContentScrollViewer.ViewChanged -= OnScrollViewChanged;
                     ContentScrollViewer.ViewChanged += OnScrollViewChanged;
+                }
+
+                if (ImageGrid is not null)
+                {
+                    ElementCompositionPreview.SetIsTranslationEnabled(ImageGrid, true);
+                    _heroParallaxVisual = ElementCompositionPreview.GetElementVisual(ImageGrid);
                 }
 
                 // 监听Canvas大小变化（重绘交由合并队列处理）
@@ -351,20 +358,22 @@ public sealed partial class MainPage : Page
     }
 
     /// <summary>
-    /// 页面滚动时更新卡片区的反向位移，形成视差层感。
+    /// 页面滚动时平移 hero 背景，形成背景视差层感。
     ///
-    /// 只写 RenderTransform（TranslateTransform），不触发 Measure/Arrange；
-    /// 因此每帧成本是一次合成层平移，而不是重新布局。
+    /// 写入的是合成层 visual 的 Translation（不是 XAML 属性）：每帧只是一次属性写入，
+    /// 不会让卡片/统计/图表的亚克力子树重新合成。卡片/统计本身不再带视差位移。
     /// </summary>
     private void OnScrollViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
     {
-        if (ContentScrollViewer is null || ParallaxContentContainer is null || ParallaxTransform is null)
+        if (ContentScrollViewer is null || _heroParallaxVisual is null)
         {
             return;
         }
 
-        var parallaxOffset = ContentScrollViewer.VerticalOffset * ParallaxSpeed;
-        ParallaxTransform.Y = -parallaxOffset;
+        var parallaxOffset = ContentScrollViewer.VerticalOffset * HeroParallaxSpeed;
+        _heroParallaxVisual.Properties.InsertVector3(
+            "Translation",
+            new System.Numerics.Vector3(0f, (float)parallaxOffset, 0f));
     }
 
     private void OnCacheSeriesChanged(object? sender, NotifyCollectionChangedEventArgs e)

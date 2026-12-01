@@ -169,12 +169,9 @@
                     </Grid>
                 </Grid>
                 
-                <!-- 卡片容器区域：由 OnScrollViewChanged 驱动 RenderTransform 做视差
-                     （只在代码里写 TranslateTransform.Y，不参与布局） -->
+                <!-- 卡片容器区域。视差只在 hero 背景上做（合成层 Translation，见 OnScrollViewChanged）：
+                     卡片/统计/图表不再逐帧带 XAML 变换，避免每次滚动让整片亚克力子树重新合成。 -->
                 <Grid x:Name="ParallaxContentContainer" Margin="0,-298,0,0">
-                    <Grid.RenderTransform>
-                        <TranslateTransform x:Name="ParallaxTransform"/>
-                    </Grid.RenderTransform>
                     <StackPanel Spacing="12">
                         <!-- 横向滚动卡片容器 -->
                         <controls:HorizontalScrollContainer x:Name="RecentlyVisitedContainer" Margin="0,50,0,0">

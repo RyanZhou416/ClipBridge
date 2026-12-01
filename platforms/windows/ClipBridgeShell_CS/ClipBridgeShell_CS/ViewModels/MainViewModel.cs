@@ -816,7 +816,7 @@ public partial class MainViewModel : ObservableRecipient
 
         long? cacheBytes = null;
         CacheStatsPoint[]? cacheSeries = null;
-        NetworkStatsPoint[]? networkSeries = null;
+
         ActivityStatsPoint[]? activitySeries = null;
 
         try
@@ -830,15 +830,6 @@ public partial class MainViewModel : ObservableRecipient
             System.Diagnostics.Debug.WriteLine($"[MainViewModel] QueryCacheStatsAsync failed: {ex}");
         }
 
-        try
-        {
-            var netStats = await _coreHost.QueryNetStatsAsync();
-            networkSeries = netStats.Series.ToArray();
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[MainViewModel] QueryNetStatsAsync failed: {ex}");
-        }
 
         try
         {
@@ -855,7 +846,7 @@ public partial class MainViewModel : ObservableRecipient
             Generation = generation,
             CacheBytes = cacheBytes,
             CacheSeries = cacheSeries,
-            NetworkSeries = networkSeries,
+
             ActivitySeries = activitySeries,
             OutboundPeerCount = outboundCount,
             InboundPeerCount = inboundCount,
@@ -874,9 +865,7 @@ public partial class MainViewModel : ObservableRecipient
         // 数据没有变化时不做 Reset：否则每 5 秒都会触发三张图表清空重绘，纯属浪费。
         if (snapshot.CacheSeries is { } cacheSeries)
             _cacheSeries.ReplaceAllIfChanged(cacheSeries, static (a, b) => a.TsMs == b.TsMs && a.CacheBytes == b.CacheBytes);
-        if (snapshot.NetworkSeries is { } networkSeries)
-            _networkSeries.ReplaceAllIfChanged(networkSeries, static (a, b) =>
-                a.TsMs == b.TsMs && a.BytesSent == b.BytesSent && a.BytesRecv == b.BytesRecv);
+
         if (snapshot.ActivitySeries is { } activitySeries)
             _activitySeries.ReplaceAllIfChanged(activitySeries, static (a, b) =>
                 a.TsMs == b.TsMs && a.TextCount == b.TextCount && a.ImageCount == b.ImageCount && a.FilesCount == b.FilesCount);
@@ -1087,10 +1076,7 @@ public partial class MainViewModel : ObservableRecipient
         {
             get; init;
         }
-        public NetworkStatsPoint[]? NetworkSeries
-        {
-            get; init;
-        }
+
         public ActivityStatsPoint[]? ActivitySeries
         {
             get; init;

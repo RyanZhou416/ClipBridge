@@ -20,6 +20,9 @@ namespace ClipBridgeShell_CS.ViewModels;
 public partial class DevicesViewModel : ObservableRecipient, INavigationAware
 {
     private readonly ICoreHostService _coreHost;
+    // 本地别名按 device_id 缓存：设备页每 10 s 刷新一次，别名极少变化，避免每轮 N 次设置读取。
+    private readonly Dictionary<string, string?> _aliasCache = new();
+    private readonly object _aliasCacheGate = new();
     private readonly ILocalSettingsService _localSettings;
     private readonly EventPumpService _eventPump;
     private DispatcherTimer? _refreshTimer;
@@ -214,14 +217,38 @@ public partial class DevicesViewModel : ObservableRecipient, INavigationAware
             // ListPeersAsync 内部已把 FFI + JSON 解析放到线程池；这里不要再用 Task.Run 包一层。
             var peers = await _coreHost.ListPeersAsync();
 
-            // 异步加载所有本地别名（并行执行，避免阻塞）
-            var aliasTasks = peers.Select(async peer =>
+            // 本地别名：命中缓存直接赋值；只对未知设备读设置（首次/新增对端）。
+            var missing = new List<PeerMetaPayload>();
+            lock (_aliasCacheGate)
             {
-                var aliasKey = $"DeviceAlias_{peer.DeviceId}";
-                peer.LocalAlias = await _localSettings.ReadSettingAsync<string>(aliasKey);
-            }).ToArray();
+                foreach (var peer in peers)
+                {
+                    if (_aliasCache.TryGetValue(peer.DeviceId, out var cachedAlias))
+                    {
+                        peer.LocalAlias = cachedAlias;
+                    }
+                    else
+                    {
+                        missing.Add(peer);
+                    }
+                }
+            }
 
-            await Task.WhenAll(aliasTasks);
+            if (missing.Count > 0)
+            {
+                var aliasTasks = missing.Select(async peer =>
+                {
+                    var alias = await _localSettings.ReadSettingAsync<string>($"DeviceAlias_{peer.DeviceId}");
+                    lock (_aliasCacheGate)
+                    {
+                        _aliasCache[peer.DeviceId] = alias;
+                    }
+
+                    peer.LocalAlias = alias;
+                }).ToArray();
+
+                await Task.WhenAll(aliasTasks);
+            }
 
             if (refreshGeneration != Volatile.Read(ref _refreshGeneration)
                 || uiGeneration != Volatile.Read(ref _uiGeneration))
@@ -453,12 +480,22 @@ public partial class DevicesViewModel : ObservableRecipient, INavigationAware
             {
                 // 删除别名
                 await _localSettings.SaveSettingAsync<string>(aliasKey, null!);
+                lock (_aliasCacheGate)
+                {
+                    _aliasCache[device.DeviceId] = null;
+                }
+
                 device.LocalAlias = null;
             }
             else
             {
                 // 保存别名
                 await _localSettings.SaveSettingAsync<string>(aliasKey, newAlias);
+                lock (_aliasCacheGate)
+                {
+                    _aliasCache[device.DeviceId] = newAlias;
+                }
+
                 device.LocalAlias = newAlias;
             }
         }
