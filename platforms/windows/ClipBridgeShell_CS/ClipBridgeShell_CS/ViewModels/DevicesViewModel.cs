@@ -82,6 +82,10 @@ public partial class DevicesViewModel : ObservableRecipient, INavigationAware
         _isActive = true;
         SubscribeEventPump();
 
+        // 对称订阅：任何异常路径下重复进入也不会叠加 Handler。
+        _eventDebounceTimer.Tick -= OnEventDebounceTick;
+        _eventDebounceTimer.Tick += OnEventDebounceTick;
+
         await RefreshDevicesAsync();
 
         // 首次刷新期间用户可能已经离开页面：不要在已离开的页面上重建定时器。
@@ -90,13 +94,18 @@ public partial class DevicesViewModel : ObservableRecipient, INavigationAware
             return;
         }
 
-        // 启动定时刷新（每10秒）
-        _refreshTimer?.Stop();
+        // 启动定时刷新（每10秒）。替换前先摘掉旧 Handler，避免重复进入时叠加订阅。
+        if (_refreshTimer is { } previousTimer)
+        {
+            previousTimer.Stop();
+            previousTimer.Tick -= OnRefreshTimerTick;
+        }
+
         _refreshTimer = new DispatcherTimer
         {
             Interval = TimeSpan.FromSeconds(10)
         };
-        _refreshTimer.Tick += async (s, e) => await RefreshDevicesAsync();
+        _refreshTimer.Tick += OnRefreshTimerTick;
         _refreshTimer.Start();
     }
 
@@ -107,12 +116,23 @@ public partial class DevicesViewModel : ObservableRecipient, INavigationAware
         _isActive = false;
         Interlocked.Increment(ref _uiGeneration);
 
-        _refreshTimer?.Stop();
-        _refreshTimer = null;
+        // Timer 与 Handler 必须成对解除：页面/VM 可能被复用，只 Stop 会留下旧订阅。
+        if (_refreshTimer is { } refreshTimer)
+        {
+            refreshTimer.Stop();
+            refreshTimer.Tick -= OnRefreshTimerTick;
+            _refreshTimer = null;
+        }
 
-        _eventDebounceTimer?.Stop();
+        _eventDebounceTimer.Stop();
+        _eventDebounceTimer.Tick -= OnEventDebounceTick;
 
         UnsubscribeEventPump();
+    }
+
+    private void OnRefreshTimerTick(object? sender, object e)
+    {
+        _ = RefreshDevicesAsync();
     }
 
     private void SubscribeEventPump()
