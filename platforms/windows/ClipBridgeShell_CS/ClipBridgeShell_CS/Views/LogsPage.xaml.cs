@@ -10,7 +10,9 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using ClipBridgeShell_CS.Models;
+using ClipBridgeShell_CS.Services;
 using ClipBridgeShell_CS.ViewModels;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -53,6 +55,12 @@ public sealed partial class LogsPage : Page
     // 挂起期间发生的语言切换：恢复可见时再补一次读取，避免在后台查询 Core。
     private string? _pendingLanguageWhileSuspended;
 
+    // 页面不可见（导航离开 / 窗口隐藏）后多久释放 WebView2；页面实例与 VM 保留，返回时按需重建。
+    private static readonly TimeSpan IdleReclaimAfter = TimeSpan.FromMinutes(5);
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _idleReclaimTimer;
+    private readonly LogsPageGate _logsPageGate;
+    private bool _isPageVisible;
+
     public LogsViewModel VM
     {
         get;
@@ -78,6 +86,21 @@ public sealed partial class LogsPage : Page
         // 离开页面时只暂停后台读取（见 SuspendForHide），不销毁宿主。
         NavigationCacheMode = NavigationCacheMode.Required;
 
+        // 日志页开关（默认开启）：关闭后隐藏导航项、拒绝导航，并释放本页常驻的 WebView2。
+        _logsPageGate = App.GetService<LogsPageGate>();
+        _logsPageGate.Changed += OnLogsPageGateChanged;
+
+        // 空闲回收：页面不可见超过 IdleReclaimAfter 后释放浏览器进程（页面/VM 保留）。
+        _idleReclaimTimer = DispatcherQueue.CreateTimer();
+        _idleReclaimTimer.Interval = IdleReclaimAfter;
+        _idleReclaimTimer.IsRepeating = false;
+        _idleReclaimTimer.Tick += OnIdleReclaimTick;
+
+        if (App.MainWindow is { } window)
+        {
+            window.AppWindow.Changed += OnAppWindowChanged;
+        }
+
         _localizer = Localizer.Get();
         LevelFilterFlyout.ViewModel = VM;
         ComponentFilterFlyout.ViewModel = VM;
@@ -102,24 +125,31 @@ public sealed partial class LogsPage : Page
 
     private async void OnPageLoaded(object sender, RoutedEventArgs e)
     {
+        _isPageVisible = true;
+        _idleReclaimTimer.Stop();
+        await EnsureHostAndResumeAsync();
+    }
+
+    /// <summary>
+    /// 确保宿主可用并恢复后台读取。会话内重复进入时宿主与 Monaco 文档仍在，直接复用；
+    /// 首次进入、宿主失效或被空闲回收后走 EnsureHostAsync 重建。
+    /// </summary>
+    private async Task EnsureHostAndResumeAsync()
+    {
         _suspendedForHide = false;
 
-        // 会话内第二次及以后进入：宿主与文档仍在，直接恢复读取（不再建 WebView2、不重载 Monaco）。
-        if (_host is { IsReady: true })
+        var hostReady = _host is { IsReady: true } || await EnsureHostAsync();
+        if (!hostReady)
         {
-            await VM.ResumeTrackingAsync();
-            if (_pendingLanguageWhileSuspended is { } pendingLanguage)
-            {
-                _pendingLanguageWhileSuspended = null;
-                await VM.RefreshLanguageAsync(pendingLanguage);
-            }
-
             return;
         }
 
-        if (await EnsureHostAsync())
+        await VM.ResumeTrackingAsync();
+
+        if (_pendingLanguageWhileSuspended is { } pendingLanguage)
         {
-            await VM.StartTrackingAsync();
+            _pendingLanguageWhileSuspended = null;
+            await VM.RefreshLanguageAsync(pendingLanguage);
         }
     }
 
@@ -137,7 +167,79 @@ public sealed partial class LogsPage : Page
         }
 
         _suspendedForHide = true;
+        _isPageVisible = false;
         VM.SuspendTracking();
+
+        if (_host is not null)
+        {
+            _idleReclaimTimer.Stop();
+            _idleReclaimTimer.Start();
+        }
+    }
+
+    /// <summary>空闲回收：页面持续不可见时释放 WebView2（浏览器进程/文档模型），返回时按需重建。</summary>
+    private void OnIdleReclaimTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        if (_isPageVisible || _host is null)
+        {
+            return;
+        }
+
+        CloseHost();
+        VM.SuspendTracking();
+    }
+
+    /// <summary>设置切换为“禁用日志页”时立即停读并释放常驻宿主（页面实例保留，重新启用后按需重建）。</summary>
+    private void OnLogsPageGateChanged(object? sender, bool enabled)
+    {
+        if (enabled)
+        {
+            return;
+        }
+
+        if (!DispatcherQueue.HasThreadAccess)
+        {
+            DispatcherQueue.TryEnqueue(() => OnLogsPageGateChanged(sender, enabled));
+            return;
+        }
+
+        _idleReclaimTimer.Stop();
+        SuspendForHide();
+        if (_host is not null)
+        {
+            CloseHost();
+        }
+    }
+
+    /// <summary>窗口隐藏/最小化时同样暂停读取并安排回收；窗口恢复且本页仍是当前页时再恢复。</summary>
+    private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
+    {
+        if (!args.DidVisibilityChange && !args.DidPresenterChange)
+        {
+            return;
+        }
+
+        var window = App.MainWindow;
+        if (window is null)
+        {
+            return;
+        }
+
+        var windowVisible = window.AppWindow.IsVisible
+            && window.AppWindow.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Minimized };
+
+        if (!windowVisible)
+        {
+            SuspendForHide();
+            return;
+        }
+
+        if (!_isPageVisible && ReferenceEquals(Frame?.Content, this))
+        {
+            _isPageVisible = true;
+            _idleReclaimTimer.Stop();
+            _ = EnsureHostAndResumeAsync();
+        }
     }
 
     private void CloseHost()

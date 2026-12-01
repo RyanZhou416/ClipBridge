@@ -983,6 +983,12 @@
   <data name="Settings_Performance_EnableAcrylicOnStatsCards_SettingsCard.Description" xml:space="preserve">
     <value>开启首页统计与图表卡片的亚克力背景</value>
   </data>
+  <data name="Settings_LogsPage_Enable_SettingsCard.Header" xml:space="preserve">
+    <value>日志页</value>
+  </data>
+  <data name="Settings_LogsPage_Enable_SettingsCard.Description" xml:space="preserve">
+    <value>保留日志页（Monaco 编辑器）。关闭后隐藏该页面并释放其浏览器进程。</value>
+  </data>
   <data name="Settings_CloseBehavior_SettingsCard.Header" xml:space="preserve">
     <value>关闭按钮行为</value>
   </data>

@@ -34,6 +34,7 @@ public partial class SettingsViewModel : ObservableRecipient
 
     public sealed record ComboOption<T>(T Value, string Label);
     private bool _suppressSettingWrites;
+    private readonly LogsPageGate _logsPageGate;
 
     [ObservableProperty]
     public partial ElementTheme ElementTheme
@@ -78,6 +79,7 @@ public partial class SettingsViewModel : ObservableRecipient
     private string? _startupStateDescription;
     private bool _enableAcrylicOnCards = true;
     private bool _enableAcrylicOnStatsCards = true;
+    private bool _enableLogsPage = true;
 
     private string _closeBehaviorValue = "MinimizeToTray";
     private string? _startupMethodValue;
@@ -91,11 +93,12 @@ public partial class SettingsViewModel : ObservableRecipient
         get;
     }
 
-    public SettingsViewModel(IThemeSelectorService themeSelectorService, ILocalSettingsService settingsService, IStartupService startupService)
+    public SettingsViewModel(IThemeSelectorService themeSelectorService, ILocalSettingsService settingsService, IStartupService startupService, LogsPageGate logsPageGate)
     {
         _themeSelectorService = themeSelectorService;
         _settingsService = settingsService;
         _startupService = startupService;
+        _logsPageGate = logsPageGate;
 
         ElementTheme = _themeSelectorService.Theme;
         VersionDescription = GetVersionDescription();
@@ -155,6 +158,9 @@ public partial class SettingsViewModel : ObservableRecipient
             // 10. 性能选项（开启效果，默认 true）
             EnableAcrylicOnCards = await _settingsService.ReadSettingAsync<bool?>(PerformanceEnableAcrylicOnCardsKey) ?? true;
             EnableAcrylicOnStatsCards = await _settingsService.ReadSettingAsync<bool?>(PerformanceEnableAcrylicOnStatsKey) ?? true;
+
+            // 11. 日志页开关（默认开启；关闭后不进入日志页并释放其浏览器进程）
+            EnableLogsPage = await _settingsService.ReadSettingAsync<bool?>(LogsPageGate.SettingKey) ?? true;
         }
         finally
         {
@@ -297,6 +303,16 @@ public partial class SettingsViewModel : ObservableRecipient
         {
             if (SetProperty(ref _enableAcrylicOnStatsCards, value) && !_suppressSettingWrites)
                 _ = _settingsService.SaveSettingAsync(PerformanceEnableAcrylicOnStatsKey, value);
+        }
+    }
+    /// <summary>日志页是否可用（默认开启）。关闭后导航项隐藏、导航被拒绝，并释放日志页常驻的 WebView2。</summary>
+    public bool EnableLogsPage
+    {
+        get => _enableLogsPage;
+        set
+        {
+            if (SetProperty(ref _enableLogsPage, value) && !_suppressSettingWrites)
+                _ = _logsPageGate.SetEnabledAsync(value);
         }
     }
 
@@ -505,6 +521,7 @@ public partial class SettingsViewModel : ObservableRecipient
         // Reset performance options（效果默认开启）
         EnableAcrylicOnCards = true;
         EnableAcrylicOnStatsCards = true;
+        EnableLogsPage = true;
     }
 
     // 辅助方法：规范化语言标签

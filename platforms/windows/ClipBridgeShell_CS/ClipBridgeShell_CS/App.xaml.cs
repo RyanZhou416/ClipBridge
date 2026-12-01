@@ -205,6 +205,8 @@ public partial class App : Application
         services.AddSingleton<IDataRootProvider, DefaultDataRootProvider>();
         services.AddSingleton<ICredentialStore, LazyCredentialStore>();
         services.AddSingleton<ILocalSettingsService, LocalSettingsService>();
+        // 日志页可用性开关：缓存设置值供同步导航拦截/导航项显隐使用。
+        services.AddSingleton<LogsPageGate>();
         services.AddSingleton<IThemeSelectorService, ThemeSelectorService>();
         services.AddSingleton<IAccountService, AccountService>();
         services.AddTransient<INavigationViewService, NavigationViewService>();
@@ -363,6 +365,9 @@ public partial class App : Application
     {
         base.OnLaunched(args);
         StartupTrace.Mark("onlaunched-enter");
+
+        // 启动即读一次日志页开关（异步、不阻塞窗口）；变更通过 LogsPageGate.Changed 广播。
+        _ = App.GetService<LogsPageGate>().InitializeAsync();
 
         //App.GetService<IAppNotificationService>().Show(string.Format("AppNotificationSamplePayload".GetLocalized(), AppContext.BaseDirectory));
 

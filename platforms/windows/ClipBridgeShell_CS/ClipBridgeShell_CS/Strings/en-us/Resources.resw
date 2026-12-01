@@ -983,6 +983,12 @@
   <data name="Settings_Performance_EnableAcrylicOnStatsCards_SettingsCard.Description" xml:space="preserve">
     <value>Enable acrylic background on homepage statistics and chart cards</value>
   </data>
+  <data name="Settings_LogsPage_Enable_SettingsCard.Header" xml:space="preserve">
+    <value>Logs page</value>
+  </data>
+  <data name="Settings_LogsPage_Enable_SettingsCard.Description" xml:space="preserve">
+    <value>Keep the logs page (Monaco editor) available. Turning it off hides the page and releases its browser process.</value>
+  </data>
   <data name="Settings_CloseBehavior_SettingsCard.Header" xml:space="preserve">
     <value>Close Button Behavior</value>
   </data>

@@ -53,7 +53,7 @@
 						<FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" Glyph="&#xEA6C;"/>
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-				<NavigationViewItem l:Uids.Uid="Shell_Logs" helpers:NavigationHelper.NavigateTo="ClipBridgeShell_CS.ViewModels.LogsViewModel">
+				<NavigationViewItem x:Name="LogsNavigationItem" l:Uids.Uid="Shell_Logs" helpers:NavigationHelper.NavigateTo="ClipBridgeShell_CS.ViewModels.LogsViewModel">
 					<NavigationViewItem.Icon>
 						<FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" Glyph="&#xE756;"/>
 					</NavigationViewItem.Icon>

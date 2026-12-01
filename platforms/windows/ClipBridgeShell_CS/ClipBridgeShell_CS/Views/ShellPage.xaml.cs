@@ -2,6 +2,7 @@ using ClipBridgeShell_CS.Contracts.Services;
 using ClipBridgeShell_CS.Core.Contracts.Services;
 using ClipBridgeShell_CS.Core.Models;
 using ClipBridgeShell_CS.Helpers;
+using ClipBridgeShell_CS.Services;
 using ClipBridgeShell_CS.ViewModels;
 using ClipBridgeShell_CS.Views;
 
@@ -24,12 +25,19 @@ public sealed partial class ShellPage : Page
         get;
     }
 
+    private readonly LogsPageGate _logsPageGate;
+
     public ShellPage(ShellViewModel viewModel)
     {
         StartupTrace.Mark("shellpage-ctor-enter");
         ViewModel = viewModel;
         InitializeComponent();
         StartupTrace.Mark("shellpage-xaml-done");
+
+        // 日志页开关：导航项显隐跟随设置；关闭时 LogsPage 自己会停读并释放 WebView2。
+        _logsPageGate = App.GetService<LogsPageGate>();
+        _logsPageGate.Changed += OnLogsPageGateChanged;
+        ApplyLogsNavigationVisibility();
 
         ViewModel.NavigationService.Frame = NavigationFrame;
         ViewModel.NavigationViewService.Initialize(NavigationViewControl);
@@ -64,6 +72,24 @@ public sealed partial class ShellPage : Page
         KeyboardAccelerators.Add(BuildKeyboardAccelerator(VirtualKey.GoBack));
 
 
+    }
+
+    private void ApplyLogsNavigationVisibility()
+    {
+        LogsNavigationItem.Visibility = _logsPageGate.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnLogsPageGateChanged(object? sender, bool enabled)
+    {
+        // 设置写入可能来自后台续体：切回 UI 线程再改可视状态。
+        if (DispatcherQueue.HasThreadAccess)
+        {
+            ApplyLogsNavigationVisibility();
+        }
+        else
+        {
+            DispatcherQueue.TryEnqueue(ApplyLogsNavigationVisibility);
+        }
     }
 
     private void MainWindow_Activated(object sender, WindowActivatedEventArgs args)

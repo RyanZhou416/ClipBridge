@@ -130,6 +130,12 @@
                             <ToggleSwitch IsOn="{x:Bind ViewModel.EnableAcrylicOnStatsCards, Mode=TwoWay}"
                                          l:Uids.Uid="Settings_Performance_EnableAcrylicOnStatsCards_ToggleSwitch"/>
                         </ctk:SettingsCard>
+                        <ctk:SettingsCard l:Uids.Uid="Settings_LogsPage_Enable_SettingsCard"
+                                          HeaderIcon="{ui:FontIcon Glyph=&#xE8B7;}"
+                                          HorizontalAlignment="Stretch">
+                            <ToggleSwitch IsOn="{x:Bind ViewModel.EnableLogsPage, Mode=TwoWay}"
+                                         l:Uids.Uid="Settings_LogsPage_Enable_ToggleSwitch"/>
+                        </ctk:SettingsCard>
                     </StackPanel>
 
 					<StackPanel Spacing="{StaticResource SettingsItemSpacing}">

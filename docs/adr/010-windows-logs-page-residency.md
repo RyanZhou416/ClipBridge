@@ -27,7 +27,15 @@
    - 不销毁 `LogDocumentHost`/`WebView2`，不 `Dispose` VM，不取消页面 `_lifetime`；
    - 挂起期间 `PublishDocumentAsync` 直接返回 `Unavailable`（不向文档提交、不推进游标）。
 3. 返回页面 = **恢复**：若宿主仍 `IsReady`，直接 `ResumeTrackingAsync()`（重启轮询 + 读一次最新有界窗口，发布走增量 patch）；宿主失效/从未建立时才重建。
-4. 终态释放只发生在进程退出；没有“禁用日志页后拆解”的运行时路径（见 §5 未完成项）。
+4. **“禁用日志页”设置（`EnableLogsPage`，默认开启）**：设置页可关闭。关闭后：
+   - `LogsPageGate` 缓存值变化并广播；`ShellPage` 隐藏日志导航项；
+   - `NavigationService.NavigateTo` 在进入日志页前直接拒绝（程序化入口同样被挡）；
+   - 已常驻的日志页立即停读并释放 WebView2（页面实例与 VM 保留，重新开启后按需重建）。
+5. **空闲回收**：页面不可见（导航离开、窗口隐藏/最小化）超过 `IdleReclaimAfter = 5 min` 后，
+   释放 WebView2（浏览器进程 + 文档模型），页面实例与 VM 状态保留；再次打开时按需重建宿主
+   （≈0.6–0.8 s），之后仍走增量发布。
+6. 窗口隐藏/最小化视同“页面不可见”：同样暂停轮询与合并窗口；窗口恢复且日志页仍是当前页时，
+   先确保宿主（必要时重建）再恢复读取。
 
 ## 3. 代价（本机实测）
 
@@ -35,20 +43,24 @@
 - 日志页的 WebView2 使用独立 user data dir（`%LOCALAPPDATA%\ClipBridge\WebView2\Logs`）：6 个 `msedgewebview2.exe` 进程合计 WS ≈423 MB。这是 Monaco 编辑器形态的固有成本，不是本 ADR 新增的，但常驻后不再随页面退出。
 - 首次打开耗时不变（挂起/恢复逻辑不在首开路径上）。
 - 挂起期间零 Core 查询（新增 MSTest `SuspendTracking_StopsCoreReads_AndResumeLoadsOnce`）。
+- 空闲回收/禁用后 WebView2 子进程退出；重启后首次重建仍需 0.6–0.8 s（与首次打开相同）。
+- `EnableLogsPage` 与导航门禁有 MSTest（`LogsPageGateTests`：默认值、持久化、变更广播、
+  外部写入跟随、禁用时 `NavigationService.NavigateTo` 返回 false）。
 
 ## 4. 保留的不变量
 
 - 同一时刻最多一次文档发布在途；只有 `Applied` 才推进游标/已提交投影。
-- 挂起期间不轮询、不发布、不响应 `CoreStateChanged` 的读取分支（只 `generation++`）；语言切换只记下待补值，恢复可见时再查一次 Core。
+- 挂起期间不轮询、不发布、不响应 `CoreStateChanged` 的读取分支（只 `generation++`）；语言切换只记下待补值，恢复可见时再查一次 Core。窗口隐藏/最小化同样按挂起处理。
+- 禁用日志页后，导航项不可见且所有导航入口都返回失败；不创建新的 WebView2，已存在的会被释放。
 - 5,000 行窗口、单行 ≤1,024 UTF-16、无界积压不重放。
 - WebView2 安全边界不变：宿主一旦重建必须重跑 `ConfigureCore`（本次没有改重建路径）。
 - 日志仍不走事件、不扩展核心协议。
 
 ## 5. 未完成 / 后续
 
-- **“禁用日志页”设置目前不存在**（全仓无相关键与开关）。本 ADR 的常驻代价默认对所有用户生效；需要补：设置键、导航项隐藏与导航拦截、禁用时拆解常驻页/宿主。在补齐之前，不应对外宣称“不想用日志页可以关掉”。
-- 托盘隐藏/长时间不用后是否回收浏览器进程（例如空闲 N 分钟释放、可见即重建）需要产品决策；本 ADR 只做“会话内常驻”。
-- 内存回收：隐藏时 `WorkingSetTrimmer` 只裁外壳进程 WS，不影响 WebView2 子进程。
+- 空闲回收是固定 5 分钟，未做成用户可调项；如需“更省内存 / 更快返回”的显式档位，再补设置。
+- 禁用日志页只释放 WebView2 与轮询，页面视觉树/VM 仍随 Frame 缓存保留（内存量级远小于浏览器进程）。
+- 托盘隐藏时 `WorkingSetTrimmer` 只裁外壳进程 WS；WebView2 由本 ADR 的空闲回收负责。
 
 ## 6. 备选与未采用
 
@@ -60,3 +72,6 @@
 - 日志 → 历史 → 日志：导航 → 恢复完成 ≈40 ms；不出现新的 `CreateWithOptionsAsync` / `Navigate`（对照 `logs-host*` 打点或浏览器进程 `BrowserProcessExited`）。
 - 首次打开保持 634–763 ms 量级（不因常驻改造变慢）。
 - 挂起期间无 Core 查询（单测 + 人工观察日志页不刷新）。
+- 设置里关闭“日志页”后：导航项消失、进入日志页被拒绝、日志页 WebView2 进程退出；
+  重新开启后可再次进入（首次重建 0.6–0.8 s）。
+- 隐藏桌面冒烟：窗口隐藏/恢复时日志页不刷新、不查询；不可见超过 5 分钟后 WebView2 进程退出。

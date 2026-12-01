@@ -14,6 +14,7 @@ namespace ClipBridgeShell_CS.Services;
 public class NavigationService : INavigationService
 {
     private readonly IPageService _pageService;
+    private readonly LogsPageGate _logsPageGate;
     private object? _lastParameterUsed;
     private Frame? _frame;
 
@@ -43,9 +44,10 @@ public class NavigationService : INavigationService
     [MemberNotNullWhen(true, nameof(Frame), nameof(_frame))]
     public bool CanGoBack => Frame != null && Frame.CanGoBack;
 
-    public NavigationService(IPageService pageService)
+    public NavigationService(IPageService pageService, LogsPageGate logsPageGate)
     {
         _pageService = pageService;
+        _logsPageGate = logsPageGate;
     }
 
     private void RegisterFrameEvents()
@@ -83,6 +85,12 @@ public class NavigationService : INavigationService
 
     public bool NavigateTo(string pageKey, object? parameter = null, bool clearNavigation = false)
     {
+        // 设置关闭日志页后，任何入口（导航项/程序化）都不得进入；页面按需重建的逻辑在 LogsPage 内。
+        if (!_logsPageGate.IsEnabled && string.Equals(pageKey, typeof(ViewModels.LogsViewModel).FullName, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
         var pageType = _pageService.GetPageType(pageKey);
 
         if (_frame != null && (_frame.Content?.GetType() != pageType || (parameter != null && !parameter.Equals(_lastParameterUsed))))
