@@ -31,7 +31,9 @@ public sealed partial class LogsPage : Page
     private LogDocumentHost? _host;
     private LogDocumentProjection _document = LogDocumentProjection.Empty;
     private LogDocumentInteraction? _pendingInteraction;
-    private bool _detached;
+    // 页面实例由 Frame 缓存、存活到进程退出：不存在“已拆解”状态。
+    // 离开可见区域时的读取/发布由 _suspendedForHide 控制。
+    private bool _suspendedForHide;
     private bool _starting;
     private bool _ready;
     private bool _publishing;
@@ -47,6 +49,9 @@ public sealed partial class LogsPage : Page
     private double _anchorOffset;
     private LogRow? _detailsRow;
     private string? _detailsLanguage;
+
+    // 挂起期间发生的语言切换：恢复可见时再补一次读取，避免在后台查询 Core。
+    private string? _pendingLanguageWhileSuspended;
 
     public LogsViewModel VM
     {
@@ -68,6 +73,11 @@ public sealed partial class LogsPage : Page
         _profileDirectory = profileDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "ClipBridge", "WebView2", "Logs");
         InitializeComponent();
+        // 日志页实例由 Frame 缓存：WebView2 环境/浏览器进程与已加载的 Monaco 文档在会话内常驻。
+        // 首开要 0.6–0.8 s，重建一次很贵；代价是常驻内存（页面视觉树 + 浏览器进程 + 文档模型）。
+        // 离开页面时只暂停后台读取（见 SuspendForHide），不销毁宿主。
+        NavigationCacheMode = NavigationCacheMode.Required;
+
         _localizer = Localizer.Get();
         LevelFilterFlyout.ViewModel = VM;
         ComponentFilterFlyout.ViewModel = VM;
@@ -87,29 +97,47 @@ public sealed partial class LogsPage : Page
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         base.OnNavigatedFrom(e);
-        Detach();
+        SuspendForHide();
     }
 
     private async void OnPageLoaded(object sender, RoutedEventArgs e)
     {
+        _suspendedForHide = false;
+
+        // 会话内第二次及以后进入：宿主与文档仍在，直接恢复读取（不再建 WebView2、不重载 Monaco）。
+        if (_host is { IsReady: true })
+        {
+            await VM.ResumeTrackingAsync();
+            if (_pendingLanguageWhileSuspended is { } pendingLanguage)
+            {
+                _pendingLanguageWhileSuspended = null;
+                await VM.RefreshLanguageAsync(pendingLanguage);
+            }
+
+            return;
+        }
+
         if (await EnsureHostAsync())
         {
             await VM.StartTrackingAsync();
         }
     }
 
-    private void OnPageUnloaded(object sender, RoutedEventArgs e) => Detach();
+    private void OnPageUnloaded(object sender, RoutedEventArgs e) => SuspendForHide();
 
-    private void Detach()
+    /// <summary>
+    /// 页面离开可视树（导航离开或被移出可视树）时暂停后台读取：
+    /// 停掉轮询与合并窗口、作废在途结果，但保留 WebView2 宿主与已加载文档，返回时直接复用。
+    /// </summary>
+    private void SuspendForHide()
     {
-        if (_detached) return;
-        _detached = true;
-        _lifetime.Cancel();
-        VM.PropertyChanged -= OnViewModelChanged;
-        _localizer.LanguageChanged -= OnLanguageChanged;
-        VM.Dispose();
-        CloseHost();
-        _lifetime.Dispose();
+        if (_suspendedForHide)
+        {
+            return;
+        }
+
+        _suspendedForHide = true;
+        VM.SuspendTracking();
     }
 
     private void CloseHost()
@@ -136,7 +164,7 @@ public sealed partial class LogsPage : Page
     private async Task<bool> EnsureHostAsync()
     {
         if (_ready) return true;
-        if (_detached || _starting) return false;
+        if (_starting) return false;
         _starting = true;
         _documentFailed = false;
         CloseHost();
@@ -166,30 +194,30 @@ public sealed partial class LogsPage : Page
             }
 
             await host.InitializeAsync(_lifetime.Token);
-            _ready = !_detached && ReferenceEquals(host, _host);
+            _ready = ReferenceEquals(host, _host);
             return _ready;
         }
-        catch (OperationCanceledException) when (_detached)
+        catch (OperationCanceledException)
         {
             return false;
         }
         catch (Exception ex)
         {
             Debug.WriteLine($"Log document startup failed: {ex.GetType().Name} (0x{ex.HResult:X8})");
-            if (!_detached) SetDocumentFailure();
+            SetDocumentFailure();
             return false;
         }
         finally
         {
             _starting = false;
-            if (!_detached) UpdateStatus();
+            UpdateStatus();
         }
     }
 
     private async Task<LogProjectionResult> PublishDocumentAsync(LogDocumentPublication publication, CancellationToken token)
     {
         var host = _host;
-        if (host is null || !_ready || _detached || _documentFailed) return LogProjectionResult.Unavailable;
+        if (host is null || !_ready || _suspendedForHide || _documentFailed) return LogProjectionResult.Unavailable;
         var old = _document;
         var initialized = host.IsDocumentInitialized;
         var anchorId = _anchorId;
@@ -206,7 +234,7 @@ public sealed partial class LogsPage : Page
                     AnchorLine: anchorId is long id ? projection.FindLine(id) : 0);
             }, token);
             var next = prepared.Projection;
-            if (_detached || _documentFailed || !ReferenceEquals(_host, host) || !VM.IsCurrentPublication(publication))
+            if (_documentFailed || !ReferenceEquals(_host, host) || !VM.IsCurrentPublication(publication))
                 return LogProjectionResult.Unavailable;
             if (publication.Live && (_webHeld || _detailHeld || !VM.AutoScroll || !VM.IsScrolledToBottom || VM.IsPaused))
                 return LogProjectionResult.Held;
@@ -228,7 +256,7 @@ public sealed partial class LogsPage : Page
 
             var ack = await host.PublishAsync(CaptureUpdate(), token, update =>
             {
-                if (_detached || _documentFailed || !ReferenceEquals(_host, host) || !VM.IsCurrentPublication(publication))
+                if (_documentFailed || !ReferenceEquals(_host, host) || !VM.IsCurrentPublication(publication))
                     return (update, LogDocumentAck.Unavailable("publish-superseded"));
                 if (publication.Live && (_webHeld || _detailHeld || !VM.AutoScroll || !VM.IsScrolledToBottom || VM.IsPaused))
                     return (update, LogDocumentAck.Held(host.Version, "held-before-post"));
@@ -236,7 +264,7 @@ public sealed partial class LogsPage : Page
                 var latest = CaptureUpdate();
                 return (latest == update ? update : latest, null);
             });
-            if (_detached || _documentFailed || !ReferenceEquals(_host, host)) return LogProjectionResult.Unavailable;
+            if (_documentFailed || !ReferenceEquals(_host, host)) return LogProjectionResult.Unavailable;
             if (ack.Status == LogDocumentAckStatus.Held) return LogProjectionResult.Held;
             if (ack is { Status: LogDocumentAckStatus.Unavailable, Reason: "publish-superseded" })
                 return LogProjectionResult.Unavailable;
@@ -251,14 +279,14 @@ public sealed partial class LogsPage : Page
             UpdateDetails();
             return LogProjectionResult.Applied;
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested || _detached)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             return LogProjectionResult.Unavailable;
         }
         catch (Exception ex)
         {
             Debug.WriteLine($"Log document publish failed: {ex.GetType().Name} (0x{ex.HResult:X8})");
-            if (!_detached) SetDocumentFailure();
+            SetDocumentFailure();
             return LogProjectionResult.Unavailable;
         }
         finally
@@ -266,7 +294,7 @@ public sealed partial class LogsPage : Page
             _publishing = false;
             var pending = _pendingInteraction;
             _pendingInteraction = null;
-            if (!_detached && ReferenceEquals(_host, host))
+            if (ReferenceEquals(_host, host))
             {
                 if (pending is not null && pending.Version == host.Version)
                     OnDocumentInteraction(host, pending);
@@ -282,7 +310,6 @@ public sealed partial class LogsPage : Page
 
     private void SetDocumentFailure()
     {
-        if (_detached) return;
         _documentFailed = true;
         _ready = false;
         ClearSelection();
@@ -291,7 +318,7 @@ public sealed partial class LogsPage : Page
 
     private void OnDocumentInteraction(object? sender, LogDocumentInteraction selection)
     {
-        if (_detached || !_ready || _documentFailed) return;
+        if (!_ready || _documentFailed) return;
         _webHeld = selection.Held;
         // Install a newly reported hold before returning to the tail. When a hold
         // ends, apply the new scroll intent before allowing catch-up.
@@ -327,7 +354,7 @@ public sealed partial class LogsPage : Page
 
     private void ApplyHold()
     {
-        if (!_detached) _ = VM.SetTextSelectionHold(_webHeld || _detailHeld);
+        _ = VM.SetTextSelectionHold(_webHeld || _detailHeld);
     }
 
     private async void OnDocumentIntent(object? sender, LogDocumentIntent intent)
@@ -353,7 +380,7 @@ public sealed partial class LogsPage : Page
         }
     }
 
-    private bool CanUseSelection => _ready && !_documentFailed && !_publishing && !_detached;
+    private bool CanUseSelection => _ready && !_documentFailed && !_publishing;
     private string EditorTheme => ActualTheme == ElementTheme.Dark ? "dark" : "light";
     private static string ToEditorLocale(string locale) => locale.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ? "zh-CN" : "en-US";
     private string L(string key) => _localizer.GetLocalizedString(key);
@@ -368,13 +395,19 @@ public sealed partial class LogsPage : Page
 
     private async void OnLanguageChanged(object? sender, LanguageChangedEventArgs e)
     {
-        if (_detached) return;
         if (!DispatcherQueue.HasThreadAccess)
         {
             DispatcherQueue.TryEnqueue(() => OnLanguageChanged(sender, e));
             return;
         }
         ApplyLocalizedText();
+        if (_suspendedForHide)
+        {
+            // 页面不在可视树时只记住语言，恢复时再查 Core（挂起期间零查询）。
+            _pendingLanguageWhileSuspended = e.CurrentLanguage;
+            return;
+        }
+
         await VM.RefreshLanguageAsync(e.CurrentLanguage);
     }
 
@@ -396,7 +429,6 @@ public sealed partial class LogsPage : Page
 
     private void OnViewModelChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (_detached) return;
         if (e.PropertyName is nameof(VM.PendingLogCount) or nameof(VM.IsPaused) or nameof(VM.IsBusy) or nameof(VM.ErrorMessage))
             UpdateStatus();
     }
@@ -574,7 +606,7 @@ public sealed partial class LogsPage : Page
 
     private async void OnDeleteAllClick(object sender, RoutedEventArgs e)
     {
-        if (await ConfirmDeleteAsync("LogsPage_DeleteAllTitle", "LogsPage_DeleteAllContent") && !_detached)
+        if (await ConfirmDeleteAsync("LogsPage_DeleteAllTitle", "LogsPage_DeleteAllContent"))
             await VM.DeleteAllAsync();
     }
 
@@ -586,13 +618,13 @@ public sealed partial class LogsPage : Page
     private async Task ConfirmAndDeleteAsync(IReadOnlyList<LogRow> rows)
     {
         var ids = rows.Select(row => row.Id).Where(id => id > 0).Distinct().ToArray();
-        if (ids.Length > 0 && await ConfirmDeleteAsync("LogsPage_DeleteSelectedTitle", "LogsPage_DeleteSelectedContent") && !_detached)
+        if (ids.Length > 0 && await ConfirmDeleteAsync("LogsPage_DeleteSelectedTitle", "LogsPage_DeleteSelectedContent"))
             await VM.DeleteDocumentRowsAsync(ids);
     }
 
     private async Task<bool> ConfirmDeleteAsync(string title, string message)
     {
-        if (_detached || _confirming || XamlRoot is null) return false;
+        if (_confirming || XamlRoot is null) return false;
         _confirming = true;
         UpdateStatus();
         try
@@ -611,7 +643,7 @@ public sealed partial class LogsPage : Page
         finally
         {
             _confirming = false;
-            if (!_detached) UpdateStatus();
+            UpdateStatus();
         }
     }
 }

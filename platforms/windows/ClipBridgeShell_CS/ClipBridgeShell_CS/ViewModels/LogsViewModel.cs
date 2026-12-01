@@ -186,6 +186,12 @@ public sealed class LogsViewModel : ObservableObject, IDisposable
     private int _coalesceArmed;
     private int _disposedFlag;
     private int _trackingStartedFlag;
+
+    /// <summary>
+    /// 页面离开可视树但实例被 Frame 缓存时置位：停止轮询、作废在途结果，
+    /// 恢复（<see cref="ResumeTrackingAsync"/>）前不再发起任何 Core 查询或文档发布。
+    /// </summary>
+    private volatile bool _suspended;
     private int _pausedFlag;
     private int _textSelectionHoldFlag;
     private int _hasLoadedFromCoreFlag;
@@ -970,6 +976,11 @@ public sealed class LogsViewModel : ObservableObject, IDisposable
 
     private async Task StartTrackingCoreAsync()
     {
+        if (_suspended)
+        {
+            return;
+        }
+
         try
         {
             EnsureTrackingStarted();
@@ -1023,6 +1034,11 @@ public sealed class LogsViewModel : ObservableObject, IDisposable
 
     private async Task ResumeCoreAsync()
     {
+        if (_suspended)
+        {
+            return;
+        }
+
         try
         {
             if (!await TryEnterGateAsync().ConfigureAwait(false))
@@ -1447,7 +1463,7 @@ public sealed class LogsViewModel : ObservableObject, IDisposable
 
     private async Task TailOnceAsync()
     {
-        if (_disposed || Volatile.Read(ref _trackingStartedFlag) == 0)
+        if (_disposed || _suspended || Volatile.Read(ref _trackingStartedFlag) == 0)
         {
             return;
         }
@@ -3013,7 +3029,7 @@ public sealed class LogsViewModel : ObservableObject, IDisposable
 
     private void OnLocalSettingChanged(object? sender, string key)
     {
-        if (_disposed || !string.Equals(key, "PreferredLanguage", StringComparison.Ordinal))
+        if (_disposed || _suspended || !string.Equals(key, "PreferredLanguage", StringComparison.Ordinal))
         {
             return;
         }
@@ -3314,13 +3330,50 @@ public sealed class LogsViewModel : ObservableObject, IDisposable
             return;
         }
 
+        EnsurePollTimer();
+    }
+
+    private void EnsurePollTimer()
+    {
         lock (_timerLock)
         {
-            if (_pollTimer is null && !_disposed && _pollInterval > TimeSpan.Zero)
+            if (_pollTimer is null && !_disposed && !_suspended && _pollInterval > TimeSpan.Zero)
             {
                 _pollTimer = new Timer(OnPollTimer, null, _pollInterval, _pollInterval);
             }
         }
+    }
+
+    /// <summary>
+    /// 页面离开可视树（但页面实例与 WebView2 文档被保留）时暂停后台读取：
+    /// 停掉 1 s 轮询与 200 ms 合并窗口、丢弃在途结果，不销毁宿主/文档。
+    /// 恢复后由 <see cref="ResumeTrackingAsync"/> 只补一次最新窗口，不重放离开期间的中间画面。
+    /// </summary>
+    internal void SuspendTracking()
+    {
+        _suspended = true;
+
+        var timer = Interlocked.Exchange(ref _pollTimer, null);
+        timer?.Dispose();
+
+        lock (_coalesceLock)
+        {
+            _coalesceTimer?.Dispose();
+            _coalesceTimer = null;
+            Volatile.Write(ref _coalesceArmed, 0);
+        }
+
+        Interlocked.Exchange(ref _tailSignal, 0);
+        Interlocked.Increment(ref _generation);
+    }
+
+    /// <summary>页面重新可见：恢复轮询并读一次最新窗口（宿主与 Monaco 文档仍存活）。</summary>
+    internal Task ResumeTrackingAsync()
+    {
+        _suspended = false;
+        EnsureTrackingStarted();
+        EnsurePollTimer();
+        return StartTrackingCoreAsync();
     }
 
     /// <summary>
@@ -3330,7 +3383,7 @@ public sealed class LogsViewModel : ObservableObject, IDisposable
     /// </summary>
     private void SignalTail()
     {
-        if (_disposed || Volatile.Read(ref _trackingStartedFlag) == 0)
+        if (_disposed || _suspended || Volatile.Read(ref _trackingStartedFlag) == 0)
         {
             return;
         }
@@ -3343,7 +3396,7 @@ public sealed class LogsViewModel : ObservableObject, IDisposable
     {
         lock (_coalesceLock)
         {
-            if (_disposed || Volatile.Read(ref _trackingStartedFlag) == 0)
+            if (_disposed || _suspended || Volatile.Read(ref _trackingStartedFlag) == 0)
             {
                 return;
             }
@@ -3389,7 +3442,7 @@ public sealed class LogsViewModel : ObservableObject, IDisposable
     {
         try
         {
-            if (_disposed)
+            if (_disposed || _suspended)
             {
                 return;
             }
@@ -3418,6 +3471,13 @@ public sealed class LogsViewModel : ObservableObject, IDisposable
             return;
         }
 
+        if (_suspended)
+        {
+            // 挂起期间只作废在途查询，不触发新的 Core 读取；恢复时补一次最新窗口。
+            Interlocked.Increment(ref _generation);
+            return;
+        }
+
         var previous = (CoreState)Interlocked.Exchange(ref _coreStateCode, (int)state);
         _ = NotifyCommandStatesAsync();
 
@@ -3434,6 +3494,11 @@ public sealed class LogsViewModel : ObservableObject, IDisposable
 
     private async Task HandleCoreReadyAsync()
     {
+        if (_suspended)
+        {
+            return;
+        }
+
         try
         {
             if (!await TryEnterGateAsync().ConfigureAwait(false))

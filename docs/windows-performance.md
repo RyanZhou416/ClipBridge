@@ -14,9 +14,10 @@
 | 空闲停留首页 | UI 线程 0.19–0.31 ms/帧（160 Hz 预算 6.25 ms 的 3–5%），无 >33 ms 停顿 | `CB_FRAME_TRACE` idle 场景，配对 3 对 |
 | 程序化整页滚动 | UI 线程 2.2–2.5 ms/帧（35–40% 预算）、进程 76–95% 单核 | `CB_FRAME_TRACE` scroll 场景；帧 p99 7–11 ms（好样本） |
 | 日志页**首次**打开（导航 → 首批内容） | **634–763 ms** | 三次运行；含页面 XAML、WebView2 环境、Monaco 加载、首批 500 行查询与提交 |
-| 日志页**再次**打开 | **422–751 ms** | 日志 → 历史 → 日志；页面 XAML 便宜约 120 ms，但 WebView2 环境重建更慢 |
+| 日志页**再次**打开 | **≈40 ms** | 日志 → 历史 → 日志；页面实例与 WebView2/Monaco 文档常驻（ADR-010），只恢复轮询并补一次增量 |
 | 托盘后台 120 s | 平均 CPU **0.48%（单核）**，WS 36→53 MB、私有 138→139 MB | 新版（本日提交）；旧版同口径 0.98% / 私有 147→149 MB |
 | 可见空闲内存 | WS 210–220 MB、私有 187–196 MB、GPU 显存约 200 MB | 启动稳定后；托盘隐藏时 WorkingSetTrimmer 把 WS 裁到 36–65 MB，私有字节不变 |
+| 打开过日志页之后的常驻 | 外壳进程 WS +60 MB / 私有 +35 MB；日志页 WebView2（6 个进程）WS ≈423 MB | 页面缓存 + 浏览器进程常驻（ADR-010）；首次打开耗时不变 |
 
 ## 1. 怎么测（方法学，违反任一条都会得到“看起来很确定但错误”的数字）
 
@@ -34,7 +35,9 @@
 - **首页统计轮询按页面可见性收口。** `MainViewModel` 是 Singleton，原实现从构造起每 5 s 查三次 Core（`query_cache_stats` 每次全表扫 `content_cache`）并替换三张图表集合。现在页面 `Loaded/Unloaded` 调 `SetHomeVisible`，离开首页即停表；窗口最小化/隐藏到托盘时 `RefreshStatsAsync` 直接返回（不查询、不提交）。
 - **统计快照数据未变时不发 Reset。** `BatchObservableCollection.ReplaceAllIfChanged` 逐项比较，内容相同则零通知，避免每 5 s 触发三张图表的 `Children.Clear()` 重建。新增 4 个 MSTest。
 - **首页 hero 默认背景图按 1280 宽解码。** 原来 XAML `Image.Source` 绕过 `DecodePixelWidth`，首次加载按 3840×2160 全尺寸解码；现在与用户自定义图共用 1280 常量。配对/同口径对比私有字节约 **−9 MB**。
-- 验证：`scripts/ci/windows.ps1 -OutDir dist/ci/perf-batch1` 通过（240 项 MSTest、0 失败、`dotnet format --verify-no-changes` 全绿）。
+- **日志页实例常驻 + 会话内复用 WebView2**（[ADR-010](adr/010-windows-logs-page-residency.md)）：`NavigationCacheMode = Required`；离开页面只 `SuspendTracking()`（停轮询/合并窗口、作废在途），返回 `ResumeTrackingAsync()` 补一次增量。再次进入 **≈40 ms**（原 422–751 ms），首次打开不变；挂起期间零 Core 查询（新增 MSTest）。
+- **core：修掉 logs.db WAL 复位回路**（见 §3-E）。`logs.db` 的积压阈值从 8 MiB 提到 16 MiB（必须严格大于 `journal_size_limit`）、触发条件改严格 `>`、复位后仍不达标时不再逐秒写 info；新增两条不变量测试。
+- 验证：`scripts/ci/windows.ps1 -OutDir dist/ci/perf-batch1` 通过（240 项 MSTest、0 失败、`dotnet format --verify-no-changes` 全绿）；本轮日志页常驻与 WAL 修复另跑一次全量验证（见提交说明）。
 - 效果：托盘后台 120 s 平均 CPU **0.98% → 0.48%（单核）**；可见空闲的 `ui_cpu_ms_per_frame` 旧 0.307 → 新 0.263（配对 3 对）；首页 idle 帧 p99 8.6 → 7.3 ms（单轮）。
 
 ## 3. 四条线诊断（2026-11-30）
@@ -66,7 +69,7 @@
 
 再次进入（日志 → 历史 → 日志，2 次运行）：页面 XAML 只要 31–37 ms（省约 120 ms），但 **WebView2 环境重建 274–439 ms、Monaco 158–232 ms**，合计 422–751 ms——没有变快。页面卸载时 `LogDocumentHost.Dispose` 关闭 view，下次重新 `CoreWebView2Environment` 并重新加载文档。
 
-**结论：成本在 WebView2 浏览器进程/环境与 Monaco 文档重载，不在页面 XAML、SQLite 或 FFI。** 下一步候选（按风险从低到高）：① 进程级复用 `CoreWebView2Environment`；② 应用启动后在后台预热环境（只有环境，不含 view）；③ 保留一个预热 view / 页面级缓存——最后一种会带来常驻内存与后台 tailer 的暂停契约，需要单独设计。
+**结论：成本在 WebView2 浏览器进程/环境与 Monaco 文档重载，不在页面 XAML、SQLite 或 FFI。** 已落地方案（[ADR-010](adr/010-windows-logs-page-residency.md)）：`LogsPage.NavigationCacheMode = Required` + 离开时 `LogsViewModel.SuspendTracking()`（停 1 s 轮询与 200 ms 合并、作废在途），返回时 `ResumeTrackingAsync()` 只补一次增量。实测再次进入 **≈40 ms**（导航 26 ms + 恢复 13 ms），首次打开不变。代价：外壳进程 WS +60 MB / 私有 +35 MB；日志页 WebView2 的 6 个 `msedgewebview2.exe` 进程合计 WS ≈423 MB（Monaco 编辑器形态的固有成本，常驻后不再随页面退出）。未采用：只缓存环境（保不住 Monaco）、单例宿主重挂（更复杂且同样依赖“控件脱离可视树后存活”）。
 
 ### C. 滚动体感：视差是最大的单帧 UI 成本，亚克力是 GPU/进程成本
 
@@ -81,7 +84,11 @@
 
 - 视差每帧改 `ParallaxContentContainer.TranslateTransform.Y`，其子树包含卡片条、统计卡与三张图；`RenderTransform` 不触发布局，但每帧都会让这大片子树重新合成。**1.1 ms/帧的 UI 线程成本在 160 Hz 上占预算约 18%。**
 - 亚克力是 19 层 host-backdrop（10 张卡片 + 9 个统计/图表容器），成本主要在 DWM/GPU 与合成线程；UI 线程只省 11%。
-- **结论：滚动优化优先级 = 视差（改成合成层 `ExpressionAnimation`、只作用于 hero 背景、或移除）> 亚克力（默认关闭/改 in-app 亚克力/合并容器）> 遮罩（只影响内存/GPU）。**
+- **结论（2026-11-30 追加实验）**：
+  - 合成层 `Translation` 视差（视觉不变）把 UI 降回约 1.6–2.6 ms/帧（配对 −1.3 ms/帧），但 **XAML 命中测试不跟随合成层平移**：同一位置自检 `mode=xaml` 命中卡片、`mode=composition` 命中 hero 图。卡片点击会错位，**不可用**。
+  - 视差节流（每 2/3 帧写一次）与“亚像素最小位移”阈值：配对 5 对中位仅 −0.3 ms/帧、方向不一致——成本来自“子树带 XAML 变换”本身，不是写值频率，**没有安全的实现层优化**。
+  - 亚克力改 in-app 变体：成本无稳定收益（GPU −17 MB 量级），观感待定；未采用。
+  - 因此保留现状：视差用 XAML `TranslateTransform`（效果与命中测试都正确），亚克力用 host-backdrop。要继续降只能改视觉结构（缩小被变换子树 / 减少亚克力层数），属于产品决策。
 
 ### D. 持续后台与内存：后台轮询已收口，主要开销是常驻可视资源
 
@@ -90,13 +97,20 @@
 - **常驻可视资源的代价**：hero 遮罩（两个 `CompositionVisualSurface`）约 **24 MB** 私有；9+10 层 host-backdrop 亚克力约 **28 MB** 私有、**50 MB GPU**；两者一起去掉私有 −52 MB。
 - GPU 显存：空闲约 200 MB、滚动 236–271 MB，关亚克力后 184–209 MB。对托盘常驻的剪贴板工具偏高，主要来自 WinUI 合成/亚克力，而不是 core。
 - 线程 62–75、句柄约 1530–1590，120 s 内稳定；未见泄漏迹象（更长时间、真实复制流量下的观察仍缺）。
+- **日志页常驻的额外成本**：打开过日志页后外壳进程 WS +60 MB / 私有 +35 MB，另有日志页 WebView2 的 6 个进程 WS ≈423 MB。挂起期间不再轮询/查询 Core，但内存不随页面离开释放（ADR-010 的明确取舍）。
+
+### E. 附带修复：logs.db 的 WAL 复位回路（core）
+
+`logs.db` 的 WAL 积压阈值曾是 8 MiB，`journal_size_limit` 也是 8 MiB，触发条件用 `wal_bytes >= threshold`；而 `PASSIVE+RESTART` 不截断文件，下一次提交只把 `-wal` 截回 `journal_size_limit`（仍等于阈值）——于是**每秒复位一次**，每次复位又写一条 info 日志进 logs.db，而这条日志本身又产生 WAL 写入，形成自持回路（用户可见“每 0.7–1.3 s 一条 `logs.db WAL 超过阈值，已 PASSIVE+RESTART 复位`”）。
+
+修复（`cb_core`）：logs 阈值 8 → **16 MiB**（严格大于上限）、触发比较改为严格 `>`、复位后若仍不低于阈值只记 debug（不再逐秒写 info）；新增两条不变量测试：`LOGS_/CORE_WAL_BACKLOG_THRESHOLD_BYTES > journal_size_limit`。
 
 ## 4. 待办（按“影响 × 证据强度”排序）
 
 | 优先级 | 项目 | 证据 / 预期 | 决策点 |
 | --- | --- | --- | --- |
-| P1 | **日志页复用 WebView2 环境**（必要时加后台预热） | 每次进入 261–439 ms 花在环境/控件初始化；复用可省其中大部分，另加预热可覆盖首次 | 内存（浏览器进程常驻 80–120 MB） vs 首开延迟；是否需要“预热视图” |
-| P1 | **视差改合成层或缩范围** | 配对 4 对：UI 2.50 → 1.39 ms/帧（−44%） | 视觉：完全移除 / 只作用于 hero / `ExpressionAnimation`（工作量中） |
+| — | ~~日志页复用 WebView2 环境~~（**已落地**，见 ADR-010） | 再次进入 422–751 ms → **≈40 ms**；首次打开不变 | 后续：补“禁用日志页”设置与拆解路径；托盘隐藏/空闲是否回收 WebView2 待决策 |
+| — | ~~视差改合成层~~（**已评估，不可用**） | 合成层能省 −1.3 ms/帧，但命中测试不跟随 → 卡片点击错位 | 只剩视觉方案：缩小被变换子树（需产品决策） |
 | P2 | **亚克力默认值 / 类型** | 关：UI −11%、进程 −27%、GPU −62 MB；另有 ~28 MB 私有 | 视觉产品决策；可先试 in-app 亚克力（`AcrylicInAppFillColorDefaultBrush`）再决定 |
 | P2 | **hero 遮罩换实现** | 约 24 MB 私有 + 27 MB GPU，但与布局耗时无关 | 视觉：能否用 `Image.OpacityMask`/预烘焙渐变图替代离屏遮罩 |
 | P2 | 历史页搜索逐键 `Clear`+游标重置重查；每卡 realize 约 5 次视觉树遍历 | `HistoryViewModel`/`HistoryIncrementalCollection`、`MainPage.Loaded` | 低风险，可直接排期 |
@@ -110,6 +124,9 @@
 - **`AppWindow.TitleBar` 代替 `Window.ExtendsContentIntoTitleBar`**：无收益。
 - **主题读取挪线程池**：可见/可用各 +33 ms，更差（6 对）。
 - **“hero 图/遮罩/亚克力拖慢首页首次布局”**：配对 −1 ms，不成立；它们只影响内存/GPU。
+- **合成层 `Translation` 做视差**：视觉一致、省约 1.3 ms/帧，但 XAML 命中测试不跟随（同点自检 composition 命中 hero 而非卡片），交互错位，不可用。
+- **视差节流 / 亚像素阈值**：配对无稳定收益（中位 −0.3 ms/帧），成本来自变换本身而非写值频率。
+- **in-app 亚克力替换 host-backdrop**：成本无稳定收益，观感待定。
 - **用 120 s 进程 CPU 采样判断 UI 成本**：同版本两次可差 0.6%，与 FrameTrace 的配对结果相反；以后只用 FrameTrace 的 `ui_cpu`。
 - **“延迟构建 Shell 用 Normal 优先级”**：可见 +11.5 ms、可用 +44.7 ms，两项都更差；固定 Low。
 - **“主题 = Default 时跳过重套主题”**：配对中位 +23.4 ms、仅 2/8 更快；那 89 ms 是 `Content` 赋值后的首次布局，不是赋值本身。

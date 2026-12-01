@@ -83,6 +83,35 @@ public class LogsViewModelTests
     }
 
     [TestMethod]
+    public async Task SuspendTracking_StopsCoreReads_AndResumeLoadsOnce()
+    {
+        var core = new FakeCoreHostService();
+        core.AddRow(Row(1, 1000, "first"));
+        using var vm = CreateViewModel(core);
+
+        await vm.StartTrackingAsync();
+        Assert.AreEqual(1, vm.Items.Count);
+        var latestCalls = core.LatestCalls.Count;
+        var afterCalls = core.AfterCalls.Count;
+
+        // 页面离开可视树：停轮询、作废在途结果，但保留状态（页面被 Frame 缓存）。
+        vm.SuspendTracking();
+        core.AddRow(Row(2, 2000, "second"));
+
+        // 挂起期间到达的 poll 信号（以及任何定时器）都不得读取 Core。
+        await vm.PollOnceAsync();
+        Assert.AreEqual(latestCalls, core.LatestCalls.Count, "suspended view must not query latest");
+        Assert.AreEqual(afterCalls, core.AfterCalls.Count, "suspended view must not query after-id");
+        Assert.AreEqual(1, vm.Items.Count, "suspended view must not advance the visible window");
+
+        // 返回页面：只补一次最新窗口，文档发布走增量。
+        await vm.ResumeTrackingAsync();
+        CollectionAssert.AreEqual(new long[] { 1, 2 }, ItemIds(vm));
+        Assert.AreEqual(2L, vm.LastDatabaseCursor);
+        Assert.AreEqual(2, vm.Items.Count);
+    }
+
+    [TestMethod]
     public async Task TailPoll_DrainsMoreThanOnePage_WithoutLosingRows()
     {
         var core = new FakeCoreHostService();
