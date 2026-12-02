@@ -46,7 +46,9 @@
   - 首页 hero 位图在缓存页上保留（1280 宽解码约 3.5 MB），返回时不再短暂空白；
   - 设置页首帧只布局第一组卡片，其余 6 组在后续帧逐个展开（内容/顺序不变，把一次约 135 ms 的大布局拆到几帧）。
   - 实测（隐藏桌面、真实数据根、程序化导航）：重复切换 Settings **181–208 → 29–40 ms**、Main **65–86 → 37–45 ms**，History ≈23–27 ms、Devices ≈15–16 ms；UI 停顿 p99 **71 → 26–37 ms**、最大 **302 → 102–121 ms**。
-  - 每个进程首次打开仍有一次成本（History XAML 首次膨胀 ≈90 ms，Settings 首帧 177 → 115 ms），之后复用缓存。
+  - **启动空闲预热页面类型**（`PageWarmup`）：首帧后 1.2 s 起，分三帧依次构建 History / Settings / Devices 页面并立即丢弃，只为预热 XAML 类型/JIT/模板解析；进程内只做一次，`CB_DISABLE_PAGE_WARMUP=1` 可关闭。
+  - A/B 实测（同一会话相邻两轮）：首次打开 History **160.2 → 35.0 ms**、Settings **78.7 → 64.6 ms**、Devices 21.9 → 19.8 ms；代价是启动后约 1.9–2.2 s 的三帧 UI 工作（约 90 + 40 + 20 ms，已拆帧）。
+  - 注意：不长期保留页面实例。Frame 只缓存真正导航过的页面，自行 new 的页面无法塞进 Frame；启动阶段导航一遍会让用户看到页面闪切。页面本体仍由 Frame 按需创建/缓存（Main/Settings 已是 Required），真缓存化只多省 10–20 ms，但要为 History/Devices 补 suspend/resume 生命周期并常驻 VM 订阅，收益/复杂度不合算。
   - **左侧栏选择动画**：点导航项时先更新 `SelectedItem`（指示器动画即刻开始），页面构建/跳转推迟到下一轮 Low 优先级 UI 任务——此前首次打开页面的 90–180 ms 膨胀发生在 `ItemInvoked` 里，会把选择指示器动画挤掉，表现为“有时候没有切换动画”。
 - 验证：`scripts/ci/windows.ps1 -OutDir dist/ci/perf-batch1` 通过（240 项 MSTest、0 失败、`dotnet format --verify-no-changes` 全绿）；本轮日志页常驻与 WAL 修复另跑一次全量验证（见提交说明）。
 - 效果：托盘后台 120 s 平均 CPU **0.98% → 0.48%（单核）**；可见空闲的 `ui_cpu_ms_per_frame` 旧 0.307 → 新 0.263（配对 3 对）；首页 idle 帧 p99 8.6 → 7.3 ms（单轮）。

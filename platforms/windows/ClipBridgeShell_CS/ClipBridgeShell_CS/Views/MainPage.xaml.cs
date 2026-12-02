@@ -472,6 +472,9 @@ public sealed partial class MainPage : Page
             StartupTrace.Mark("mainpage-images-deferred");
             _ = LoadBackgroundImageAsync();
         });
+
+        // 其余页面的首次类型/JIT/XAML 成本挪到启动空闲：分帧构建后立即丢弃（见 PageWarmup）。
+        PageWarmup.Schedule();
     }
 
     private async void OnHeroImageOpened(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
