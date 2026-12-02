@@ -41,6 +41,8 @@ public sealed partial class ShellPage : Page
 
         ViewModel.NavigationService.Frame = NavigationFrame;
         ViewModel.NavigationViewService.Initialize(NavigationViewControl);
+        // 点导航项时先提交选中项（触发 NavigationView 选择动画），页面跳转随后在下一轮执行。
+        ViewModel.NavigationViewService.SelectionRequested += OnNavigationSelectionRequested;
 
         // TODO: Set the title bar icon by updating /Assets/WindowIcon.ico.
         // A custom title bar is required for full window theme and Mica support.
@@ -72,6 +74,12 @@ public sealed partial class ShellPage : Page
         KeyboardAccelerators.Add(BuildKeyboardAccelerator(VirtualKey.GoBack));
 
 
+    }
+
+    private void OnNavigationSelectionRequested(object item)
+    {
+        // 只更新 SelectedItem；真正的页面跳转由 NavigationViewService 在下一轮 UI 任务执行。
+        ViewModel.Selected = item;
     }
 
     private void ApplyLogsNavigationVisibility()
