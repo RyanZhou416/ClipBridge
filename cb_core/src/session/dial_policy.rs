@@ -2,17 +2,14 @@
 //
 // §4.4.10 会话骨架：**拨号决策的唯一状态机**（纯逻辑，不做任何 I/O）。
 //
-// 迁移背景：拨号状态以前散落在 `NetManager` 的三个字段里 ——
-//   `pending_dials: HashSet<String>`（防并发拨号）、
-//   `backoff_map: HashMap<String, BackoffState>`（失败次数 + 下次重试时间）、
-//   `known_peers: HashMap<String, PeerCandidate>`（地址簿）。
-// 三者必须一起读才敢决定"这次要不要拨"，于是判定逻辑被复制到了
-// `handle_discovery_event` / `maintain_sessions` / `perform_dial` 三处。
-// 本模块把三者合并成 `DialPolicy`：**所有**拨号决策都从它的方法里出。
+// 为什么有这一层：拨号决策要三份状态一起读才敢决定"这次要不要拨"——在途拨号
+// （防并发）、失败次数与下次重试时间（退避）、地址簿。状态分散存放时，判定逻辑
+// 就会被复制到 `handle_discovery_event` / `maintain_sessions` / `perform_dial`
+// 三处；本模块把三者合并成 `DialPolicy`：**所有**拨号决策都从它的方法里出。
 //
-// 与历史行为相比只有两条语义变化，都是 §4.4.10 要求的：
-//   1. 退避改为 `min(base·2^n, cap) × (1 ± 20% jitter)`（原来是精确的 2^n 秒），
-//      抖动避免多端在同一毫秒同时重连（重连风暴）；
+// 两条关键语义（§4.4.10 要求）：
+//   1. 退避是 `min(base·2^n, cap) × (1 ± 20% jitter)`：抖动避免多端在同一毫秒
+//      同时重连（重连风暴）；
 //   2. 连续失败达到阈值即**熔断**：不再自动重试，转 `Offline` 并让上层发
 //      `PEER_REQUIRES_ATTENTION`（外壳提示用户查网络/策略）。mDNS 再次发现该
 //      peer 视为"新时机"（半开）：清熔断、保留失败计数、放行一次拨号。
@@ -20,7 +17,7 @@
 // 地址簿类型是本模块的泛型参数 `C`：`session` 层不允许反向依赖 `net`（`net` 依赖
 // `session`，反向引用会成环），因此候选地址由 `net` 侧的 `PeerCandidate` 直接填充。
 
-#![allow(dead_code)] // t18 只交付模块，接线由 net 波次执行；接线完成后删除本行。
+#![allow(dead_code)] // 接线由 net 侧完成；接线完成后删除本行。
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;

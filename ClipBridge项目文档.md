@@ -187,7 +187,7 @@ Core 负责所有**跨平台一致**、与 UI 无关的能力，并且是“设�
 
 * **历史/数据库/缓存（Persistence）**
 
-    * SQLite / KV：devices / items / history / cache 索引
+    * SQLite / KV：`items` / `history` / `content_cache` / `trusted_peers` / `peer_rules` / `history_changes` 索引
     * 内容缓存 CAS（按 sha256 存 blob 文件），DB 仅存引用与状态
     * 清理策略：容量上限 / TTL / LRU / 历史上限
     * 去重（同 hash 内容不重复缓存、不重复广播）
@@ -234,7 +234,7 @@ Shell 负责所有**强依赖平台 API / 权限 / UI 交互**的能力，不直
 
 * **系统能力与权限**
 
-    * 系统安全存储：Keychain / Credential Manager / Android Keystore（供 Core 读写密钥/配对信息）
+    * 系统安全存储：Keychain / Credential Manager / Android Keystore（外壳负责保存账号密码；Core 不落盘密码）
     * 开机启动、后台常驻策略、通知（Android 前台服务等）
     * 网络权限/本地网络权限申请与提示（平台差异由壳处理）
 
@@ -432,17 +432,6 @@ ClipBridge 的“账号”是一个**本地账号域（Account Domain）**，用
     * 向某设备发送
     * 从某设备接收
 
-##### 临时跨账号授权（可选）
-
-* ClipBridge 支持通过 **临时邀请（Invite）** 的方式：
-
-    * 向其他账号的某一台设备**单向共享剪贴板**
-* 临时授权具有：
-
-    * 明确的方向（A → B）
-    * 明确的范围（仅元数据 / 允许正文 / 文件大小限制）
-    * 明确的时效（TTL）
-
 ##### 权限判定原则
 
 * 未通过账号证明的连接：
@@ -450,35 +439,26 @@ ClipBridge 的“账号”是一个**本地账号域（Account Domain）**，用
     * 默认无任何数据访问权限
 * 权限判断始终发生在**实际数据发送/拉取之前**
 
-#### 2.2.4.1 策略模型：规则（Rules）+ 临时授权（Grants）
+#### 2.2.4.1 策略模型：全局开关 + 单设备规则
 
-权限与策略层采用“双模型”以同时覆盖「同账号长期共享」与「跨账号临时共享」：
+策略只有两层：
 
-1. **长期规则 PeerRule（Rules）**
+1. **全局开关 `GlobalPolicy`**（`cb_init` 的 `app_config.global_policy`）
 
-* 作用域：`(account_uid, peer_device_id)`
-* 用途：控制“同账号设备之间”的默认行为
-* 支持：
+* `AllowAll`（默认）：按单设备规则放行
+* `DenyAll`：拒绝本机元数据广播（严格模式）
 
-    * 启用/禁用该设备
-    * 方向：双向 / 仅发送 / 仅接收
-    * 范围：仅元数据 / 允许正文 / 允许文件
-    * 限制：自动拉取大小、文件大小、请求频率、并发上限
+2. **单设备规则 `PeerRule`**（`peer_rules` 表，作用域 `(account_uid, device_id)`）
 
-2. **临时授权 TemporaryGrant（Grants）**
-
-* 作用域：绑定到某个 `peer_device_id`，带 TTL（过期自动失效）
-* 用途：允许“跨账号单向共享/短期共享”
-* 特点：
-
-    * 明确方向、范围、限制与过期时间
-    * 可撤销（revoked）
+* `share_to_peer`：是否向该设备分享（出站）
+* `accept_from_peer`：是否接收该设备的内容（入站）
+* 默认两者均允许；运行期用 `cb_set_peer_policy` 修改，成功发 `PEER_CHANGED`
 
 **策略判定顺序（固定）：**
 
-* 若会话已通过 OPAQUE 且属于当前 `ActiveAccount` → 使用 PeerRule 判定
-* 否则 → 检查 TemporaryGrant（未过期/未撤销）
-* 否则 → 拒绝（`PERMISSION_DENIED`）
+* 未通过账号证明 / 对端身份未知 → 拒绝（fail-closed）
+* 已认证 → 出站看 `share_to_peer`、入站看 `accept_from_peer`；规则不存在时按默认（允许）
+* 限额（软/硬上限）另由 `policy::decide()` 判定，不改变会话在线状态
 
 
 ---
@@ -664,7 +644,7 @@ Core 内部网络与安全相关模块建议拆分为：
 * `DiscoveryService`
 * `SessionManager`
 * `OpaqueAuth`
-* `PolicyEngine`
+* `Policy`（`policy.rs` + `session/admit.rs`）
 
 #### 3.3.1.1 数据权威边界（Single Source of Truth）
 
@@ -672,7 +652,7 @@ Core 内部网络与安全相关模块建议拆分为：
 
 * **AccountManager**：账号域权威（`ActiveAccount`、OPAQUE 记录解密态、account_tag）
 * **SessionManager**：设备会话权威（peer 列表、连接状态机、重连/退避、streams）
-* **PolicyEngine / PolicyStore**：权限权威（PeerRule、TemporaryGrant、判定顺序）
+* **Policy**：权限权威（`GlobalPolicy` + `peer_rules`；判定在 `session/admit.rs`）
 
 Shell 仅负责展示与用户输入，不维护权威状态；所有“是否在线/是否允许/失败原因”等由 Core 事件上报。
 
@@ -733,20 +713,10 @@ Shell 仅负责展示与用户输入，不维护权威状态；所有“是否�
 
 ##### 数据存储
 
-* 每个账号本地保存：
-
-    * OPAQUE Client Registration Record
-    * OPAQUE Server Registration Record
-* 记录通过系统安全存储或加密文件保存。
-* SQLite 存（每 account_uid）：
-
-  * `client_record_ciphertext` + `client_record_nonce`
-  * `server_record_ciphertext` + `server_record_nonce`
-  * `record_version`
-  * `key_id`（字符串）
-  * `key_version`（int）
-* **plaintext data_key 不落盘**
-* Core 使用 `data_key(account_uid)` 对 OPAQUE record 做 AEAD（带完整性校验）
+* OPAQUE 注册记录**不落盘**：由账号密码实时推导（`crypto.rs` 以 `SHA-512(password)` 前 32 字节作确定性种子，跑一遍 Client/Server 注册流程）。
+* 进程内缓存 `(ServerSetup, ServerRegistration)`（`OnceLock<Mutex<...>>`，键为 `SHA-512(password)` 前 16 字节 hex）：同一密码只计算一次；改密码后缓存自然失效。
+* 因此不存在 `client_record_ciphertext` / `server_record_ciphertext` / `record_version` / `data_key` 或 keystore 包裹这些字段；密码由外壳在 `cb_init` 传入，Core 用 `SecretString` 在 drop 时擦除。
+* Core 侧校验：空/纯空白密码拒绝；短密码（<12 字符或与账号同名）接受但打 WARN 日志（不阻断）。
 
 
 ##### 握手流程（简化）
@@ -763,86 +733,39 @@ Shell 仅负责展示与用户输入，不维护权威状态；所有“是否�
 * 抗中间人
 * 抗离线撞库
 
-#### 3.3.4.1 OPAQUE 记录存储与轮换
+#### 3.3.4.1 记录来源与轮换（当前实现）
 
-本机对每个账号维护两份 OPAQUE 注册记录：
+* 注册记录由密码**确定性推导**：同一密码得到同一 `ServerSetup` / `ServerRegistration`；不落盘、无 `record_version`。
+* “轮换”等价于**换密码**：新密码推导出全新记录，进程内缓存按密码哈希换键；不存在旧记录的保留或回滚。
+* 缓存只在内存：进程重启后首次握手重新计算（单次约 2×Argon2id(19 MiB)，因此必须缓存）。
 
-* `OpaqueRecord(role=Client)`
-* `OpaqueRecord(role=Server)`
+#### 3.3.4.2 静态加密与 Keystore（当前实现）
 
-记录以二进制 blob 形式保存，并要求 **静态加密（at-rest encryption）**：
-
-* ciphertext 存 SQLite
-* wrap_key / keystore 由 Shell 提供或托管（Windows Credential Manager / macOS Keychain / Android Keystore）
-
-密码更改或安全升级时支持轮换：
-
-* 生成新记录并更新 `record_version`
-* 旧记录保留或清理由策略决定（推荐保留一段时间用于回滚）
-
-#### 3.3.4.2 静态加密与 Keystore 契约（v1）
-
-* **每个 `account_uid` 一把 data_key**
-* `key_id` 固定命名：`clipbridge/{account_uid}/opaque_data_key/v1`
-* 轮换策略：保留最近 **2** 版，保留 **7 天**
-* keystore 不可用：报错并禁用账号功能（不降级、不明文）
-
-#### 3.3.4.3 开发阶段过渡策略（Dev Only）
-
-鉴于 OPAQUE 实现复杂度较高，为确保 **M1 里程碑（网络闭环）** 顺利交付，允许在开发阶段使用 **Pre-Shared Key (PSK)** 模式暂时替代：
-
-* **Debug 模式**：若编译时开启 `feature = "unsafe-dev-auth"` 或配置中 `auth_mode="dev_psk"`。
-* **替代逻辑**：
-  * `OPAQUE_START` / `RESPONSE` / `FINISH` 流程被跳过。
-  * HELLO 之后直接验证 `account_tag` 是否匹配（或验证一个静态 PSK）。
-  * 验证通过直接发送 `AUTH_OK`。
-
-* **验收约束**：**M2（元数据同步）交付前必须移除此逻辑**，完整上线 OPAQUE。
+* **当前没有 OPAQUE 记录的 at-rest 持久化**（见 3.3.4.1），因此也没有 `data_key`、`key_id` 或记录版本轮换。
+* Core 不落盘账号密码；密码由外壳持有并在 `cb_init` 传入，Core 侧用 `SecretString` 在 drop 时擦除。
 
 ---
 
-### 3.3.5 PolicyEngine（权限判定）
+### 3.3.5 权限判定（当前实现）
 
 #### 判定输入
 
-* 连接类型（账号 / 临时授权）
-* 对端 device_id
-* 请求类型（广播 / 拉取正文 / 文件）
+* 已认证的对端 `device_id`（未认证一律拒绝）
+* 请求方向（出站广播 / 入站接收）
+* 内容类别与大小（`policy::decide` 的软/硬上限）
 
 #### 判定输出
 
-* `ALLOW`
-* `DENY`
-* `LIMITED`（受限大小 / 频率）
+* 允许
+* 拒绝（`PERMISSION_DENIED` / `CONTENT_TOO_LARGE`）
 
 #### 判定调用点
 
-* 发送元数据前
-* 接收拉取请求前
-* 文件流建立前
+* 发送元数据前（`share_to_peer`）
+* 接收拉取请求前（`accept_from_peer`）
+* 文件流建立前（同上 + 硬上限）
 
-#### 3.3.5.1 PeerRule / TemporaryGrant 数据模型定型
-
-PolicyEngine 的判定数据来自两类存储对象：
-
-* `PeerRule(account_uid, device_id)`：同账号长期规则（默认自动创建）
-* `TemporaryGrant(grant_id, device_id)`：临时授权（跨账号/短期）
-
-PolicyEngine 判定 API（概念）：
-
-* 输入：
-
-    * `active_account_uid`（可空）
-    * `device_id`
-    * `session_is_account_verified`
-    * `request_kind`（SendMeta / ReceiveMeta / FetchContent / SendFile / ReceiveFile）
-* 输出：`ALLOW / DENY(code) / LIMITED(limits)`
-
-判定顺序固定：
-
-1. 若 `session_is_account_verified` 且 `active_account_uid` 存在 → 查 `PeerRule`
-2. 否则 → 查未过期且未撤销的 `TemporaryGrant`
-3. 否则 → `DENY(PERMISSION_DENIED)`
+判定实现是 `session/admit.rs` 的纯函数（输入 `PeerRule` 快照 / `ItemKind` / 尺寸）；`PeerRule` 由 `SessionActor` 经写连接读取（`store/peers.rs`）。
 
 ---
 
@@ -930,7 +853,7 @@ PolicyEngine 判定 API（概念）：
 * `recent_msg_ids`：短期去重/重放保护（可选但推荐）
 
 不变量：任何剪贴板数据操作必须满足
-`state ∈ {AccountVerified, Online}` 且 `PolicyEngine` 判定为允许。
+`state ∈ {AccountVerified, Online}` 且准入判定（`session/admit.rs`）为允许。
 
 ---
 
@@ -1357,7 +1280,6 @@ DiscoveryService 更新 `PeerCandidate.addrs` 后：
 | 错误码                 | 含义       |
 | ------------------- | -------- |
 | `PERMISSION_DENIED` | 权限不足     |
-| `SHARE_EXPIRED`     | 临时授权已过期  |
 | `CONTENT_TOO_LARGE` | 内容超过允许大小 |
 | `RATE_LIMITED`      | 触发限流     |
 
@@ -1606,7 +1528,7 @@ v1 中该尾帧为**可选**：实现可以只用 FIN 作为结束标志。
 
 错误约束（与 3.3.11.5 原则一致）：
 
-* 权限错误（PERMISSION_DENIED / SHARE_EXPIRED）不得自动重试
+* 权限错误（`PERMISSION_DENIED`）不得自动重试
 * 内容错误（ITEM_NOT_FOUND / CONTENT_UNAVAILABLE）只影响该 transfer，不影响 Session
 
 ## 3.4 协议与通信流程（Protocol & Communication）
@@ -1764,8 +1686,7 @@ ClipBridge 使用 **mDNS / DNS-SD** 在局域网内广播服务实例。
 
 在发送元数据前，必须通过 Policy 判定：
 
-* 是否允许向该设备发送
-* 是否为临时授权 / 单向授权
+* 是否允许向该设备发送（`share_to_peer`；对端身份未知一律拒绝）
 
 失败返回 `PERMISSION_DENIED`。
 
@@ -1800,19 +1721,6 @@ ClipBridge 使用 **mDNS / DNS-SD** 在局域网内广播服务实例。
 - 若 `kind=text` 且 `size_bytes <= text_auto_prefetch_bytes`（默认 1MB），Core **可自动触发一次** `ensure_content_cached(item_id)` 把正文预取到本地 CAS
 - 该预取本质仍走 Lazy Fetch 的 `GET_ITEM_CONTENT` 流程，只是由 Core 自动触发，而非用户粘贴触发
 - 图片/文件默认不预取（避免无意带宽/磁盘消耗）
-
----
-
-### 3.4.8 临时跨账号共享（可选）
-
-ClipBridge 支持通过临时邀请机制实现跨账号单向共享：
-
-* 邀请生成方创建临时授权（TTL + scope）
-* 接收方使用邀请码建立临时会话
-* 临时会话不参与账号发现与 OPAQUE
-* TemporaryGrant 会话不参与 账号归属 OPAQUE，但仍必须建立加密传输层，并通过邀请凭证完成等效的一次性认证。
-
-权限由 **Temporary Grant** 决定，过期后自动失效。
 
 ---
 
@@ -1852,12 +1760,7 @@ ClipBridge 支持通过临时邀请机制实现跨账号单向共享：
 > Core（Rust 内核 + C ABI + 执行模型 + 生命周期 + 文件结构 + 能力归属）的唯一权威规范是
 > [`ClipBridge项目核心文档.md`](ClipBridge项目核心文档.md) 的第 4 章（4.0–4.11）。
 >
-> 本文件此前保留了一份 §4 副本，与核心文档已产生 877 处差异（目录树、`crates/cb_core_ffi` 边界、
-> handle 交付方式、事件清单等均为过时口径），是典型的“第二处事实源”。为避免读者按过时结构写代码，
-> 此处改为指针；查阅旧版请用 git 历史：`git log -p -- ClipBridge项目文档.md`。
->
-> 核心文档没有的“2026-04-25 冻结基线”小节（旧的指针式 handle 交付口径）已被 4.8.1/4.8.4 的世代句柄方案取代，
-> 属明确废弃口径，不再保留。
+> 本文件不保留 §4 副本；改 Core 契约只改核心文档，避免第二处事实源。
 
 # 5) Windows 外壳
 
@@ -3670,14 +3573,12 @@ ClipBridge 使用 **cargo-deny** 进行供应链检查：
 
 ---
 
-### 6.3.5 已弃用工具说明
+### 6.3.5 不使用的工具
 
-以下工具为历史 C++ 方案遗留，**已不再使用**：
+以下工具不在当前构建/格式化链中；C# 由 `.editorconfig + dotnet format` 统一控制（§6.3.3）：
 
 * `.clang-format`
 * `.clang-tidy`
-
-文档中不再作为现行规范。
 
 ---
 
@@ -3762,7 +3663,7 @@ ClipBridge 使用 **cargo-deny** 进行供应链检查：
 * **并发模型**：Swift Concurrency（`async/await`）为主，必要时 Combine 辅助事件发布
 * **Core 互操作**：Rust `cdylib` + C ABI + 统一 `clipbridge_core.h`
 * **配置与本地设置**：`UserDefaults` + app sandbox 路径
-* **密钥与敏感信息**：macOS Keychain（与文档中的 keystore 契约对齐）
+* **密钥与敏感信息**：macOS Keychain（保存账号密码；Core 不落盘，见 3.3.4.1）
 * **日志**：Shell 本地 `OSLog` + Core 权威日志库（双通道，Core 为业务权威）
 * **发布**：`.app`（后续可扩展 `.dmg`），标准 codesign + notarization 流程
 
@@ -3894,7 +3795,7 @@ ClipBridge 使用 **cargo-deny** 进行供应链检查：
 ### 7.7.4 密钥存储与账号切换
 
 * 账号敏感数据进入 Keychain，不落明文文件
-* `key_id` 命名与 Core 契约保持一致：`clipbridge/{account_uid}/opaque_data_key/v1`
+* 账号密码由 Keychain 保存，Core 侧零落盘（见 3.3.4.1）
 * 账号切换时执行证书/信任重建策略，与 Windows 行为保持同语义
 
 ---

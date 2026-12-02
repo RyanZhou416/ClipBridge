@@ -144,8 +144,8 @@ public class CoreInterop {
 	}
 
 	/**
-	 * 解析 {@code data.handle}：目标态是十进制字符串（u64 超出 JSON 安全整数范围）；
-	 * JSON 数字形态仅在过渡期出现，两者都按无符号 64 位解析，**绝不**当指针。
+	 * 解析 {@code data.handle}：十进制字符串（u64 超出 JSON 安全整数范围）；
+	 * JSON 数字形态同样按无符号 64 位解析，**绝不**当指针。
 	 */
 	private static long parseHandle(Object rawHandle) {
 		if (rawHandle == null || rawHandle == JSONObject.NULL) {

@@ -25,7 +25,7 @@
 //! - [`handle`]：世代句柄表、`instance_id` / `event_seq`、幂等 shutdown 语义。
 //! - [`marshal`]：C 字符串 / DTO 解析（历史 `bridge.rs` 内容）。
 //! - [`errors`]：稳定错误码（历史 `error.rs` 内容，对齐 §4.7.1 `ErrorCode`）。
-//! - [`exports`]：全部 `#[no_mangle] pub extern "C" fn cb_*`，只写一次（35 符号）。
+//! - [`exports`]：全部 `#[no_mangle] pub extern "C" fn cb_*`，只写一次（33 符号）。
 
 // C ABI 入口必须接收裸指针，且不能声明成 `unsafe fn`（否则头文件语义与 C 侧调用约定都要改）。
 // 空指针 / 世代 / 存活检查由每个入口的 `enter()` 统一完成，因此在本 crate 统一关闭该 lint。

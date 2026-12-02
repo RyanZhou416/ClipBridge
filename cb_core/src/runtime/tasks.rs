@@ -1,10 +1,9 @@
 // cb_core/src/runtime/tasks.rs
 //
-// t46（§4.4.1 I5）：Core 内所有异步任务的归属登记（`CoreTasks` 薄封装）。
+// Core 内所有异步任务的归属登记（`CoreTasks` 薄封装）。
 //
-// 目标（分步落地，本任务只做基础设施）：**所有 `tokio::spawn` 必须归属某个
-// `TaskTracker`，owner 退出即取消**。当前仍有 14 处裸 `tokio::spawn`（arch 门禁
-// `i5_detached_spawn_budget_only_shrinks` 已登记书面豁免），迁移在 t47/t48 完成。
+// 目标：**所有 `tokio::spawn` 必须归属某个 `TaskTracker`，owner 退出即取消**。
+// 生产代码里的裸 `tokio::spawn` 由 `arch.rs::i5_no_raw_tokio_spawn_in_src` 硬断言为 0。
 //
 // 设计约束：
 // - **只做薄封装**：内部就是 `Arc<TaskTracker>`，不复制 tokio 的调度逻辑；
@@ -16,7 +15,7 @@
 //   以 `Cancelled` 结束）——这是“拒绝新任务”的稳定版表达；owner 退出前应先
 //   `close()` 再 `wait()`，`wait()` 只等已登记任务。
 //
-// 关闭编排（t48）用法：阶段 4/6 里 `tasks.close()` → 在有界 deadline 内
+// 关闭编排用法：阶段 4/6 里 `tasks.close()` → 在有界 deadline 内
 // `tasks.wait().await`；`len()` 进 health（`tasks_alive`），只读无锁（原子读）。
 
 use std::future::Future;
@@ -91,8 +90,8 @@ impl CoreTasks {
 	///
 	/// 关闭编排运行在引擎的普通线程里（不在 tokio runtime 内），因此用
 	/// TaskTracker::len() 的原子读做同步有界等待，而不是 wait() future
-	/// （后者需要 runtime；在这里 lock_on 会额外起 runtime/线程）。
-	/// 超时只返回 alse（调用方记录诊断），**不 panic、不死等**。
+	/// （后者需要 runtime；在这里 `block_on` 会额外起 runtime/线程）。
+	/// 超时只返回 `false`（调用方记录诊断），**不 panic、不死等**。
 	pub(crate) fn close_and_wait_bounded(&self, timeout: std::time::Duration) -> bool {
 		self.close();
 		let deadline = std::time::Instant::now() + timeout;
@@ -163,7 +162,7 @@ mod tests {
 		assert_eq!(tasks.len(), 0);
 	}
 
-	/// §4.4.9 / t50：close_and_wait_bounded 必须先 close 再**有界**等待；
+	/// §4.4.9：close_and_wait_bounded 必须先 close 再**有界**等待；
 	/// 任务在超时前结束 → true 且 len 归零。
 	#[test]
 	fn close_and_wait_bounded_returns_true_when_tasks_finish() {

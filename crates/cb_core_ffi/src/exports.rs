@@ -1,8 +1,8 @@
-//! 全部 `#[no_mangle] pub extern "C" fn cb_*` 定义，**只写一次**（§4.8.7 的 35 符号）。
+//! 全部 `#[no_mangle] pub extern "C" fn cb_*` 定义，**只写一次**（§4.8.7 的 33 符号）。
 //!
 //! 三个平台 cdylib（Windows / macOS / Android）都通过
 //! `pub use cb_core_ffi::exports::*;` 复用这份完整表面，因此不存在 feature flag 或
-//! 平台子集：35 个符号在三个平台上完全一致，且与 `platforms/*/include/clipbridge_core.h`
+//! 平台子集：33 个符号在三个平台上完全一致，且与 `platforms/*/include/clipbridge_core.h`
 //! 逐条对应（头文件是本文件的规范投影，改签名必须同时改头文件）。
 //!
 //! # 三类入口（§4.5.1 / §4.8.2）
@@ -14,7 +14,6 @@
 //! | 查询 | 有界同步（`QUERY_DEADLINE`，默认 2s），支持 `after_seq` 增量 | [`cb_list_history`] [`cb_get_item_meta`] [`cb_list_peers`] [`cb_get_status`] [`cb_query_cache_stats`] [`cb_query_net_stats`] [`cb_query_activity_stats`] |
 //! | 日志 | 唯一的 `int` 返回 + 出参风格（需同时回传行数 / 新 ID） | [`cb_logs_write`] 等 9 个 |
 //! | 维护 / 导出 | 备份、清库 | [`cb_export_backup`] [`cb_clear_core_db`] [`cb_clear_logs_db`] |
-//! | 废弃保留 | 符号保留、语义为空操作 | [`cb_plan_local_ingest`] [`cb_clear_stats_db`] |
 //!
 //! # 本地摄入（§4.5.1：命令入口 + 异步管道）
 //!
@@ -42,13 +41,13 @@
 //! `history_changes`，所以删除/保留策略淘汰也能被增量发现），`before_seq` 是
 //! `history_id` 展示序；数值可能重合但语义不同，不可混用。
 //! 三个方向都走**同一个** `Core::list_history_page(after_seq, before_seq, limit)`
-//! （`cb_core` 侧 t30 + A4 交付），不存在“首拉一套、增量另一套”的分叉；原来的占位
+//! （`cb_core` 侧 A4 交付），不存在“首拉一套、增量另一套”的分叉；原来的占位
 //! 失败路径（非 0 `after_seq` → `PROTOCOL_MISMATCH`）已删除。
 //!
 //! `cb_list_peers` 的 `after_seq` 走 `Core::list_peers_page(after_seq)`（内存投影，
 //! 零往返），`None` / `Some(0)` 的首拉与增量同样共用一个入口。
 //!
-//! `cb_clear_core_db` 由 `Core::clear_core_db()` 接通（t31）。
+//! `cb_clear_core_db` 由 `Core::clear_core_db()` 接通。
 
 use cb_core::api::{Core, CoreEventSink};
 use std::os::raw::{c_char, c_void};
@@ -154,7 +153,7 @@ pub extern "C" fn cb_init(
 /// 之后任何调用（含空句柄 `CB_HANDLE_INVALID`）同样返回成功空 envelope：
 /// `{"ok":true,"data":{}}`。返回后不再有任何事件回调（§4.5.2）。
 ///
-/// **有界同步**（§4.8.6 / t44）：返回前串完六阶段关闭（每阶段有 deadline）并等
+/// **有界同步**（§4.8.6）：返回前串完六阶段关闭（每阶段有 deadline）并等
 /// 事件泵 `Quiet`，最坏耗时小于 `sum(阶段 deadline) + Quiet`（典型 < 2 s）。
 /// 它不保证“立即返回”，但保证“一定返回”——外壳若不想阻塞自己的线程，请在
 /// 后台线程调用；不要把它当成投递式关闭。
@@ -542,7 +541,7 @@ pub extern "C" fn cb_list_peers(h: cb_handle, query_json: *const c_char) -> *con
 /// - `event_seq`：已转发给外壳的事件条数（单调递增的水位）。
 ///
 /// 目标态的首部字段 `phase` / `health` / `counts` 依赖 runtime-owner 的
-/// `Core::status()`（t21/t23）；本版本**不伪造**这些字段，外壳按 §4.5.3
+/// `Core::status()`；本版本**不伪造**这些字段，外壳按 §4.5.3
 /// “未识别字段必须忽略 / 缺省字段自行兜底”处理。
 #[no_mangle]
 pub extern "C" fn cb_get_status(h: cb_handle) -> *const c_char {
@@ -948,45 +947,6 @@ pub extern "C" fn cb_clear_logs_db(h: cb_handle) -> *const c_char {
 			.core()
 			.with_log_store(|log_store| log_store.clear_logs_db())?;
 		Ok(ok_json(serde_json::json!({ "ok": true })))
-	}));
-
-	ffi_result(FfiCode::InternalError, run)
-}
-
-// ============================================================================
-// 废弃保留（2 个符号）：符号仍在，语义为**空操作**（§4.8.7）
-//
-// 实现必须返回 {"ok":true,"data":{"deprecated":true}}，不得报错、不得执行任何
-// 副作用。唯一例外是句柄语义：空/失效句柄仍按 §4.8.4 规则 3 返回
-// CORE_SHUTTING_DOWN（“失效句柄不 panic”优先于“废弃入口不报错”）。
-// ============================================================================
-
-/// 废弃：ingest 已全异步，plan 阶段内化为 ingest 管道的第一步（§4.5.1）。
-///
-/// 不解析 `snapshot_json`、不触碰任何存储，恒返回
-/// `{"ok":true,"data":{"deprecated":true}}`。
-#[no_mangle]
-pub extern "C" fn cb_plan_local_ingest(
-	h: cb_handle,
-	_snapshot_json: *const c_char,
-) -> *const c_char {
-	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
-		let _entry = enter(h)?;
-		Ok(ok_json(serde_json::json!({ "deprecated": true })))
-	}));
-
-	ffi_result(FfiCode::InternalError, run)
-}
-
-/// 废弃：`stats.db` 子系统已删除，统计改由 `cb_query_*_stats` 从
-/// core.db / CAS / history 实时计算。
-///
-/// 恒返回 `{"ok":true,"data":{"deprecated":true}}`，没有可清空的持久化数据。
-#[no_mangle]
-pub extern "C" fn cb_clear_stats_db(h: cb_handle) -> *const c_char {
-	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
-		let _entry = enter(h)?;
-		Ok(ok_json(serde_json::json!({ "deprecated": true })))
 	}));
 
 	ffi_result(FfiCode::InternalError, run)

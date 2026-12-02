@@ -1,8 +1,8 @@
 // cb_core/src/planes/net/maintenance.rs
 //
-// t34（G4b）：从 `cb_core/src/net/` 整体迁入 `planes::net`（纯移动，零行为变更）。
+// 从 `cb_core/src/net/` 整体迁入 `planes::net`（纯移动，零行为变更）。
 //
-// t27（G4a）机械拆分：发现事件、会话回收 / 退避维护、peer 快照与数据端点轮转。
+// 机械拆分：发现事件、会话回收 / 退避维护、peer 快照与数据端点轮转。
 
 use super::data_link::advertised_endpoint_list;
 use super::dial::BackoffState;

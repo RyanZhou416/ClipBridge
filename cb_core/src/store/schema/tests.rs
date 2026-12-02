@@ -1,6 +1,6 @@
 // cb_core/src/store/schema/tests.rs
 //
-// t18 机械拆分：从 store/schema.rs 的 `mod tests` 原样搬出的迁移/PRAGMA 测试（纯移动，零行为变更）。
+// 机械拆分：从 store/schema.rs 的 `mod tests` 原样搬出的迁移/PRAGMA 测试（纯移动，零行为变更）。
 // 共享夹具见 `test_fixtures`；断言逐字保留。
 
 use super::test_fixtures::*;

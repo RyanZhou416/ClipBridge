@@ -2,10 +2,10 @@
 //
 // §4.4.10 / §4.4.4：单条传输的生命周期状态机。
 //
-// 迁移背景：t18 把原 `session/actor.rs` 整块搬进 `transfer/mod.rs` 时，传输状态是
-// **隐式**的 —— 它散在 `ReceiverState` / `SenderState` / `ItemDeleteDecision` 等几个
-// 结构体字段里，没有任何地方能回答"这条 transfer 现在到底在哪个阶段""这个阶段
-// 允不允许发 `CONTENT_CACHED`"。后果是所有"结束路径"（正常提交、对端取消、本地
+// 为什么要把状态机显式化：把传输状态留在 `ReceiverState` / `SenderState` /
+// `ItemDeleteDecision` 等结构体字段里（**隐式**状态）时，没有任何地方能回答
+// "这条 transfer 现在到底在哪个阶段"、"这个阶段允不允许发 `CONTENT_CACHED`"。
+// 后果是所有"结束路径"（正常提交、对端取消、本地
 // 取消、超时、写盘失败、越界）各自维护一份收尾代码，漏一处就泄漏 permit / tmp。
 //
 // 本文件把状态机显式化，`registry.rs` 的 `finish_transfer` 是唯一的结束出口：

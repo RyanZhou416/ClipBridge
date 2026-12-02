@@ -1,6 +1,6 @@
 // cb_core/src/store/schema/test_hooks.rs
 //
-// t18 机械拆分：从 store/schema.rs 原样搬出的 test-only 迁移注入钩子（纯移动，零行为变更）。
+// 机械拆分：从 store/schema.rs 原样搬出的 test-only 迁移注入钩子（纯移动，零行为变更）。
 
 use std::cell::Cell;
 

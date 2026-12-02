@@ -6,7 +6,7 @@ use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 /// 收集事件的测试 sink：`common::mk_core` 的 `PrintSink` 会丢弃事件，
-/// 而 t21 的异步语义必须靠「结算事件」来断言。
+/// 而异步语义必须靠「结算事件」来断言。
 struct ChannelSink(mpsc::Sender<String>);
 
 impl CoreEventSink for ChannelSink {
@@ -39,7 +39,7 @@ fn mk_core_with_events(
 
 	let (tx, rx) = mpsc::channel();
 	let sink: Arc<dyn CoreEventSink> = Arc::new(ChannelSink(tx));
-	let core = Core::init(cfg, sink);
+	let core = Core::try_init(cfg, sink).expect("Core must initialize");
 	(core, rx, dirs)
 }
 
@@ -62,7 +62,7 @@ fn wait_for_event(events: &mpsc::Receiver<String>, ty: &str) -> serde_json::Valu
 	panic!("event {ty} did not arrive within 10s");
 }
 
-/// t21（§4.5.1）：`ingest_local_copy` 是**命令入口** —— 立刻返回 `request_id`，
+/// `ingest_local_copy` 是**命令入口** —— 立刻返回 `request_id`，
 /// 落库/哈希/CAS 全在 CPU 槽位内完成，结果只走事件。
 #[test]
 fn ingest_command_returns_request_id_and_settles_via_events() {
@@ -108,7 +108,7 @@ fn ingest_command_returns_request_id_and_settles_via_events() {
 	assert!(persisted, "异步摄入必须最终落库: {item_id}");
 }
 
-/// t21（§4.8.6 A）：超硬上限是**入口层**同步失败 —— 不投递、不产生结算事件，
+/// 超硬上限是**入口层**同步失败 —— 不投递、不产生结算事件，
 /// 错误里带稳定码 `CONTENT_TOO_LARGE`（壳侧按码分支，不看文案）。
 #[test]
 fn ingest_hard_cap_is_rejected_at_the_boundary_without_events() {
@@ -129,7 +129,7 @@ fn ingest_hard_cap_is_rejected_at_the_boundary_without_events() {
 		format!("{error:#}").contains("CONTENT_TOO_LARGE"),
 		"入口层错误必须携带稳定码: {error:#}"
 	);
-	// t23 起 `Core::init` 会持续发 `CORE_PHASE` 启动/就绪事件；"无事件"在这里的
+	// `Core::try_init` 会持续发 `CORE_PHASE` 启动/就绪事件；"无事件"在这里的
 	// 契约含义是**没有结算事件**：被入口层拒绝的命令不投递，因此绝不能出现
 	// `ITEM_META_ADDED` / `INGEST_REJECTED`。
 	let deadline = Instant::now() + Duration::from_millis(300);
@@ -149,7 +149,7 @@ fn ingest_hard_cap_is_rejected_at_the_boundary_without_events() {
 	}
 }
 
-/// t21（§4.5.1）：`ensure_content_cached` 在边界生成 `transfer_id` 并立即返回，
+/// `ensure_content_cached` 在边界生成 `transfer_id` 并立即返回，
 /// 本机命中时 `CONTENT_CACHED.transfer_id` 必须与返回值是同一条 id。
 #[test]
 fn ensure_content_cached_local_hit_uses_boundary_transfer_id() {

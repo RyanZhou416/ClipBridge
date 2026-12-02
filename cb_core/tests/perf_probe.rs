@@ -95,7 +95,7 @@ fn make_core(root: &Path, disable_network: bool) -> Core {
 		disable_network,
 	};
 
-	Core::init(cfg, Arc::new(NoopSink))
+	Core::try_init(cfg, Arc::new(NoopSink)).expect("Core must initialize")
 }
 
 /// 一次测量的描述性统计。样本单位是微秒（µs）。

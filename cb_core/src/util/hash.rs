@@ -1,15 +1,17 @@
 // cb_core/src/util/hash.rs
 //! 哈希能力（L0）：SHA-256 的**唯一实现入口**（§4.11.2 #1/#2）。
 //!
-//! 五条实现约束（§4.11.2，G10 门禁会检查）：
+//! 五条实现约束（§4.11.2；约束 2 由 `arch.rs::g10c_hex_only_in_util_hash` 机械检查）：
 //! 1. 一次性（[`sha256_hex`]）、流式（[`sha256_reader`]）、文件（[`sha256_file`]）
 //!    共用同一段分块驱动（`drive_sha256`），不存在第二份字节驱动序列；
-//! 2. `hex::encode` 只允许出现在本文件；
+//! 2. `hex::encode` / `hex::decode` 只允许出现在本文件（`arch.rs::g10c_hex_only_in_util_hash`
+//!    守着）；其它模块需要 hex 时调 [`hex_lower`]；
 //! 3. 文件版返回 `(hex, bytes_read)`，让 finalize 一次遍历同时得到 hash 与大小；
 //! 4. 本模块**不做 I/O 策略**（进度/取消由调用方包装 reader 注入），保持纯、
 //!    可并行、可单测；
-//! 5. SHA-256 的触发者白名单只有 3 个——ingest 管道、transfer finalize、
-//!    cert fingerprint；出现第 4 处即缺陷。
+//! 5. SHA-256 的触发者白名单只有 4 个——ingest（`clipboard.rs`）、CAS 自校验
+//!    （`content/blob.rs`）、transfer finalize（`session/transfer/recv/begin.rs`）、
+//!    cert fingerprint（`session/handshake/hello.rs`）；出现第 5 处即缺陷。
 //!
 //! `sha256 hex` 的**校验**不在本文件：唯一校验入口是
 //! [`crate::model::hash::Sha256Hex`]（构造即校验）。
@@ -51,16 +53,16 @@ fn drive_sha256<R: Read + ?Sized>(reader: &mut R) -> std::io::Result<(String, u6
 		hasher.update(&buf[..read]);
 		bytes_read = bytes_read.saturating_add(read as u64);
 	}
-	// 约束 ②：`hex::encode` 全仓只允许出现在本文件（G10 门禁）。
+	// 约束 ②：`hex::encode` 全仓只允许出现在本文件（`arch.rs::g10c_hex_only_in_util_hash`）。
 	let hex = hex_lower(hasher.finalize().as_slice());
 	Ok((hex, bytes_read))
 }
 
 /// 小写 hex 编码：**唯一**的 hex 编码入口（约束 ②）。
 ///
-/// `hex::encode` 全仓只允许出现在本文件；其它模块（例如 OPAQUE 的 SHA-512 缓存键、
-/// transfer finalize 的 ring 摘要）需要 hex 时调用本函数，而不是各自再引 `hex`。
-pub fn hex_lower(bytes: &[u8]) -> String {
+/// `hex::encode` / `hex::decode` 只允许出现在本文件；crate 内其它模块（例如 OPAQUE 的
+/// SHA-512 缓存键）需要 hex 时调用本函数，而不是各自再引 `hex`。
+pub(crate) fn hex_lower(bytes: &[u8]) -> String {
 	hex::encode(bytes)
 }
 

@@ -1,6 +1,6 @@
 // cb_core/src/store/schema/test_fixtures.rs
 //
-// t18 机械拆分：从 store/schema.rs 的 `mod tests` 原样搬出的测试夹具（纯移动，零行为变更）。
+// 机械拆分：从 store/schema.rs 的 `mod tests` 原样搬出的测试夹具（纯移动，零行为变更）。
 // 旧库构造（v3/v4）与 PRAGMA 查询辅助函数；可见性由模块内私有放宽到 `pub(super)`，
 // 供 `schema::tests` 使用。
 

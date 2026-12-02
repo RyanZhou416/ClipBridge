@@ -1,6 +1,6 @@
 // cb_core/src/runtime/shutdown.rs
 //
-// t23（§4.4.9）：Shutdown 六阶段编排引擎。
+// Shutdown 六阶段编排引擎。
 //
 // 六阶段是**数据**（`Vec<ShutdownAction>`），由 `api/mod.rs::Inner::shutdown`
 // 按当前执行体句柄构建；本文件只负责：
@@ -149,7 +149,7 @@ pub(crate) const PHASE_NAMES: [&str; budget::SHUTDOWN_PHASE_COUNT] = [
 /// 关闭中/已关闭，函数立即返回（§4.4.9：第二次 `cb_shutdown` 立即成功）。
 pub(crate) fn run(mut actions: Vec<ShutdownAction>, gate: &AtomicBool) -> ShutdownReport {
 	let started = Instant::now();
-	// G2（t41）：测试钩子 —— 把命中阶段替换为确定性阻塞动作（见 `blocked_action`）。
+	// G2：测试钩子 —— 把命中阶段替换为确定性阻塞动作（见 `blocked_action`）。
 	if let Some(phase) = test_block_phase() {
 		for action in &mut actions {
 			if action.name == phase.as_str() {
@@ -285,7 +285,7 @@ fn run_one(action: ShutdownAction) -> PhaseOutcome {
 /// 顺序：先等网络执行体退出，再 `tasks.close()` + 有界等待 `tasks_alive == 0`。
 /// 两次等待各自有预算（[`budget::SHUTDOWN_DRAIN_NET_WAIT`] /
 /// [`budget::SHUTDOWN_DRAIN_CORE_TASKS_WAIT`]），且**和严格小于阶段 deadline**——
-/// 旧实现 `deadline-50ms` + `deadline` 会让单阶段耗时翻倍。超时只返回可读错误
+/// 否则单阶段耗时是两次等待之和，直接越过 deadline。超时只返回可读错误
 /// （引擎记录 Failed/超时），**绝不 panic、不死等**。
 pub(crate) fn drain_net_and_core_tasks(
 	net: Option<tokio::sync::mpsc::Sender<crate::net::NetCmd>>,
@@ -319,7 +319,7 @@ pub(crate) fn drain_net_and_core_tasks(
 	}
 	failure.map_or(Ok(()), Err)
 }
-/// G2（t41）：**确定性卡住**的关闭动作 —— 阻塞在永不发送的 channel 上，
+/// G2：**确定性卡住**的关闭动作 —— 阻塞在永不发送的 channel 上，
 /// 与调度/负载无关，deadline 必然触发（不靠 sleep 或放大 margin）。
 ///
 /// 用法（集成层）：`core.__test_block_shutdown_phase(Some("DrainNet"))` 后调
@@ -349,7 +349,7 @@ pub(crate) fn quiet_action(config: ShutdownConfig) -> ShutdownAction {
 }
 
 // ---------------------------------------------------------------------------
-// G2（t41）：可注入的“卡住阶段”钩子（仅测试用）
+// G2：可注入的“卡住阶段”钩子（仅测试用）
 // ---------------------------------------------------------------------------
 //
 // 集成层（`cb_core/tests/shutdown_phases.rs`）是外部 crate，看不到 crate 内的
@@ -373,7 +373,7 @@ fn test_block_phase() -> Option<String> {
 }
 
 impl crate::api::Core {
-	/// G2（t41）/ `#[doc(hidden)]`：**仅测试用** —— 让指定关闭阶段确定性卡住
+	/// G2 / `#[doc(hidden)]`：**仅测试用** —— 让指定关闭阶段确定性卡住
 	/// （阻塞在永不发送的 channel 上，与调度/负载无关），供
 	/// `tests/shutdown_phases.rs` 在真实 deadline 下断言 `timed_out` 指名道姓；
 	/// `None` 清除。生产代码不得调用。
@@ -435,7 +435,8 @@ mod tests {
 		assert!(started.elapsed() >= budget::SHUTDOWN_QUIET_MAX);
 	}
 
-	/// L4：DrainNet 单次等待按自己的预算收敛（旧实现等 `deadline-50ms`），并保留指名诊断。
+	/// L4：DrainNet 单次等待按自己的预算收敛（不能用 `deadline-50ms` 这类写法），
+	/// 并保留指名诊断。
 	#[test]
 	fn drain_net_wait_is_bounded_within_phase_budget() {
 		let tasks = crate::runtime::CoreTasks::new();
@@ -476,7 +477,7 @@ mod tests {
 
 	#[test]
 	fn timeout_names_the_action_and_overrun() {
-		// t41：**确定性**超时 —— 动作阻塞在永不发送的 channel 上（`blocked_action`），
+		// **确定性**超时 —— 动作阻塞在永不发送的 channel 上（`blocked_action`），
 		// 与 CPU 负载/调度抖动完全无关；不再依赖 sleep(250ms) 与 30ms deadline 的竞态。
 		let actions = vec![
 			blocked_action("DrainSlow", Duration::from_millis(20)),

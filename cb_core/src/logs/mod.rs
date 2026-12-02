@@ -1,15 +1,16 @@
 // cb_core/src/logs/mod.rs
 //
-// t26（G3a）机械拆分：原 1764 行 `logs.rs` 按 §4.3.1 拆成 3 个文件（纯移动，零行为变更）。
+// 机械拆分：原 1764 行 `logs.rs` 按 §4.3.1 拆成 3 个文件（纯移动，零行为变更）。
 //   - `sink.rs`  `cb-log-writer` 线程、有界队列、丢弃/写入计数（`LogSink`）
 //   - `prune.rs` 保留策略（7 天 / 20 万行）与 VACUUM 门槛（1 万行）
 // 本文件保留 `LogStore`（`logs.db` 连接、schema、同步写入与查询）、日志 DTO 与共享常量。
 // `LogSink` / `PruneStats` / `LOG_SINK_CAPACITY` / `LOG_SINK_JOIN_TIMEOUT` 由下面的
 // re-export 保持 `crate::logs::*` 路径与可见性不变。
-// G3b（t33）：`cb-log-writer` 执行体已搬到 `cb_core/src/planes/log/`，本文件只保留
-// `LogStore` 能力层 + 兼容壳（`sink.rs` 是 `pub use`，见 lib.rs 冻结说明）。
+// `cb-log-writer` 执行体的实现住在 `cb_core/src/planes/log/`；本模块保留
+// `LogStore` 能力层（`logs.db` 连接、schema、同步写入与查询）、日志 DTO 与共享常量，
+// `sink.rs` 只做句柄的路径转发（见该文件）。
 //
-// t18 机械拆分（纯移动，零行为变更）：`LogStore` 的方法族按读写分文件，
+// 机械拆分（纯移动，零行为变更）：`LogStore` 的方法族按读写分文件，
 // `logs::LogStore` 的公开路径与方法签名一字未改：
 //   - `write.rs`：同步写入族（`write` / `write_multilang` / `log_*`）与删除/清空；
 //   - `query.rs`：查询族（`query_after_id` / `query_before_id` / `query_latest` /
@@ -156,7 +157,7 @@ pub(crate) fn like_contains_pattern(input: &str) -> String {
 /// 与 `core.db` 一样，未来任何 DDL 变化都必须递增本常量。
 pub const LOG_SCHEMA_VERSION: i64 = 2;
 
-/// 重建日志库时删除的表（历史上一直叫 `logs`，未发现其它拼写）。
+/// 重建日志库时删除的表（名称固定为 `logs`，DDL 里不得出现其它拼写）。
 const DROP_LOG_TABLES_DDL: &str = "DROP TABLE IF EXISTS logs;";
 
 /// v2 的 `logs` 表 DDL。

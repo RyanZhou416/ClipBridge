@@ -173,15 +173,6 @@ CB_API const char* CB_CALL cb_export_backup(cb_handle h, const char* req_json);
 CB_API const char* CB_CALL cb_clear_core_db(cb_handle h);
 CB_API const char* CB_CALL cb_clear_logs_db(cb_handle h);
 
-/* ---------------- 废弃保留（符号仍在，语义为空操作） ----------------
- * 预 v1 阶段可随时删除；保留是为了避免旧外壳链接失败。
- * 实现必须返回 {"ok":true,"data":{"deprecated":true}}，不得报错，不得执行任何副作用。
- */
-/* 废弃：ingest 已全异步，plan 阶段内化为 ingest 管道的第一步（4.5.1） */
-CB_API const char* CB_CALL cb_plan_local_ingest(cb_handle h, const char* snapshot_json);
-/* 废弃：stats.db 子系统已删除，统计改由 query_*_stats 从 core.db/CAS/history 实时计算 */
-CB_API const char* CB_CALL cb_clear_stats_db(cb_handle h);
-
 #ifdef __cplusplus
 }
 #endif

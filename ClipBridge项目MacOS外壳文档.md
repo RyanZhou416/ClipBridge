@@ -135,7 +135,7 @@
 macOS FFI 函数语义与 Windows/Android 保持一致，至少覆盖：
 
 * 生命周期：`cb_init` / `cb_shutdown` / `cb_free_string`
-* 本机注入：`cb_plan_local_ingest` / `cb_ingest_local_copy`
+* 本机注入：`cb_ingest_local_copy`
 * 状态设备：`cb_get_status` / `cb_list_peers` / `cb_set_peer_policy`
 * 内容拉取：`cb_ensure_content_cached` / `cb_cancel_transfer`
 * 历史查询：`cb_list_history` / `cb_get_item_meta`

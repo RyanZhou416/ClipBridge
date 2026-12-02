@@ -1,12 +1,12 @@
 // cb_core/src/api/queries.rs
 //
-// t21（§4.5.1 三类入口 · 查询）：只读查询一律**有界同步**，且不跨执行体往返：
+// 只读查询一律**有界同步**，且不跨执行体往返：
 // - `list_peers` / `status` 直接读内存快照（`PeerRegistry` / 事件 sink），零往返；
 // - 其余查询走只读连接池（WAL 快照），不等待写连接的 checkpoint。
 //
 // 预算见 [`QUERY_DEADLINE`]。注意：阻塞式 SQLite 调用无法被抢占，所以这里把
 // 超预算做成**可观测**（warn + 计数）而不是伪造超时；真正的硬取消需要可取消
-// 读池（t30）。命令在 `commands.rs`，摄入在 `ingest.rs`，facade 在 `mod.rs`。
+// 读池。命令在 `commands.rs`，摄入在 `ingest.rs`，facade 在 `mod.rs`。
 
 use super::*;
 use crate::planes::event::registry::PeerEntry;
@@ -14,7 +14,7 @@ use crate::planes::event::registry::PeerEntry;
 /// §4.5.1 / §4.5.4：查询的截止预算（默认 2s）。
 ///
 /// 超预算的查询**不会**被强制中断（读连接池里的 SQLite 调用不可取消），而是记录
-/// warn；`QUERY_TIMEOUT` 的强制返回留给可取消读池（t30）。
+/// warn；`QUERY_TIMEOUT` 的强制返回留给可取消读池。
 pub const QUERY_DEADLINE: Duration = Duration::from_secs(2);
 
 /// `PeerEntry`（事件泵维护的内存投影）→ `PeerStatus`（对外 DTO）。
@@ -58,15 +58,15 @@ impl Core {
 	 *
 	 * **只报真实可得的，其余标 `"unknown"`，禁止伪造**：
 	 * - `instance_id` / `event_seq`：事件 sink 的真实值（每次 `cb_init` 换 instance）；
-	 * - `phase`：当前只有 `RUNNING` / `STOPPED` 两种真实状态（5 态 FSM 由 t23 落地，
-	 *   `INITIALIZING` / `DEGRADED` / `SHUTTING_DOWN` 在那之前不会出现）；
+	 * - `phase`：五态之一（`INITIALIZING` / `RUNNING` / `DEGRADED` / `SHUTTING_DOWN` /
+	 *   `STOPPED`，见 `runtime::Phase`）；
 	 * - `health`：日志执行体是真实计数，store 只有 healthy 布尔，net 只报
 	 *   `enabled` / `disabled`；
 	 * - `counts`：只有 `peers` 来自内存投影；`items` / `history` 不做 SQL 全表 COUNT
 	 *   （状态查询会被壳周期轮询，不允许触发 DB 扫描）。
 	 */
 	pub fn status(&self) -> anyhow::Result<serde_json::Value> {
-		// t23（§4.4.8）：phase/health 都来自 `runtime::Lifecycle` + `Inner::health`。
+		// phase/health 都来自 `runtime::Lifecycle` + `Inner::health`。
 		let health = self.inner.health();
 		let peers = self.inner.peers_snapshot();
 
@@ -90,7 +90,7 @@ impl Core {
 	 * `cb_get_status` 切到 `status()` 之前出现回归。
 	 */
 	pub fn get_status(&self) -> anyhow::Result<serde_json::Value> {
-		// t23（§4.4.8）：**补字段不删旧字段**（旧 FFI/外壳仍读 status/device_id/…）。
+		// **补字段不删旧字段**（旧 FFI/外壳仍读 status/device_id/…）。
 		// `phase`/`health` 来自 5 态 FSM 与各执行体快照；`status` 保留旧值语义。
 		let is_shutdown = self.inner.is_shutting_down();
 		let health = self.inner.health();
@@ -101,7 +101,7 @@ impl Core {
 			"account_uid": self.inner.config().account_uid,
 			"net_enabled": self.inner.net().is_some(),
 			"config": self.inner.config().app_config,
-			// --- t23 新增（§4.4.8 / §4.5.4）---
+			// --- 生命周期与增量查询（§4.4.8 / §4.5.4）---
 			"instance_id": self.inner.event_instance_id(),
 			"event_seq": self.inner.event_seq(),
 			"phase": health.phase,

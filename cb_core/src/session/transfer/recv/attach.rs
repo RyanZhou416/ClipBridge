@@ -1,6 +1,6 @@
 // cb_core/src/session/transfer/recv/attach.rs
 //
-// t52 阶段 1（纯移动，零语义变更）：头部元数据校验、区间接入、数据流路由与区间事件处理。
+// 阶段 1（纯移动，零语义变更）：头部元数据校验、区间接入、数据流路由与区间事件处理。
 
 use super::*;
 
@@ -181,7 +181,7 @@ impl SessionActor {
 		};
 
 		// 第二段：登记 Attached 并启动该区间的接收任务。
-		// t20 B-2：第一次接入数据流即进入 Streaming（重复接入幂等）。
+		// B-2：第一次接入数据流即进入 Streaming（重复接入幂等）。
 		let _ = self
 			.transfer_registry
 			.transition(&req_id, TransferState::Streaming);

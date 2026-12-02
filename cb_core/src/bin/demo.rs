@@ -111,7 +111,7 @@ async fn main() {
 		disable_network: false,
 	};
 
-	let core = Core::init(config, sink);
+	let core = Core::try_init(config, sink).expect("demo: Core must initialize");
 
 	println!("======================================================");
 	println!("ClipBridge M1 Interactive Shell");
@@ -156,7 +156,7 @@ async fn main() {
 						ts_ms: cb_core::util::now_ms(),
 					};
 					// 调用 Core API
-					// t21（§4.5.1）：ingest 是**命令入口**——这里只拿到 request_id，
+					// ingest 是**命令入口**——这里只拿到 request_id，
 					// 落库/哈希在 CPU 槽位里完成，结果由 ITEM_META_ADDED 事件回报。
 					match core.ingest_local_copy(snap) {
 						Ok(request_id) => println!(
@@ -174,7 +174,7 @@ async fn main() {
 						text_utf8: format!("Spam Message #{}", i),
 						ts_ms: cb_core::util::now_ms(),
 					};
-					// t21：命令入口只回 request_id；管道内失败走 INGEST_REJECTED 事件。
+					// 命令入口只回 request_id；管道内失败走 INGEST_REJECTED 事件。
 					// 这里的 Err 只表示入口层拒绝（超硬上限 / 已关闭 / 队列不可用）。
 					if let Err(e) = core.ingest_local_copy(snap) {
 						println!("❌ Failed at #{}: {}", i, e);

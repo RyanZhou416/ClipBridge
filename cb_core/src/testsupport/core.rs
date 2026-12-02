@@ -34,7 +34,7 @@ impl TestCore {
 		let events = Arc::new(EventCollector::new());
 		let sink: Arc<dyn crate::api::CoreEventSink> = events.clone();
 
-		let core = Core::init(cfg, sink);
+		let core = Core::try_init(cfg, sink).expect("test Core must initialize");
 
 		Self { core, dirs, events }
 	}

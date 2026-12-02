@@ -89,7 +89,7 @@ impl Core {
 	///
 	/// 外部集成测试无法访问 `Inner`（`StoreHandle` 是 crate 内部类型），而探针又
 	/// 必须绕过 `ingest` 的 CAS/GC 成本直接造历史行；这里给出唯一一个显式的、
-	/// `#[doc(hidden)]` 的写入口。TODO(t31 之后)：`tests/single_writer_probe.rs` 改用公开入口后删除。
+	/// `#[doc(hidden)]` 的写入口。TODO：`tests/single_writer_probe.rs` 改用公开入口后删除。
 	#[doc(hidden)]
 	pub fn probe_store_write<T, F>(&self, f: F) -> anyhow::Result<T>
 	where
@@ -127,11 +127,11 @@ impl Core {
 			.run_write(crate::store::Store::clear_core_db)
 	}
 
-	/// 过渡（G3b/t33 之前）：在受控锁内访问 `logs.db` 连接。
+	/// 在受控锁内访问 FFI 的 9 个日志入口共享的 `logs.db` 连接。
 	///
-	/// 这是 FFI 的 9 个日志入口在可见性收敛（t31）后的**唯一**访问方式：闭包内可以
-	/// 查询/写入，但不会再暴露 `Inner` 本身。t33 日志执行体接管 `logs.db` 后本方法
-	/// 删除，FFI 改走 `planes/log` 命令面。
+	/// 这是 FFI 的 9 个日志入口**唯一**的访问方式：闭包内可以查询/写入，但不会
+	/// 再暴露 `Inner` 本身。运行时（api/net/session）的日志写入走 `log_sink`
+	/// 命令面，不经过本方法。
 	///
 	/// 注意：本方法持有 `logs.db` 的锁执行闭包，闭包内**不得**再调用 `Core` 的其它
 	/// 方法（避免与日志 writer 线程互等）。
@@ -144,7 +144,7 @@ impl Core {
 		f(&mut guard)
 	}
 
-	/// 仅供 `cb_core/tests/` 的探针使用（**不属于稳定 API**，t31 新增）。
+	/// 仅供 `cb_core/tests/` 的探针使用（**不属于稳定 API**）。
 	///
 	/// 外部集成测试不能访问 `Inner`（§4.3.3 已把字段收敛为 `pub(crate)`）；需要
 	/// CAS 句柄的探针经这里拿一个 Clone（`Arc` 共享，无额外成本）。
@@ -153,7 +153,7 @@ impl Core {
 		self.inner.cas().clone()
 	}
 
-	/// 仅供测试的探针（**不属于稳定 API**，t31 新增）：事件生产者端句柄。
+	/// 仅供测试的探针（**不属于稳定 API**）：事件生产者端句柄。
 	///
 	/// 背压/关闭测试需要读 `dropped_critical` / `dropped_progress` / `is_closed`。
 	#[doc(hidden)]
@@ -161,13 +161,13 @@ impl Core {
 		self.inner.event_sink()
 	}
 
-	/// 仅供测试的探针（**不属于稳定 API**，t31 新增）：是否已进入/完成关闭。
+	/// 仅供测试的探针（**不属于稳定 API**）：是否已进入/完成关闭。
 	#[doc(hidden)]
 	pub fn is_shutdown(&self) -> bool {
 		self.inner.is_shutting_down()
 	}
 
-	/// D5-G3（t55）集成测试钩子：驱动传输注册表的**唯一收口**（**不属于稳定 API**）。
+	/// D5-G3 集成测试钩子：驱动传输注册表的**唯一收口**（**不属于稳定 API**）。
 	///
 	/// 为什么需要：传输状态机在 `session::transfer`（私有 mod），无网络
 	/// （`disable_network=true`）时 `cancel_transfer` 是 no-op，集成层无法构造
@@ -222,22 +222,21 @@ impl Core {
 			.finish_test_transfer(transfer_id, &outcome, cache_sha256, first_sighting)
 	}
 
-	/// t17（§4.5.6）：从 Core 内部发一条**类型化**事件（推荐入口）。
+	/// 从 Core 内部发一条**类型化**事件（唯一推荐入口）。
 	///
-	/// `instance_id` / `seq` / `ts_ms` 由事件 sink 统一附加；业务代码禁止自己拼
-	/// `{"type": ...}` JSON（G10 门禁）。t44 起 `Inner::emit_json` 已删除：新增事件
-	/// 一律走本方法；余下 2 个旧 producer（`peer_changed` / `ITEM_DELETED`）待 t38
-	/// 迁移到类型化事件后，`Inner::emit` 也可一并删除。
+	/// `instance_id` / `seq` / `ts_ms` 由事件 sink 统一附加；业务代码不得自己拼
+	/// `{"type": ...}` JSON（G10 门禁）。剩余 2 个手拼 JSON 的调用点
+	/// （`peer_changed` / `ITEM_DELETED`）在 G10 豁免清单里登记，仍走 `Inner::emit`。
 	pub fn emit_event(&self, event: crate::api::events::CoreEvent) {
-		// t23（§4.4.9）：阶段 1 置位后，producer 入口永久静默（pump 侧静默由
-		// t17 的“排空→发 Stopped→线程退出”测试保证，两者不重复）。
+		// 阶段 1 置位后，producer 入口永久静默（pump 侧的静默另由
+		// “排空→发 Stopped→线程退出”的测试保证，两者不重复）。
 		if self.inner.lifecycle().phase().is_stopping() {
 			return;
 		}
 		self.inner.event_sink().emit(event);
 	}
 
-	/// t21 / §4.5.1：在**命令边界**生成一个请求 id（`request_id` / `transfer_id`）。
+	/// §4.5.1：在**命令边界**生成一个请求 id（`request_id` / `transfer_id`）。
 	///
 	/// 该 id 由边界生成并立即返回给壳，随后同一条 id 出现在结算事件里
 	/// （`ITEM_META_ADDED` 的 policy、`INGEST_REJECTED.request_id`、
@@ -248,7 +247,7 @@ impl Core {
 		crate::util::id::new_uuid_v4()
 	}
 
-	/// §4.5.4 / t30 / A4 / CF2：`list_history` **双向 keyset** 分页。
+	/// §4.5.4 / A4 / CF2：`list_history` **双向 keyset** 分页。
 	///
 	/// 参数（`after_seq` 归一化 `Some(0) => None`（首拉）后与 `before_seq` **互斥**，
 	/// 同时给返回 `Err`）：
@@ -303,7 +302,7 @@ impl Core {
 		}))
 	}
 
-	/// §4.5.4 / t30：`list_peers` 增量分页（内存投影，零 SQL / 零往返）。
+	/// §4.5.4 ：`list_peers` 增量分页（内存投影，零 SQL / 零往返）。
 	///
 	/// JSON 形状：`{peers, deleted, next_seq, has_more}`；`after_seq = None` /
 	/// `Some(0)` 等同“首拉”。`deleted` 当前恒为空（对端没有“删除”语义，离线由
@@ -328,7 +327,7 @@ impl Core {
 	}
 }
 
-// 单元测试探针见 `Inner::gc_cas_full_walks`：t21 异步化后 `run_gc` 在 CPU 槽位
+// 单元测试探针见 `Inner::gc_cas_full_walks`：`run_gc` 在 CPU 槽位
 // 线程执行，thread-local 计数会让测试线程永远读到 0，因此改为 per-Core 原子。
 
 #[cfg(test)]
@@ -342,13 +341,12 @@ mod tests;
 /// §4.9.8 单写者静态契约：`core.db` 的**唯一写连接打开点**。
 ///
 /// `cb_core/tests/single_writer_probe.rs` 以 `api/mod.rs` 为准做静态断言
-/// （“生产路径必须由 `Core::init` 打开写连接”），所以这个打开点留在 facade
-/// 文件里，而不是 `api/core/lifecycle.rs`。函数体是 `Core::init` 里原来的
-/// store 组闭包前两句（逐字搬出、零行为变更），`StoreHost::spawn` 的交接仍留在
-/// `Core::init` 的 store 组闭包里。
+/// （“生产路径必须由 Core 启动路径打开写连接”），所以这个打开点留在 facade
+/// 文件里，而不是 `api/core/lifecycle.rs`；`StoreHost::spawn` 的交接在
+/// `api/core/lifecycle.rs` 的 store 组闭包里。
 ///
-/// H3 起失败以 [`InitError`]（`step = "store.open"`）返回，由
-/// [`Core::try_init`] 回滚已建立的执行体；旧版这里是 `panic!`。
+/// 失败以 [`InitError`]（`step = "store.open"`）返回，由
+/// [`Core::try_init`] 回滚已建立的执行体。
 fn open_store_group(
 	cfg_store: &CoreConfig,
 	log_store_group: &LogSink,

@@ -30,7 +30,7 @@ fn gc_evicts_lru_when_over_cap() {
 	// cap = 50 bytes
 	let (core, _dirs) = mk_core("gc", 1_000_000, 50);
 	// 本用例的前提是“每次 ingest 都会跑一次 AfterIngest GC”（旧行为）。
-	// t1 之后隐式 GC 默认按 1 s 节流，这里把间隔显式关成 0，让断言与节流解耦。
+	// 隐式 GC 默认按 1 s 节流，这里把间隔显式关成 0，让断言与节流解耦。
 	core.probe_set_gc_after_ingest_interval_ms(0);
 
 	let ts1 = crate::util::now_ms();
@@ -129,7 +129,7 @@ fn run_gc_reclaims_orphans_after_history_hard_delete() {
 }
 
 // ============================================================================
-// t1（ingest 性能）：`AfterIngest` 隐式 GC 的时间节流
+// `AfterIngest` 隐式 GC 的时间节流
 // ============================================================================
 
 fn ingest_probe_text(core: &crate::api::Core, tag: &str, i: i64) {
@@ -286,9 +286,9 @@ fn cache_durable(core: &crate::api::Core, sha: &str) -> bool {
 
 /// B5/D1（P0 回归）：本地删除必须和远程 `ItemDelete` 一样查共享引用。
 ///
-/// 旧实现软删后**无条件** `remove_blob`：两条 item 共享同一份内容时，删掉任意一条
-/// 就会把另一条还在用的 blob 一起抹掉（另一条变成“元数据在、内容已丢”，
-/// `present` 也被清零）。修复后只有“除本条外没有存活引用”时才删。
+/// 规则：只有“除本条外没有存活引用”时才删 blob。无条件 `remove_blob` 会让两条 item
+/// 共享同一份内容时，删掉任意一条就把另一条还在用的 blob 一起抹掉（另一条变成
+/// “元数据在、内容已丢”，`present` 也被清零）。
 #[test]
 fn delete_item_local_keeps_blob_shared_by_another_live_item() {
 	let (core, _dirs) = mk_core("delete-shared-blob", 50_000, 1_i64 << 40);
@@ -323,7 +323,7 @@ fn delete_item_local_keeps_blob_shared_by_another_live_item() {
 	core.delete_item_local("item-a").expect("delete item-a");
 	assert!(
 		core.inner.cas().blob_exists(&sha),
-		"共享 blob 不得被删：item-b 仍引用同一 sha（旧实现会把它一起删掉）"
+		"共享 blob 不得被删：item-b 仍引用同一 sha（删掉会让 item-b 变成“元数据在、内容已丢”）"
 	);
 	assert!(
 		cache_present(&core, &sha),

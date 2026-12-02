@@ -2,12 +2,12 @@
 
 // 会话骨架（§4.4.10）：原 7868 行的单体 `actor.rs` 已按纯移动拆成下面几个模块。
 //   - `actor.rs`     会话句柄构造（spawn）、状态迁移、心跳/超时、终态守卫；
-//   - `run_loop.rs`  主循环 `run_actor`（t38 从 `actor.rs` 搬出，骨架回到 ≤600 行）；
-//   - `control.rs`   控制消息唯一鉴权入口与分发 `handle_control_msg`（t38 搬出）；
-//   - `events.rs`    会话层事件出口：只构造类型化 `CoreEvent`（t38 C-1，零手拼 JSON）；
+//   - `run_loop.rs`  主循环 `run_actor`（骨架 ≤600 行）；
+//   - `control.rs`   控制消息唯一鉴权入口与分发 `handle_control_msg`；
+//   - `events.rs`    会话层事件出口：只构造类型化 `CoreEvent`（零手拼 JSON）；
 //   - `handshake.rs` Hello / OPAQUE / TOFU / 预认证预算；
 //   - `meta.rs`      元数据与条目删除的限额/授权判定；
-//   - `transfer/`    C1 传输执行体（t20 细拆 state/plan/recv/send/registry/effects）；
+//   - `transfer/`    C1 传输执行体（细拆 state/plan/recv/send/registry/effects）；
 //   - `imports.rs`   兄弟模块共享的 `use` 表（re-export，无逻辑）。
 //
 // 同波次交付的"会话骨架"三件（尚未接线到 `net`，接线规格见 `supervisor.rs`）：
@@ -28,7 +28,7 @@ mod supervisor;
 mod transfer;
 pub use actor::SessionActor; // 导出 Actor 供 NetManager 使用
 
-// D5-G3（t55）：最小测试钩子只需要的三个项，**仅 crate 内可见**（不进 `pub` 面）。
+// D5-G3：最小测试钩子只需要的三个项，**仅 crate 内可见**（不进 `pub` 面）。
 // `session::transfer` 仍是私有 mod；集成测试经 `Core::__test_transfer_finish` 间接驱动，
 // 不打开状态机本身（见 `api/mod.rs` 该钩子与 `cb_core/tests/transfer_cancel.rs`）。
 pub(crate) use transfer::{effects::SessionTransferEffects, TransferOutcome, TransferRegistry};
@@ -110,11 +110,11 @@ impl TransferLoad {
 
 /// 发送给 Session Actor 的命令
 ///
-/// # §4.4.5 双 lane 分流表（t29）
+/// # §4.4.5 双 lane 分流表
 ///
 /// 会话命令按「丢了会不会出错」分成两条有界队列；**分流点在
 /// [`SessionHandle`] 的三个投递原语上，不在这个枚举上** —— 枚举只描述命令，
-/// 走哪条 lane 由下面的表决定（这也是 t9 门禁的输入）。
+/// 走哪条 lane 由下面的表决定（这也是 arch 门禁的输入）。
 ///
 /// | 命令 | lane | 投递原语 | 理由 |
 /// |---|---|---|---|
@@ -136,14 +136,11 @@ pub enum SessionCmd {
 	SendMeta(Box<crate::model::ItemMeta>),
 	/// 关闭会话
 	Shutdown,
-	/// 请求向对端拉取文件 (B 端发起)：**过渡变体，t18 起废弃**。
+	/// 请求向对端拉取文件 (B 端发起)，`transfer_id` 由 actor 内部生成。
 	///
-	/// transfer_id 由 actor 内部 `Uuid::new_v4()` 生成，与
-	/// `cb_ensure_content_cached` 在边界生成的 id 对不上（§4.5.6 使用约束 3）。
-	/// 新代码必须用 [`SessionCmd::RequestTransferWithId`]。
-	///
-	/// TODO(t21/net-owner)：`cb_core/src/net/mod.rs` 的 `try_send_transfer_request`
-	/// 全部切到新变体后，删除本变体与 actor 里的对应分支。
+	/// 注意：这个 id 与 `cb_ensure_content_cached` 在边界生成的 id 对不上
+	/// （§4.5.6 使用约束 3）。现存唯一投递方是 `planes/net/run` 的
+	/// `try_send_transfer_request`；新代码必须用 [`SessionCmd::RequestTransferWithId`]。
 	RequestTransfer {
 		item_id: String,
 		file_id: Option<String>,

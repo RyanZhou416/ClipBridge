@@ -1,10 +1,10 @@
 // cb_core/src/session/actor.rs
 //
-// t18 机械拆分（纯移动，零行为变更）：原 7868 行的单体 `actor.rs` 按 §4.4.10 会话骨架拆成
+// 机械拆分（纯移动，零行为变更）：原 7868 行的单体 `actor.rs` 按 §4.4.10 会话骨架拆成
 //   - `actor.rs`     主循环、命令分发、状态迁移、心跳/超时、终态守卫（本文件）；
 //   - `handshake.rs` Hello / OPAQUE / TOFU / 预认证预算；
 //   - `meta.rs`      元数据与条目删除的限额/授权判定、元数据事件；
-//   - `transfer/`    C1 传输执行体（t20 再细拆 state/plan/recv/send/registry）。
+//   - `transfer/`    C1 传输执行体（细拆为 state/plan/recv/send/registry）。
 //
 // 为了跨文件访问，原先的私有项/字段/方法统一放宽到 `pub(crate)`（不扩大 crate 外的公开面）。
 
@@ -174,7 +174,7 @@ pub struct SessionActor {
 	// 同时持有 §4.4.5 的两条 lane（`ctrl_rx` / `meta_rx`），这样 `select!` 里只有
 	// 字段级借用，不会与 `actor.reader.next()` 的 `&mut self.reader` 冲突。
 	// 双 lane 的消费逻辑见 `run_loop.rs::next_lane_cmd`。
-	/// t19 / §4.4.2：core.db 单写者执行体的命令面句柄（写连接只存在于 cb-store 线程）。
+	/// §4.4.2：core.db 单写者执行体的命令面句柄（写连接只存在于 cb-store 线程）。
 	/// 授权读（TOFU/出站准入/入站准入/内容准入/peer_rule/item_mime）也必须走它。
 	pub(crate) store: crate::planes::store::StoreHandle,
 	/// 查询只读连接池：只用于**非授权**的信息性读取（例如 `CONTENT_CACHED`
@@ -267,7 +267,7 @@ impl SessionActor {
 	/// `store_reader` 是查询只读池：只承载展示/统计类读取；授权与写操作仍用
 	/// `store` 的写连接（见各调用点的注释）。
 	#[allow(clippy::too_many_arguments)]
-	#[allow(clippy::needless_pass_by_value)] // t46 固定的签名：tracker 按值表达归属，本函数只借用登记 runner
+	#[allow(clippy::needless_pass_by_value)] // 固定的签名：tracker 按值表达归属，本函数只借用登记 runner
 	pub(crate) fn spawn_with_sink(
 		role: SessionRole,
 		conn: Connection,
@@ -281,7 +281,7 @@ impl SessionActor {
 		local_data_ports: Vec<u16>,
 		tasks: crate::runtime::CoreTasks,
 	) -> SessionHandle {
-		// t19：只读池由命令面句柄派生（`session` 不再自建第二份池，§4.4.6）。
+		// 只读池由命令面句柄派生（`session` 不再自建第二份池，§4.4.6）。
 		let store_reader = store.reader();
 		// §4.4.5 双 lane：控制命令不可丢（容量 8，`send().await`），元数据可丢
 		// （容量 32，`try_send`，满 → `BACKPRESSURE`）。分流表见 `SessionCmd` 的文档。
@@ -340,7 +340,7 @@ impl SessionActor {
 		let tasks_for_actor = session_tasks.clone();
 		let tasks_for_exit = session_tasks.clone();
 
-		// 按值语义：runner 任务归上层（网络执行体）tracker 所有（签名由 t46 固定；
+		// 按值语义：runner 任务归上层（网络执行体）tracker 所有（按值接收是既定签名；
 		// 本函数只借用登记 runner，故显式豁免 `needless_pass_by_value`）。
 		let _runner = tasks.spawn_named("session-runner", async move {
 			// 关键：守护比 run_actor 更早创建、更晚 drop。无论 run_actor 从哪个

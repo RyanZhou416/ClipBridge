@@ -1,6 +1,7 @@
 // cb_core/src/net.rs
 //
-// t34（G4b）：网络执行体已按 §4.3.1 宿主化到 `planes/net/`；本文件是**兼容壳**，
-// `crate::net::{NetCmd, NetManager}` 路径继续可用（lib.rs 无需改动，见其过渡说明）。
+// 网络执行体的**稳定路径出口**：实现住在 `planes/net/`，本文件只把
+// `crate::net::{NetCmd, NetManager}` 这两条路径固定下来（crate 内其余模块照旧按
+// 这两条路径引用，实现搬家不影响它们的 `use`）。
 
 pub use crate::planes::net::{NetCmd, NetManager};

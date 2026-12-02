@@ -1,6 +1,6 @@
 // cb_core/src/logs/prune.rs
 //
-// t26（G3a）机械拆分：保留策略从 `logs.rs` 原样搬来（纯移动，零行为变更）。
+// 机械拆分：保留策略从 `logs.rs` 原样搬来（纯移动，零行为变更）。
 // 策略值逐字保留：7 天 / 20 万行 / 单次删除量 >= 1 万行才 VACUUM。
 // `PruneStats` 由 `logs::mod` re-export（`crate::logs::PruneStats` 路径不变）。
 // 只有 `LOG_RETENTION_DAYS` / `MS_PER_DAY` 加了 `pub(super)`：`sink` 的 writer 测试要用

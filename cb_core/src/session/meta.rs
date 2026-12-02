@@ -1,6 +1,6 @@
 // cb_core/src/session/meta.rs
 //
-// t18 机械拆分（纯移动，零行为变更）：本文件从原 `session/actor.rs` 搬来元数据相关实现 ——
+// 机械拆分（纯移动，零行为变更）：本文件从原 `session/actor.rs` 搬来元数据相关实现 ——
 // 元数据事件（`ITEM_META_REJECTED`）、入站 meta 限额校验、peer 策略读取与授权判定、
 // `ItemDelete` 的属主判定。主循环与状态迁移在 `actor.rs`。
 
@@ -232,7 +232,7 @@ mod inbound_meta_limit_tests {
 			value["affects_session"], false,
 			"rejecting one ItemMeta must not affect the session"
 		);
-		// C-1（t38）：`detail` 载荷并入 `message`（类型化事件没有自由 detail 字段），
+		// C-1：`detail` 载荷并入 `message`（类型化事件没有自由 detail 字段），
 		// 断言仍锁住"原因 + 长度计数"两件事。
 		let message = value["message"].as_str().unwrap_or_default();
 		assert!(

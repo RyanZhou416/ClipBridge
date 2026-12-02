@@ -70,7 +70,7 @@ mod clear_cache_regression {
 			app_config: AppConfig::default(),
 			disable_network: true,
 		};
-		let core = Core::init(cfg, Arc::new(NoopSink));
+		let core = Core::try_init(cfg, Arc::new(NoopSink)).expect("Core must initialize");
 
 		let meta = core
 			.ingest_local_copy_blocking(ClipboardSnapshot::Text {
@@ -134,7 +134,7 @@ mod clear_cache_regression {
 			app_config: AppConfig::default(),
 			disable_network: true,
 		};
-		let core = Core::init(cfg, Arc::new(NoopSink));
+		let core = Core::try_init(cfg, Arc::new(NoopSink)).expect("Core must initialize");
 
 		let meta = core
 			.ingest_local_copy_blocking(ClipboardSnapshot::Text {

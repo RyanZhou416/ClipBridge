@@ -77,7 +77,7 @@
 //!   `CB_QUINN_PROBE_SOCKBUF_MIB` 改，0 = Windows 默认）。原因：Windows 默认
 //!   UDP 接收缓冲只有 64 KiB，9000 B payload 时只够放 ~7 个数据报，不抬高缓冲
 //!   的话“payload 变大”会先被内核丢包掩盖，得到错误结论。表里另有一行
-//!   `sockbuf=default` 的 1452 对照，用来和历史上的默认缓冲数字对比。
+//!   `sockbuf=default` 的 1452 对照，用来对比内核默认缓冲下的数字。
 //!   ⚠ 注意：quinn 本身没有暴露设置 socket 缓冲的 API，本探针是用
 //!   `quinn::udp::UdpSocketState` 在把 socket 交给 `Endpoint` 之前设置的；
 //!   如果要把这一点产品化，需要让 `cb_core` 自己建 socket 再传

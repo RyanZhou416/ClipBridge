@@ -1,6 +1,6 @@
 // cb_core/src/store/schema.rs
 //
-// t16 机械拆分：本文件内容从 store.rs 按 §4.3.1 **原样搬来**（纯移动，零行为变更）。
+// 机械拆分：本文件内容从 store.rs 按 §4.3.1 **原样搬来**（纯移动，零行为变更）。
 // 归属：schema 版本、DDL、迁移链与 PRAGMA 调优。
 
 use super::*;

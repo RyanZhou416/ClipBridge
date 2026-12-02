@@ -1,6 +1,6 @@
 // cb_core/src/store/reader.rs
 //
-// t16 机械拆分：本文件内容从 store.rs 按 §4.3.1 **原样搬来**（纯移动，零行为变更）。
+// 机械拆分：本文件内容从 store.rs 按 §4.3.1 **原样搬来**（纯移动，零行为变更）。
 // 归属：只读查询连接池与查询自由函数。
 //
 // CF2：`after_seq`（增量方向）改为扫 `history_changes.change_seq`；`before_seq` /
@@ -45,7 +45,7 @@ pub fn read_pool_size() -> usize {
 ///
 /// 每个连接都带 `PRAGMA query_only=ON`，误用写语句只会得到 SQLite 错误而不
 /// 会破坏数据。池内连接数固定（`size` 是硬上界），但连接是**惰性**打开的：
-/// 构造池不付 SQLite open 的成本（避免拖慢 `Core::init`），首次查询时才打开，
+/// 构造池不付 SQLite open 的成本（避免拖慢 `Core::try_init`），首次查询时才打开，
 /// 之后复用。借出用 `Condvar` 等待，不会无界增长；`ReadConnGuard` 保证正常返回
 /// 与 panic 展开路径都把连接还回池里。
 ///

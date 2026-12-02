@@ -1,8 +1,8 @@
 // cb_core/src/planes/net/cmd.rs
 //
-// t34（G4b）：从 `cb_core/src/net/` 整体迁入 `planes::net`（纯移动，零行为变更）。
+// 从 `cb_core/src/net/` 整体迁入 `planes::net`（纯移动，零行为变更）。
 //
-// t27（G4a）机械拆分：NetManager 命令面（§4.4.3 消息即接口；跨执行体只传消息）。
+// 机械拆分：NetManager 命令面（§4.4.3 消息即接口；跨执行体只传消息）。
 
 use tokio::sync::oneshot;
 

@@ -162,7 +162,7 @@ fn consecutive_failures_emit_peer_requires_attention_once() {
 	// 测试 sink 是**裸 sink**（不经 `EventSinkProxy`），看到的是 `CoreEvent`
 	// 的扁平序列化；生产链路由代理把字段归一进 `payload`。
 	assert_eq!(evt["device_id"], "peer-a");
-	// C-1（t38）：类型化事件只保留 `reason`（含本地退避计数），不再是扁平
+	// C-1：类型化事件只保留 `reason`（含本地退避计数），不再是扁平
 	// `state`/`fail_count` 字段；断言仍然锁住"熔断原因 + 第 3 次失败"两件事。
 	let reason = evt["reason"].as_str().unwrap_or_default();
 	assert!(reason.contains("circuit_open"), "reason={reason}");

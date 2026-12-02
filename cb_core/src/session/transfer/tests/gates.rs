@@ -70,18 +70,19 @@ fn idle_receiver_expires_only_after_timeout() {
 
 /// 数据块发送超时按分块大小缩放，而不是固定 500ms。
 ///
-/// 旧版 64 KiB 分块 + 500ms ⇒ 128 KiB/s 吞吐下限；分块放大到 256 KiB 后必须给 2s
-/// 才能保住同一下限，否则移动网络 / 弱 Wi-Fi / 小窗口 WAN 会被误判为拥塞而中止。
+/// 吞吐下限是 128 KiB/s：64 KiB 分块 + 500ms 恰好是这个下限；分块放大到 256 KiB
+/// 后必须给 2s 才能保住同一下限，否则移动网络 / 弱 Wi-Fi / 小窗口 WAN 会被误判为
+/// 拥塞而中止。
 #[test]
 fn chunk_send_timeout_scales_with_chunk_size_and_stays_below_heartbeat() {
-	// 64 KiB：与旧版一致，500ms（"≥500ms" 的保底语义）。
+	// 64 KiB：500ms（"≥500ms" 的保底语义）。
 	assert!(chunk_send_timeout(64 * 1024) >= Duration::from_millis(500));
 	assert_eq!(chunk_send_timeout(64 * 1024), Duration::from_millis(500));
 	// 空分块 / 不足一个步进也保底 500ms。
 	assert_eq!(chunk_send_timeout(0), Duration::from_millis(500));
 	assert_eq!(chunk_send_timeout(1), Duration::from_millis(500));
 
-	// 128 KiB → 1s；256 KiB（UPLOAD_CHUNK_BYTES）→ 2s，即 128 KiB/s，与旧版相同。
+	// 128 KiB → 1s；256 KiB（UPLOAD_CHUNK_BYTES）→ 2s，即 128 KiB/s 的吞吐下限。
 	assert_eq!(chunk_send_timeout(128 * 1024), Duration::from_millis(1000));
 	assert_eq!(
 		chunk_send_timeout(UPLOAD_CHUNK_BYTES),
@@ -169,7 +170,7 @@ async fn terminated_guard_sets_terminated_on_panic() {
 		HandshakeStep::SendingHello,
 	)));
 	let guard_state = state_ref.clone();
-	// t48：`session/` 内禁止裸 `tokio::spawn`（arch i5 门禁）；测试里的临时
+	// `session/` 内禁止裸 `tokio::spawn`（arch i5 门禁）；测试里的临时
 	// tracker 只用于统一 spawn 入口，任务不登记进任何生产 owner。
 	let join = crate::runtime::CoreTasks::new().spawn(async move {
 		let _guard = TerminatedGuard::new(guard_state);
@@ -203,7 +204,7 @@ fn closed_lanes_identify_dead_session() {
 }
 
 /// FileList 传输时必须按 item 自身的 content.sha256 标记缓存；
-/// 用单文件的传输 hash 去 UPDATE 会命中 0 行（历史 bug）。
+/// 用单文件的传输 hash 去 UPDATE 会命中 0 行（标记等于没做）。
 #[test]
 fn content_end_marks_item_sha_not_transfer_sha() {
 	let dir = tempfile::tempdir().unwrap();
@@ -306,8 +307,8 @@ fn receiver_completion_can_mark_durability_pending() {
 /// writer channel 满（慢磁盘 / 慢 writer）时，actor 的数据帧分支必须立刻返回，
 /// 且同一轮 select 里的控制帧（Ping/ItemMeta）仍能被处理。
 ///
-/// 旧实现是 `tx.send(chunk).await`：writer 一慢，actor 主循环就停在这里，
-/// 心跳、命令和其他传输全部被队头阻塞。现在 `try_push` 是同步的：
+/// 因此不能用 `tx.send(chunk).await`：writer 一慢，actor 主循环就停在这里，
+/// 心跳、命令和其他传输全部被队头阻塞。`try_push` 是同步的：
 /// channel 满 → 转入 per-transfer pending，并返回 `Paused`。
 #[tokio::test]
 async fn full_writer_channel_does_not_stall_actor() {

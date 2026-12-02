@@ -1,6 +1,6 @@
 // cb_core/src/transport/socket.rs
 //
-// t27（G4a）机械拆分：UDP socket 绑定与内核收发缓冲设置。
+// 机械拆分：UDP socket 绑定与内核收发缓冲设置。
 
 use std::net::{SocketAddr, UdpSocket};
 

@@ -42,7 +42,7 @@ impl CoreEventSink for CollectSink {
 	}
 }
 
-/// `CB_SHUTDOWN_QUIET_MS` 在 `Core::init` 时读取，所以必须在建 Core 之前设置。
+/// `CB_SHUTDOWN_QUIET_MS` 在 `Core::try_init` 时读取，所以必须在建 Core 之前设置。
 fn use_zero_quiet_window() {
 	std::env::set_var("CB_SHUTDOWN_QUIET_MS", "0");
 }
@@ -58,7 +58,7 @@ fn core_in(dir: &Path, sink: Arc<CollectSink>) -> Core {
 		app_config: AppConfig::default(),
 		disable_network: true,
 	};
-	Core::init(cfg, sink)
+	Core::try_init(cfg, sink).expect("Core must initialize")
 }
 
 fn core_phases(events: &[Value]) -> Vec<Value> {

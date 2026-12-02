@@ -28,7 +28,7 @@ impl Core {
 		// - 硬删除：只保留每个账号最新的 `history_retention_rows` 行（默认 10_000）；
 		// - 软删除：保留原有 `gc_history_max_items` 的可见性上限（正常配置下
 		//   retention 更小，这里通常已经是 no-op）。
-		// 只做一次 COUNT(*)，和旧实现的查询成本相同。
+		// 只做一次 COUNT(*)——维护路径每次 ingest 的查询成本恒定，不随行数增长。
 		let account_uid = self.inner.config().account_uid.clone();
 		let retention_rows = self.inner.history_retention_rows();
 		let max_history = self.inner.config().app_config.gc_history_max_items;

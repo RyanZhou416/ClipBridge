@@ -29,7 +29,7 @@ mod startup_reconciliation_tests {
 			disable_network: true,
 		};
 
-		let core = Core::init(cfg.clone(), Arc::new(NoopSink));
+		let core = Core::try_init(cfg.clone(), Arc::new(NoopSink)).expect("Core must initialize");
 		let meta = core
 			.ingest_local_copy_blocking(ClipboardSnapshot::Text {
 				text_utf8: "reconcile me".to_string(),
@@ -44,7 +44,7 @@ mod startup_reconciliation_tests {
 		core.shutdown();
 		drop(core);
 
-		let reopened = Core::init(cfg, Arc::new(NoopSink));
+		let reopened = Core::try_init(cfg, Arc::new(NoopSink)).expect("Core must initialize");
 		let sha_q = sha.clone();
 		let present = reopened
 			.inner
@@ -84,7 +84,7 @@ mod store_health_projection_tests {
 			app_config: AppConfig::default(),
 			disable_network: true,
 		};
-		Core::init(cfg, Arc::new(NoopSink))
+		Core::try_init(cfg, Arc::new(NoopSink)).expect("Core must initialize")
 	}
 
 	/// 构造“队列满导致可丢命令被丢弃”，断言 `status().health` 的两个读数。

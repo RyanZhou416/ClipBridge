@@ -1,8 +1,8 @@
 // cb_core/src/planes/net/limits.rs
 //
-// t34（G4b）：从 `cb_core/src/net/` 整体迁入 `planes::net`（纯移动，零行为变更）。
+// 从 `cb_core/src/net/` 整体迁入 `planes::net`（纯移动，零行为变更）。
 //
-// t27（G4a）机械拆分：入站会话上限与 net runtime worker 数的常量 / 环境变量解析
+// 机械拆分：入站会话上限与 net runtime worker 数的常量 / 环境变量解析
 // （纯函数，可 socket-free 单测）。原样搬自 `net.rs`（零行为变更）。
 
 /// 本进程同时保留的**入站**数据会话上限。
@@ -14,8 +14,8 @@ pub(super) const MAX_INBOUND_DATA_SESSIONS: usize = 64;
 
 /// 本进程同时保留的**入站控制**会话上限（F4.1）。
 ///
-/// 控制端口是公开监听的：旧实现把每个 accept 到的连接无条件塞进 `sessions`，
-/// 而认证前既不占数据会话配额，又能在 `Handshaking` 里停留任意久（Ping 会刷新
+/// 控制端口是公开监听的：不设上限时，每个 accept 到的连接都能进 `sessions`，
+/// 认证前既不占数据会话配额，又能在 `Handshaking` 里停留任意久（Ping 会刷新
 /// 活动时间）。攻击者因此可以开 N 条 TCP/QUIC 连接耗尽 fd/内存/握手 CPU。
 /// 64 与数据会话同量级：正常家庭/办公场景的 peer 数远低于此，超出的新连接直接
 /// close，已有连接与已建立的数据传输不受影响。

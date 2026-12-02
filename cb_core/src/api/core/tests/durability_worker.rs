@@ -44,7 +44,7 @@ mod durability_worker_tests {
 		std::fs::write(&path, b"durable-payload").unwrap();
 	}
 
-	/// t19 测试夹具：把裸 `Store` 装进 `cb-store` 执行体，返回命令面句柄与线程宿主。
+	/// 测试夹具：把裸 `Store` 装进 `cb-store` 执行体，返回命令面句柄与线程宿主。
 	///
 	/// 宿主必须活到测试结束（`_store_host`）：它是 channel 的最后一份发送端，
 	/// 提前 drop 会让执行体线程退出，后续命令一律 `Closed`。
@@ -59,7 +59,7 @@ mod durability_worker_tests {
 		StoreHost::spawn(store, reader)
 	}
 
-	/// t36：`#[tokio::test]` 里断言 store 状态时，阻塞命令面必须走阻塞池
+	/// `#[tokio::test]` 里断言 store 状态时，阻塞命令面必须走阻塞池
 	/// （`StoreHandle` 的阻塞 API 禁止在 async task 内直接调用）。
 	async fn in_blocking<T, F>(f: F) -> T
 	where
@@ -201,9 +201,9 @@ mod durability_worker_tests {
 
 	/// L3 回归：worker 配置**只能来自 init**，且必须在 NetManager 启动之前抢占。
 	///
-	/// 判据与 `cb_core/tests/arch.rs` 的机械门禁同源（源码顺序）：接收路径历史上也会
-	/// 调用 `ensure_durability_worker` 并传空配置；若 `NetManager` 先跑起来，一次入站
-	/// finalize 就可能先抢到 claim，让本进程的 retention / WAL 维护永久失效。
+	/// 判据与 `cb_core/tests/arch.rs` 的机械门禁同源（源码顺序）：接收路径不得调用
+	/// `ensure_durability_worker`（它只能拿到空配置）；否则 `NetManager` 先跑起来后，
+	/// 一次入站 finalize 就能先抢到 claim，让本进程的 retention / WAL 维护永久失效。
 	#[test]
 	fn init_claims_durability_worker_before_network_and_finalize_cannot_race() {
 		let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));

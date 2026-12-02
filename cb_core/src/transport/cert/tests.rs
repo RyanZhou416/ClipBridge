@@ -99,7 +99,7 @@ fn corrupt_kek_fails_closed_without_rotating_identity() {
 	assert!(tls.join(KEY_FILE).exists(), "不可恢复错误不得删除私钥");
 }
 
-/// L1：落盘失败必须返回 Err（旧实现只 eprintln 后带着内存证书继续跑）。
+/// L1：落盘失败必须返回 Err（只 eprintln 后带着内存证书继续跑会在下一次启动轮换身份）。
 #[test]
 fn save_failure_is_propagated() {
 	let dir = tempfile::tempdir().unwrap();

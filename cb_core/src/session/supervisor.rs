@@ -18,7 +18,7 @@
 // 必须带上 generation，代不一致的一条一律丢弃（迟到的旧句柄由调用方 shutdown）。
 //
 // ---------------------------------------------------------------------------
-// # `net` 接线规格（不在 t18 范围，交给 net 波次执行）
+// # `net` 接线规格（不在本模块范围，由 net 侧接线）
 //
 // 现状（`cb_core/src/net/`）：`pending_dials` / `backoff_map` / `known_peers` 三个字段
 // 仍在 `NetManager` 上，拨号判定散在 `dial.rs` / `maintenance.rs` 里。
@@ -65,7 +65,7 @@
 // 接线完成后删除 `dial_policy.rs` / `shared.rs` / 本文件顶部的
 // `#![allow(dead_code)]`（现在是"模块已交付但尚未接线"的占位）。
 
-#![allow(dead_code)] // t18 只交付模块，接线由 net 波次执行；接线完成后删除本行。
+#![allow(dead_code)] // 接线由 net 侧完成；接线完成后删除本行。
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -490,7 +490,7 @@ impl<C> SessionSupervisor<C> {
 	/// 事件里只放 device_id 与计数，不放对端可控的自由文本（与
 	/// `meta.rs::item_meta_rejected_event` 同一原则）。
 	fn emit_peer_requires_attention(&self, device_id: &str, fail_count: u32) {
-		// C-1（t38）：类型化事件 —— 只放 device_id 与计数（reason 里的数字来自本地
+		// C-1：类型化事件 —— 只放 device_id 与计数（reason 里的数字来自本地
 		// 退避计数，绝不是对端可控字符串）。
 		crate::session::events::emit(
 			&self.event_sink,

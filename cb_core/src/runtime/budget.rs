@@ -1,10 +1,10 @@
 // cb_core/src/runtime/budget.rs
 //
-// t23（§4.4.6 / §4.4.9）：**本地**并发 / 超时预算的唯一出处。
+// **本地**并发 / 超时预算的唯一出处。
 //
 // 归属划分（与 §4.4.6 的表格一一对应，避免同一数值散落 6 个文件）：
 // - **线上格式/协议常量** → `proto/limits.rs`（后续任务收敛；本文件不定义）；
-// - **QUIC/传输调参** → `transport/tuning.rs`（t34 已收口）；
+// - **QUIC/传输调参** → `transport/tuning.rs`；
 // - **各执行体私有队列容量** → 留在各自模块（命令面是其私有实现细节，
 //   跨层搬进本文件会造成 L2→L3 的依赖倒置）：
 //   * `cb-store` 写队列 256：`planes/store/mod.rs`
@@ -58,8 +58,8 @@ pub(crate) const SHUTDOWN_QUIET_DEADLINE: Duration = Duration::from_millis(200);
 /// Quiet 窗口的**可配置上限**：`CB_SHUTDOWN_QUIET_MS` 超过它即夹到它。
 ///
 /// 必须**严格小于**阶段 2 的 deadline（[`SHUTDOWN_QUIET_DEADLINE`]）：配一个比
-/// deadline 还长的静默窗口，只会让 Quiet 阶段永远 `Timeout`（旧实现夹到 1s，
-/// 而 deadline 只有 200ms，等于“配得越久越必然超时”）。
+/// deadline 还长的静默窗口，只会让 Quiet 阶段永远 `Timeout`（夹到 150ms 而
+/// deadline 200ms，留 50ms 调度余量）。
 pub(crate) const SHUTDOWN_QUIET_MAX: Duration = Duration::from_millis(150);
 
 /// 阶段 3 Quiesce：停 accept / 反注册 mDNS / 停维护 ticker。
@@ -72,7 +72,7 @@ pub(crate) const SHUTDOWN_DRAIN_NET_DEADLINE: Duration = Duration::from_secs(3);
 ///
 /// 两次等待各自留 margin：它们的**和**必须严格小于阶段 deadline
 /// （[`SHUTDOWN_DRAIN_NET_DEADLINE`]），否则单阶段实际耗时就变成两者之和、
-/// 直接越过阶段 deadline（旧实现是 `deadline-50ms` + `deadline` ≈ 2×deadline）。
+/// 直接越过阶段 deadline（1400ms + 1400ms < 3000ms）。
 pub(crate) const SHUTDOWN_DRAIN_NET_WAIT: Duration = Duration::from_millis(1400);
 
 /// 阶段 4（Drain net）内部**第二次**等待的预算：Core 任务 tracker 排空。
@@ -83,9 +83,9 @@ pub(crate) const SHUTDOWN_DRAIN_CORE_TASKS_WAIT: Duration = Duration::from_milli
 /// init 回滚：`cb-log-writer` 回滚动作的**内部 join** 上限。
 ///
 /// 回滚是**有界尽力**（可放弃）：内部 join 必须**小于**动作自己的 deadline
-/// （[`SHUTDOWN_DRAIN_STORE_DEADLINE`] = 5s）。旧实现复用日志正常关闭的
-/// [`crate::logs::LOG_SINK_JOIN_TIMEOUT`]（10s > 5s）：动作会被引擎在 5s 处放弃，
-/// 而它内部的 join 还挂在 10s 上限上，回滚因此失去上界。
+/// （[`SHUTDOWN_DRAIN_STORE_DEADLINE`] = 5s）。复用日志正常关闭的
+/// [`crate::logs::LOG_SINK_JOIN_TIMEOUT`]（10s）就超过 deadline：动作会被引擎在
+/// 5s 处放弃，而它内部的 join 还挂在 10s 上限上，回滚因此失去上界。
 pub(crate) const INIT_ROLLBACK_LOG_JOIN_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// 阶段 5 Drain store/content：store 队列排空 + durable 队列落盘 + checkpoint。
@@ -343,7 +343,7 @@ mod tests {
 
 	/// L5：env 可配的 Quiet 上限必须 >= 默认窗口，且**严格小于**阶段 deadline。
 	///
-	/// 旧实现夹到 1s、deadline 只有 200ms：配置 1000ms 时 Quiet 阶段必然 `Timeout`。
+	/// 上限若大于 deadline，配置一个更长的静默窗口就会让 Quiet 阶段必然 `Timeout`。
 	#[test]
 	fn quiet_window_cap_fits_the_quiet_deadline() {
 		assert!(SHUTDOWN_QUIET_MAX >= SHUTDOWN_QUIET_WINDOW);
@@ -353,7 +353,7 @@ mod tests {
 		);
 	}
 
-	/// L4：DrainNet 内部两次等待之和必须严格小于阶段 deadline（旧实现 ≈ 2×deadline）。
+	/// L4：DrainNet 内部两次等待之和必须严格小于阶段 deadline（否则单阶段耗时翻倍）。
 	#[test]
 	fn drain_net_internal_waits_fit_inside_the_phase_deadline() {
 		assert!(!SHUTDOWN_DRAIN_NET_WAIT.is_zero());

@@ -408,7 +408,7 @@ mod tests {
 		assert!(collector.drain().is_empty(), "drain_typed 之后缓冲必须为空");
 	}
 
-	/// 旧接口（按线格式 type 字符串）保持可用：过渡期用例与排查脚本依赖它。
+	/// 旧接口（按线格式 type 字符串）保持可用：既有用例与排查脚本按 type 断言。
 	#[test]
 	fn legacy_wait_type_still_works() {
 		let collector = EventCollector::new();

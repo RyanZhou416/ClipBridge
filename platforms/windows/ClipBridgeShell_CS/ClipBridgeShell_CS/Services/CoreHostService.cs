@@ -924,7 +924,7 @@ public sealed class CoreHostService : ICoreHostService
     /// <c>{"handle":"&lt;u64 十进制字符串&gt;","instance_id":"uuid","event_seq":0}</c>。
     /// <para>
     /// <c>handle</c> 按 <see cref="ulong"/> 反序列化：解析选项启用了
-    /// <c>AllowReadingFromString</c>，因此十进制字符串与（过渡期的）JSON 数字都能读入，
+    /// <c>AllowReadingFromString</c>，因此十进制字符串与 JSON 数字都能读入，
     /// 但**绝不会**被当成可解引用的指针。
     /// </para>
     /// </summary>
@@ -1101,10 +1101,11 @@ public sealed class CoreHostService : ICoreHostService
 
                 if (string.IsNullOrWhiteSpace(requestId))
                 {
-                    // 过渡期 Core 可能还没有返回 request_id：仍然接受命令，FIFO 账本按顺序结算，
-                    // 只是 INGEST_REJECTED 无法按 id 匹配（降级为丢弃最早 pending）。
-                    System.Diagnostics.Debug.WriteLine(
-                        "[CoreHostService] IngestLocalCopy accepted without request_id (legacy core payload).");
+                    // 契约要求 data 必带 request_id（核心文档 4.8.7）：它是与 INGEST_REJECTED
+                    // 匹配的唯一键。缺失即协议不符，不能降级成"接受但没有 id"。
+                    return IngestAck.Reject(
+                        CoreErrorCodes.ProtocolMismatch,
+                        "cb_ingest_local_copy returned no request_id");
                 }
 
                 return IngestAck.Ok(requestId);
@@ -1326,7 +1327,7 @@ public sealed class CoreHostService : ICoreHostService
 
     /// <summary>
     /// 读取设备行。data 是 <c>{peers:[PeerStatus], next_seq:u64}</c>（头文件 / 核心文档 4.8.7）；
-    /// FFI 已统一返回该对象形状，不再兼容过渡期的裸数组（双形态只会掩盖协议漂移）。
+    /// FFI 统一返回该对象形状；不兼容裸数组（双形态只会掩盖协议漂移）。
     /// </summary>
     private static List<PeerDto>? ReadPeerRows(JsonElement dataEl)
     {
@@ -1977,30 +1978,6 @@ public sealed class CoreHostService : ICoreHostService
             }
 
             return info;
-        });
-    }
-
-    public Task<bool> ClearStatsDbAsync()
-    {
-        if (State != CoreState.Ready)
-        {
-            return Task.FromResult(false);
-        }
-
-        return Task.Run(() =>
-        {
-            var ptr = IntPtr.Zero;
-            if (!TryUseHandle(h =>
-                {
-                    ptr = CoreInterop.cb_clear_stats_db(h);
-                    return true;
-                }))
-            {
-                return false;
-            }
-
-            RequireOk(CoreInterop.PtrToStringAndFree(ptr), "ClearStatsDb");
-            return true;
         });
     }
 

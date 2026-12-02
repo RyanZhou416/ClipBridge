@@ -12,12 +12,11 @@
 // - 进度通道：按 `transfer_id` 合并（`HashMap<transfer_id, 最新一条>`），
 //   同一传输只保留最新状态；被替换的条数计入 `dropped_progress`。
 //
-// 过渡期（t17）：旧生产者仍调用 [`CoreEventSink::emit`] 并传入
-// `{"type": "...", "payload"/扁平字段}` 的旧 JSON；[`EventSinkProxy`] 把它接到本
-// sink 上并统一补信封（instance_id/seq/ts_ms + payload 归一），因此**所有**回调
-// 都收敛到事件泵线程，且线格式立即升级为 §4.5.6 的形状（迁移期零行为变更：
-// `type`/`payload` 内容不变）。生产者改造成 `CoreEvent` 后可直连
-// [`EventSink::emit`]，代理随之删除。
+// `CoreEventSink` 是公开的事件回调面：它只接收 JSON 字符串（FFI 原样把它交给外壳）。
+// [`EventSinkProxy`] 因此是所有内部生产者的入口：把 `{"type": "...", "payload"/扁平
+// 字段}` 补成 §4.5.6 信封（`instance_id` / `seq` / `ts_ms` + payload 归一），再由本
+// sink 的有界队列交给 `cb-event-pump` 线程。**所有**回调因此都发生在事件泵线程上，
+// 线格式对壳统一为信封形状；`type`/`payload` 内容不变。
 
 mod producer;
 
@@ -50,8 +49,9 @@ const EVENT_CRITICAL_RETRY_STEP: Duration = Duration::from_millis(1);
 
 /// 实例内单调递增的事件序号源。
 ///
-/// **可注入**（t23）：权威序号源最终搬进 Core；届时 FFI 与 Core 共享同一个
-/// `Arc<AtomicU64>`（[`EventSeq::from_counter`]），不需要改本 sink 的内部实现。
+/// **可注入**：[`EventSeq::from_counter`] 接受外部计数器（测试用来断言共享水位）。
+/// 生产路径由 `Core::try_init` 创建一份，事件泵、`status().event_seq` 与事件信封里的
+/// `seq` 都读同一个 `current_seq`。
 #[derive(Clone, Debug, Default)]
 pub struct EventSeq(Arc<AtomicU64>);
 
@@ -217,7 +217,8 @@ impl EventQueue {
 	}
 }
 
-/// 过渡期适配器：把旧 `CoreEventSink` 生产者接到事件泵上（见模块头注释）。
+/// `CoreEventSink` 入口的适配器：把生产者交来的事件 JSON 补成 §4.5.6 信封后入队
+/// （见模块头注释）。
 pub struct EventSinkProxy {
 	sink: EventSink,
 }
@@ -242,7 +243,7 @@ impl CoreEventSink for EventSinkProxy {
 	}
 }
 
-/// 把旧生产者的 JSON 补成 §4.5.6 信封；返回 `None` 表示不是可识别的对象。
+/// 把生产者交来的事件 JSON 补成 §4.5.6 信封；返回 `None` 表示不是可识别的对象。
 fn build_legacy_envelope(state: &SinkState, event_json: &str) -> Option<String> {
 	let value: serde_json::Value = serde_json::from_str(event_json).ok()?;
 	let object = value.as_object()?;
@@ -254,7 +255,7 @@ fn build_legacy_envelope(state: &SinkState, event_json: &str) -> Option<String> 
 	let payload = if let Some(payload) = object.get("payload") {
 		payload.clone()
 	} else {
-		// 迁移期兼容：扁平写法（如 `{"type":"ITEM_DELETED","item_id":"..."}`）
+		// 扁平写法（如 `{"type":"ITEM_DELETED","item_id":"..."}`）
 		// 把载荷字段收进 payload，线格式与 §4.5.6 一致。
 		let mut flat = object.clone();
 		flat.remove("type");
@@ -321,7 +322,7 @@ mod tests {
 		assert_eq!(sink.current_seq(), 2);
 	}
 
-	/// `seq` 来源可注入：与外部共享同一个计数器（t23 的 FFI 复用路径）。
+	/// `seq` 来源可注入：与外部共享同一个计数器（FFI 复用同一序号源的路径）。
 	#[test]
 	fn seq_source_is_injectable() {
 		let counter = Arc::new(AtomicU64::new(100));
@@ -329,7 +330,7 @@ mod tests {
 		let (sink, queue) = EventSink::open("inst-1", seq, 8);
 		sink.emit(phase_running());
 		assert_eq!(next_json(&queue)["seq"], 101);
-		// 外部 owner（例如 t23 的 Core 权威源）继续推进同一个计数器。
+		// 外部 owner（例如 Core 的权威序号源）继续推进同一个计数器。
 		counter.fetch_add(1, Ordering::AcqRel);
 		sink.emit(phase_running());
 		assert_eq!(next_json(&queue)["seq"], 103);
@@ -353,7 +354,7 @@ mod tests {
 		assert_eq!(sink.legacy_parse_failures(), 0);
 	}
 
-	/// 非 JSON 的旧事件按原样透传（迁移期不丢事件），并计入解析失败。
+	/// 非 JSON 的事件按原样透传（不丢事件），并计入解析失败。
 	#[test]
 	fn unparsable_legacy_json_is_passed_through() {
 		let (sink, queue) = EventSink::open("inst-1", EventSeq::new(), 8);

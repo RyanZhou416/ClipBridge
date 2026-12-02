@@ -1,6 +1,6 @@
 // cb_core/src/store/peers.rs
 //
-// t16 机械拆分：本文件内容从 store.rs 按 §4.3.1 **原样搬来**（纯移动，零行为变更）。
+// 机械拆分：本文件内容从 store.rs 按 §4.3.1 **原样搬来**（纯移动，零行为变更）。
 // 归属：trusted_peers 指纹与 peer_rules 共享策略。
 
 use super::*;

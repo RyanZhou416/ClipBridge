@@ -29,7 +29,7 @@ mod log_sink_shutdown_tests {
 			app_config: AppConfig::default(),
 			disable_network: true,
 		};
-		let core = Core::init(cfg, Arc::new(NoopSink));
+		let core = Core::try_init(cfg, Arc::new(NoopSink)).expect("Core must initialize");
 
 		let marker = format!("shutdown-flush-{}", now_ms());
 		core.inner.log_sink().log_info(

@@ -1,6 +1,6 @@
 // cb_core/src/planes/log/host/tests.rs
 //
-// t18 机械拆分：从 `planes/log/host.rs` 的 `mod tests` 原样搬出的执行体测试（纯移动，零行为变更）。
+// 机械拆分：从 `planes/log/host.rs` 的 `mod tests` 原样搬出的执行体测试（纯移动，零行为变更）。
 // 断言逐字保留；测试专用构造器 `LogSink::new_stalled_for_test` 也随测试一起搬来。
 
 use std::sync::mpsc::Receiver;

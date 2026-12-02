@@ -288,7 +288,7 @@ pub fn parse_cfg(json: &str) -> anyhow::Result<cb_core::api::CoreConfig> {
 	// 1.1 拒绝空/纯空白密码（审计 F11，纵深防御）。
 	// 空密码会让 core 注册一个“空密码即可认证”的 OPAQUE 账号，任何 LAN peer 都能通过
 	// 握手并被自动 TOFU 固定。复杂度策略仍由壳侧负责，这里只做“绝不接受空凭据”的兜底，
-	// 且在 Core::init / OPAQUE setup / 证书初始化之前失败。
+	// 且在 `Core::try_init`（OPAQUE setup / 证书初始化）之前失败。
 	if dto.account_password.expose().trim().is_empty() {
 		return Err(FfiError::invalid_msg("account_password must not be empty"));
 	}

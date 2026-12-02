@@ -1,6 +1,6 @@
 // cb_core/src/store/reader/tests.rs
 //
-// t18 机械拆分：从 `store/reader.rs` 的 `mod tests` 原样搬出的只读连接池测试（纯移动，零行为变更）。
+// 机械拆分：从 `store/reader.rs` 的 `mod tests` 原样搬出的只读连接池测试（纯移动，零行为变更）。
 // 断言逐字保留。
 
 use super::*;
@@ -153,7 +153,7 @@ fn read_pool_readers_see_consistent_snapshots_while_writes_proceed() {
 		store.insert_remote_item("acct", &meta, i).unwrap();
 	}
 	let reader = Arc::new(StoreReader::with_size(dir.path(), 2));
-	// t19：写连接交给 `cb-store` 执行体；宿主必须活到测试结束。
+	// 写连接交给 `cb-store` 执行体；宿主必须活到测试结束。
 	let (store, _store_host) = crate::planes::store::StoreHost::spawn(store, Arc::clone(&reader));
 
 	let writer_store = store.clone();

@@ -19,10 +19,7 @@
 	clippy::wildcard_imports
 )]
 
-// lib.rs 由本任务收口，其他任务不得再改。
-//
-// 为什么一次性声明全部目标顶层模块（§4.3.1）：并行 owner 各写各的目录时，只要没人
-// 需要再动本文件，就不会出现“并发改写 lib.rs 丢代码”。
+// 顶层模块声明（§4.3.1）：模块树按依赖方向分层，依赖只向下。
 //
 //   L3  api/ runtime/
 //   L2  planes/ session/ transport/
@@ -30,24 +27,23 @@
 //   L0  util/ model/ proto/
 //   test testsupport/
 //
-// 迁移期约定（不改本文件即可完成后续物理拆分）：
+// 约定（新增/移动模块时保持）：
 // - 顶层模块名是**冻结集合**：`store.rs` → `store/`、`logs.rs` → `logs/`、
 //   `proto.rs` → `proto/`、`transport.rs` → `transport/`、`net.rs` → `net/` 都是
 //   “文件 → 同名目录模块”，模块名不变；执行体宿主化（例如 `net` → `planes/net`）
-//   时旧顶层模块保留为兼容壳（`pub use crate::planes::net::*;`），路径不破坏；
-// - 唯一的改名是 `cas` → `content`（§4.3.1）：`content/` 已在下面声明，G2 把
-//   `cas.rs` 搬进 `content/` 后，`cas.rs` 保留为 `pub use crate::content::*;` 的
-//   兼容壳（`crate::cas::*` 路径继续可用），同样不需要改本文件；
-// - 新增顶层模块也不允许改本文件：目标结构已经为各层留好一级模块（`planes/*`、
-//   `session/*`、`store/*`、`content/*`、`runtime/*`），新代码写进对应子模块即可；
-// - 可见性按 §4.3.3：`planes` / `content` / `runtime` 目标为 `pub(crate)`（本次先按
-//   目标声明；已存在的 `pub` 模块留给可见性收敛任务，本任务不扩大也不收缩公开面）。
+//   后顶层模块只做 `pub use`，作为 `crate::net::*` 这类路径的稳定出口；
+// - 唯一的改名是 `cas` → `content`（§4.3.1）：实现在 `content/`，`cas.rs` 只固定
+//   `crate::cas::*` 这组路径；
+// - 新代码写进对应层的子模块：一级模块已经为各层留好（`planes/*`、`session/*`、
+//   `store/*`、`content/*`、`runtime/*`），不需要新增顶层模块；
+// - 可见性按 §4.3.3：`planes` / `content` / `runtime` 是 `pub(crate)`；顶层 `pub`
+//   模块对外公开，收缩公开面属于单独评估的接口变更。
 pub mod api;
 pub mod cas;
 pub mod clipboard;
 pub(crate) mod content;
-// 迁移期保留：OPAQUE 密码学原语（ciphersuite/KSF/注册缓存），最终并入
-// session/auth/opaque.rs（§4.3.1），届时本行删除、`crypto.rs` 一并移除。
+// OPAQUE 密码学原语（ciphersuite / KSF / 注册缓存）的归属是 §4.3.1 的
+// `session/auth/opaque.rs`；合并完成前它们住在 `crypto.rs`，本行随合并一起删除。
 pub mod crypto;
 pub mod discovery;
 pub mod logs;

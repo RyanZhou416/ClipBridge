@@ -1,15 +1,14 @@
 // cb_core/src/proto/mod.rs
 //
-// 线上协议（§4.3.1 / §4.7.4）。G1 把原来的单文件 `proto.rs` 拆成目录模块，
-// **纯物理移动 + 线上常量集中**，线格式与行为零变化：
+// 线上协议（§4.3.1 / §4.7.4）：线格式定义与线上常量集中在这里，按子域分文件——
 //
 // - [`ctrl`]：控制面消息（`CtrlMsg` / `AuthSessionFlags`）
 // - [`codec`]：控制流帧（`CBFrame` / `CBFrameCodec`）与通用 postcard 编解码
 // - [`transfer`]：数据面区间头（`TransferRange` / `TransferHeader` 与长度前缀线格式）
 // - [`limits`]：**线上常量的唯一出处**（帧/头部上限、长度前缀宽度、帧类型标记）
 //
-// 拆分后 `crate::proto::X` 的对外路径全部保持不变（下面逐个再导出），因此
-// `net` / `session` / `transport` / `api` 等调用方零改动。
+// `crate::proto::X` 是对外稳定路径（下面逐个再导出），调用方（`net` / `session` /
+// `transport` / `api`）不随内部拆分变化。
 
 pub mod codec;
 pub mod ctrl;
@@ -241,8 +240,8 @@ mod tests {
 		);
 	}
 
-	/// F10：长度前缀为 0/1 的控制帧必须返回 Err（旧实现在空 `BytesMut` 上
-	/// `src[0]` / `split_off(1)` 会 panic）；截断帧仍返回 `Ok(None)` 等更多字节。
+	/// F10：长度前缀为 0/1 的控制帧必须返回 Err（`len == 0` 会让后续
+	/// `src[0]` / `split_off(1)` 落在空 `BytesMut` 上）；截断帧仍返回 `Ok(None)` 等更多字节。
 	#[test]
 	fn zero_length_and_truncated_control_frames_never_panic() {
 		use bytes::BytesMut;
@@ -250,7 +249,7 @@ mod tests {
 
 		let mut codec = CBFrameCodec;
 
-		// [u32 len = 0]：最坏情况，旧实现在 `src[0]` 处 panic。
+		// [u32 len = 0]：最坏情况，直接索引 `src[0]` 会 panic。
 		let mut zero = BytesMut::from(&[0u8, 0, 0, 0][..]);
 		assert!(
 			codec.decode(&mut zero).is_err(),

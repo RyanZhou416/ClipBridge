@@ -3,7 +3,7 @@
 //! 这些用例全部 socket-free：只覆盖 actor 中可独立测试的纯函数/状态机
 //! （`PeerIdentity`、`ensure_*`、`finish_client_auth_ok`、出站路径解析）。
 //!
-//! t52 阶段 2（纯移动，零语义变更）：原 `sender_auth_hardening_tests` 模块内容。
+//! 阶段 2（纯移动，零语义变更）：原 `sender_auth_hardening_tests` 模块内容。
 
 use super::super::*;
 
@@ -87,7 +87,7 @@ fn hello_ack_with_wrong_device_id_fails_before_pending() {
 #[tokio::test]
 async fn auth_ok_before_opaque_completion_rejected_without_pinning() {
 	let dir = tempfile::tempdir().unwrap();
-	// t19：写连接交给 `cb-store` 执行体（宿主必须活到测试结束）。
+	// 写连接交给 `cb-store` 执行体（宿主必须活到测试结束）。
 	let store = Store::open(dir.path()).unwrap();
 	let reader = Arc::new(crate::store::StoreReader::with_size(dir.path(), 1));
 	let (store, _store_host) = crate::planes::store::StoreHost::spawn(store, reader);
@@ -136,7 +136,7 @@ async fn auth_ok_before_opaque_completion_rejected_without_pinning() {
 #[tokio::test]
 async fn auth_ok_after_opaque_pins_then_commits() {
 	let dir = tempfile::tempdir().unwrap();
-	// t19：写连接交给 `cb-store` 执行体（宿主必须活到测试结束）。
+	// 写连接交给 `cb-store` 执行体（宿主必须活到测试结束）。
 	let store = Store::open(dir.path()).unwrap();
 	let reader = Arc::new(crate::store::StoreReader::with_size(dir.path(), 1));
 	let (store, _store_host) = crate::planes::store::StoreHost::spawn(store, reader);

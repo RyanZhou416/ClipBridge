@@ -1,6 +1,6 @@
 // cb_core/src/session/run_loop.rs
 //
-// t38 阶段 D（纯移动，零语义变更）：把 `run_actor` 主循环从 `actor.rs` 搬到这里，
+// 阶段 D（纯移动，零语义变更）：把 `run_actor` 主循环从 `actor.rs` 搬到这里，
 // 让 `actor.rs` 回到 ≤600 行的骨架预算（§4.10）。
 //
 // 主循环里的 `select!` 分支只做「投递/状态迁移」，不在此直接做长 I/O（见 C-2 报告）。
@@ -212,12 +212,11 @@ impl SessionActor {
 							SessionCmd::RequestTransfer { item_id, file_id, reply_tx } => {
 								// M3: B 端发起拉取。
 								//
-								// 过渡路径（t18 起废弃）：没有外部传入的 transfer_id，
-								// 由 actor 自己生成 —— 与 `cb_ensure_content_cached` 在
-								// 边界生成的 id 对不上（§4.5.6 使用约束 3）。新代码必须走
-								// `RequestTransferWithId`。TODO(t21/net-owner):
-								// `cb_core/src/net/mod.rs` 的 `try_send_transfer_request`
-								// 全部切到新变体后删除本分支与旧变体。
+								// 无外部 transfer_id 的变体：id 由 actor 自己生成，与
+								// `cb_ensure_content_cached` 在边界生成的 id 对不上
+								// （§4.5.6 使用约束 3）。现存唯一投递方是
+								// `planes/net/run` 的 `try_send_transfer_request`；新代码
+								// 一律用 `RequestTransferWithId`（id 由调用边界生成）。
 								let _ = actor
 									.start_pull_request(item_id, file_id, None, reply_tx)
 									.await;
@@ -275,7 +274,7 @@ impl SessionActor {
 										)),
 									);
 								}
-								// t20 B-2：出站完成走唯一收口（Streaming→Finalizing→Committed）。
+								// B-2：出站完成走唯一收口（Streaming→Finalizing→Committed）。
 								let _ = actor
 									.transfer_registry
 									.transition(&transfer_id, TransferState::Finalizing);
@@ -283,9 +282,9 @@ impl SessionActor {
 									.transfer_finish(&transfer_id, TransferOutcome::Committed);
 							}
 							UploadMsg::Error { transfer_id, bytes, err } => {
-								// 数据流失败只影响本次传输（不再像旧实现那样让 actor 主循环
-								// 带着错误返回、直接终止会话）。用非致命的 ContentCancel 通知
-								// 对端停止等待，并在本地记录一条失败汇总。
+								// 数据流失败只影响本次传输（不能让 actor 主循环带着错误
+								// 返回、终止会话）。用非致命的 ContentCancel 通知对端停止
+								// 等待，并在本地记录一条失败汇总。
 								if let Some(state) = actor.senders.remove(&transfer_id) {
 									let elapsed_ms = now_ms() - state.started_ts_ms;
 									actor.log_sink.log_warn(
@@ -306,7 +305,7 @@ impl SessionActor {
 										reason: format!("sender payload stream failed: {err}"),
 									})
 									.await;
-								// t20 B-2：失败收口（发 TRANSFER_FAILED，释放资源）。
+								// B-2：失败收口（发 TRANSFER_FAILED，释放资源）。
 								let _ = actor.transfer_finish(
 									&transfer_id,
 									TransferOutcome::Failed {
@@ -423,7 +422,7 @@ impl SessionActor {
 						);
 					}
 				}
-				// C-1（t38）：只构造类型化事件；信封/序号由事件泵补。
+				// C-1：只构造类型化事件；信封/序号由事件泵补。
 				crate::session::events::emit(
 					&actor.sink,
 					&CoreEvent::PeerOffline {

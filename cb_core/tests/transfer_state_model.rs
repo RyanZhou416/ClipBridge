@@ -89,7 +89,7 @@ fn core_in(dir: &Path, sink: Arc<CollectSink>) -> Core {
 		disable_network: true,
 	};
 	let sink: Arc<dyn CoreEventSink> = sink;
-	Core::init(cfg, sink)
+	Core::try_init(cfg, sink).expect("Core must initialize")
 }
 
 // ---------------------------------------------------------------------------

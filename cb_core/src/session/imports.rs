@@ -1,6 +1,6 @@
 // cb_core/src/session/imports.rs
 //
-// t18 机械拆分：原 `session/actor.rs` 顶部的全部 `use` 语句**原样搬来**，只加了
+// 机械拆分：原 `session/actor.rs` 顶部的全部 `use` 语句**原样搬来**，只加了
 // `pub(crate)`（纯移动，零行为变更）。拆开后的四个兄弟模块统一 `use super::imports::*;`
 // 复用同一批导入，这样拆分不需要逐个文件重算导入表，也不会出现"漏导入"。
 //

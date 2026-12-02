@@ -1,6 +1,6 @@
 // cb_core/src/runtime/lifecycle.rs
 //
-// t23（§4.4.8）：Core 生命周期的 5 态 FSM + 并发初始化原语。
+// Core 生命周期的 5 态 FSM + 并发初始化原语。
 //
 // ```
 // New ──init()──► Running ⇄ Degraded
@@ -18,9 +18,9 @@
 // - 启动进度通过 [`PhaseEmitter`] 抽象发出（api 层把它实现为
 //   `CoreEvent::CorePhase`），runtime 不依赖 `api::events`，避免 L3 内部环；
 // - 并发初始化用 [`join2`] / [`join3`]（`std::thread::scope`）：三组各自
-//   `FnOnce`，依赖通过 channel 交接（见 `api/mod.rs::Core::init`）。
+//   `FnOnce`，依赖通过 channel 交接（见 `api/core/lifecycle.rs::Core::try_init`）。
 //
-// 生命周期由 `Core::init` 创建、`Core::shutdown` 推进；每个 Core 实例一份
+// 生命周期由 `Core::try_init` 创建、`Core::shutdown` 推进；每个 Core 实例一份
 // （`Arc<Lifecycle>`，事件泵/查询/health 共享读）。
 
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -233,7 +233,7 @@ impl Progress<'_> {
 
 /// 并发执行三组初始化并 join（§4.4.8 的 store ∥ cas ∥ net 三组）。
 ///
-/// 依赖关系由调用方用 channel 交接（见 `api/mod.rs::Core::init`）；
+/// 依赖关系由调用方用 channel 交接（见 `api/core/lifecycle.rs::Core::try_init`）；
 /// 本函数只保证三组各自在独立线程里**同时**起跑并一起 join。
 pub(crate) fn join3<A, B, C, FA, FB, FC>(a: FA, b: FB, c: FC) -> (A, B, C)
 where

@@ -66,7 +66,7 @@ impl FfiCode {
 	/// `retryable` 由 §4.7.2 的表格决定，不允许随手填。
 	///
 	/// §4.7.2 里可重试的只有 `CORE_BUSY` / `STORE_BUSY` / `QUERY_TIMEOUT`；FFI 目前
-	/// 不产生这三种码（命令队列与查询截止时间分别由 t19/t21 与 t23 落地），因此
+	/// 不产生这三种码（命令队列与查询截止时间各有自己的 deadline），因此
 	/// 边界上所有码都是 `false`。`CONTENT_TOO_LARGE` 属 POLICY（§4.7.2 B），
 	/// 明确不可自动重试——重发同样的内容只会再被拒一次。
 	pub const fn retryable(self) -> bool {

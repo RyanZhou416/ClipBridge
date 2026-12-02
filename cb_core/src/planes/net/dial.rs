@@ -1,8 +1,8 @@
 // cb_core/src/planes/net/dial.rs
 //
-// t34（G4b）：从 `cb_core/src/net/` 整体迁入 `planes::net`（纯移动，零行为变更）。
+// 从 `cb_core/src/net/` 整体迁入 `planes::net`（纯移动，零行为变更）。
 //
-// t27（G4a）机械拆分：拨号超时 / 结果、退避状态与拨号结果处理。原样搬自 `net.rs`。
+// 机械拆分：拨号超时 / 结果、退避状态与拨号结果处理。原样搬自 `net.rs`。
 
 use std::time::Duration;
 
@@ -17,7 +17,7 @@ use crate::util::now_ms;
 /// quinn 的 `Endpoint::connect` 返回的 `Connecting` 没有应用层超时，实际由
 /// TransportConfig 的 idle timeout 兜底：本项目只给 server 配置了 10 s，
 /// 客户端 `ClientConfig` 未设置 `max_idle_timeout`，因此走 quinn 默认（约 30 s）。
-/// 对防火墙丢包地址拨号时，旧实现会在单线程 runtime 里最多挂住 30 s，
+/// 对防火墙丢包地址拨号时必须显式超时：不设的话单线程 runtime 最多会挂住 30 s，
 /// accept / mDNS 发现 / 心跳全部停摆。这里显式限制为 3 s：局域网内
 /// QUIC 握手（TLS 1.3）正常在 100 ms 量级，3 s 已留足重传余量；超时即认为
 /// 链路不可达，放弃该地址并由主循环写入退避表（见 `handle_dial_outcome`），
@@ -159,7 +159,7 @@ impl NetManager {
 
 	/// 处理后台拨号任务的结果。
 	///
-	/// 成功：创建客户端会话（与旧实现一致，只有第一个连通的地址生效）。
+	/// 成功：创建客户端会话（只有第一个连通的地址生效，其余地址的拨号结果被丢弃）。
 	/// 失败/超时：移出 pending_dials 并写入退避表（指数退避，1s/2s/4s… 上限 64s），
 	/// 之后要么由退避到期重试，要么由新的 discovery 信号提前触发。
 	pub(super) fn handle_dial_outcome(&mut self, outcome: DialOutcome) {

@@ -1,6 +1,6 @@
 // cb_core/src/api/ingest/phases.rs
 //
-// t2（ingest 性能）：ingest 管线的**分阶段计时**实现。
+// ingest 管线的**分阶段计时**实现。
 //
 // 为什么单独一个文件：`api/ingest.rs` 已经贴到 G9 的 600 行硬预算（§4.3.4，
 // **没有**豁免通道），而带计时的实现在 plan/apply/emit/gc 四段各要一次
@@ -12,7 +12,7 @@
 // `#[ignore]` 探针）把它交出去。不存在“只给探针用的快路径”，所以量到的就是真实
 // 成本：每个阶段多一次 `Instant::now()`（~20ns），对毫秒级 ingest 可忽略。
 //
-// `apply` 段的两次 store 往返已在 t4 合并成一次（`apply_db_us` 就是那一次）；
+// `apply` 段的两次 store 往返已合并成一次（`apply_db_us` 就是那一次）；
 // 阶段语义与「改前/改后怎么量才不被机器漂移骗」的方法学（交错 A/B、p50 优先、
 // `apply·cas` 的后续候选）都写在 `api/ingest/tests.rs` 的模块注释里。
 
@@ -31,8 +31,8 @@ impl Core {
 	///
 	/// 规划（含 sha256）→ 落库 → CAS → 广播 → 事件 → GC。`broadcast_meta = false`
 	/// （`share_mode = local_only`）时**不**投递元数据广播（B1）。失败一律转成
-	/// `INGEST_REJECTED` 事件（§4.5.1：业务结果只走事件），同时把结果返回给
-	/// 过渡同步桥。各阶段耗时写进 `phases`；生产调用方传一个用完即弃的默认值。
+	/// `INGEST_REJECTED` 事件（§4.5.1：业务结果只走事件），同时把结果返回给同步调用方
+	/// （测试/探针用同步桥）。各阶段耗时写进 `phases`；生产调用方传一个用完即弃的默认值。
 	pub(crate) fn run_local_ingest_job_profiled(
 		&self,
 		snapshot: &ClipboardSnapshot,
@@ -105,7 +105,7 @@ impl Core {
 		// Phase A：CAS 去重写入（内容寻址 + 幂等；`put_if_absent` 自己会先查存在性，
 		// 所以命中缓存时这里只是一次 `exists`，不会真的写盘）。
 		//
-		// t4：CAS 必须在落库之前——这样「落库」与「cache 结算」才有机会并进**一次**
+		// CAS 必须在落库之前——这样「落库」与「cache 结算」才有机会并进**一次**
 		// store 往返（结算要依赖 blob 是否已在盘上）。代价只剩失败顺序：CAS 失败时
 		// 现在**不会**再留下一条 present=0 的 item 行（合并前会），DB 失败时可能留下
 		// 一个内容寻址的孤儿 blob（由 `sweep_orphan_blobs_best_effort` /
@@ -212,7 +212,7 @@ impl Core {
 
 		phases.emit_us += elapsed_us(emit_started);
 
-		// `gc` 段：隐式触发点**按时间节流**（被跳过时这段≈0，正是 t1 的收益来源）。
+		// `gc` 段：隐式触发点**按时间节流**（被跳过时这段≈0，这是时间节流的收益来源）。
 		let gc_started = Instant::now();
 		let _ = self.maybe_run_gc_after_ingest();
 		phases.gc_us = elapsed_us(gc_started);

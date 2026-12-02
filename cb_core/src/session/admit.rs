@@ -98,8 +98,8 @@ pub(crate) fn outbound_share(peer_known: bool, rule: Option<&PeerRule>) -> Admis
 /// 入站接收准入（接收对端发来的内容）。
 ///
 /// 与 [`outbound_share`] 对称，但读的是 `accept_from_peer`；两者**不能合并**成一个
-/// 参数化的函数 —— 历史上它们就是两条独立开关，合并会让"只关接收、仍可发送"
-/// 这种常见配置失去表达力。
+/// 参数化的函数 —— 它们是两条独立开关，合并会让"只关接收、仍可发送"这种常见
+/// 配置失去表达力。
 #[must_use]
 pub(crate) fn inbound_accept(peer_known: bool, rule: Option<&PeerRule>) -> Admission {
 	if !peer_known {

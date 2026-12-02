@@ -1,6 +1,6 @@
 // cb_core/src/transport/engine.rs
 //
-// t27（G4a）机械拆分：Transport 本体（QUIC endpoint 绑定 / 拨号 / 接受 / 关闭）。
+// 机械拆分：Transport 本体（QUIC endpoint 绑定 / 拨号 / 接受 / 关闭）。
 // 原样搬自 `transport.rs`（零行为变更）。
 
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
@@ -173,8 +173,8 @@ impl Transport {
 		let quic_client = QuicClientConfig::try_from(client_tls)
 			.context("failed to build QuicClientConfig from rustls ClientConfig")?;
 
-		// 【并发审计修复】客户端此前没有 `TransportConfig`，走的是 quinn 默认的空闲超时
-		// （约 30s）；服务端已经按 10s 判定对端死亡。两端不对称会让客户端在服务端早已
+		// 【两端对称】客户端必须显式装 `TransportConfig`：不装就走 quinn 默认的空闲超时
+		// （约 30s），而服务端按 10s 判定对端死亡。两端不对称会让客户端在服务端早已
 		// 放弃之后还挂着一条"僵尸连接"：心跳/业务帧写进已死连接、错误要 ~30s 才暴露，
 		// 期间重连退避也被拖慢。这里复用与服务器完全相同的 10s 超时 + 2s keep-alive：
 		// 让两端几乎同时判定对端死亡，更快失败、更快重连，不会长期保留僵尸连接。
@@ -418,7 +418,7 @@ mod tests {
 	}
 
 	/// N1/N2 根因：`accept()` 返回 `None`（driver 丢失）必须是**不可用**信号。
-	/// 旧实现把它压成普通 `None`，调用方于是立刻再 accept、再立刻拿到 `None`
+	/// 压成普通 `None` 的话，调用方会立刻再 accept、再立刻拿到 `None`
 	/// → 控制面 100% CPU 空转 / 数据面 busy-loop。
 	#[test]
 	fn accept_stream_end_marks_endpoint_dead_and_unusable() {

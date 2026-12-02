@@ -1,4 +1,4 @@
-// H3：init 失败回滚的回归测试（此前 0 覆盖）。
+// H3：init 失败回滚的回归测试（覆盖 logs.open / store.open / cas.init 三条失败路径与回滚收敛）。
 //
 // 三个用例共用同一条不变量：`Core::try_init` 失败时**以 Err 返回**（不 panic），
 // 并且在返回前按逆序收敛已建立的执行体 —— 证据是 `InitError::rollback()` 里
@@ -202,7 +202,7 @@ mod init_rollback_tests {
 	}
 
 	/// L2 回归：log writer 的回滚动作 deadline 仍是 5s，但**内部 join 必须更短**
-	/// （回滚是有界尽力，可放弃）。旧实现复用 `LOG_SINK_JOIN_TIMEOUT`（10s > 5s）：
+	/// （回滚是有界尽力，可放弃）。内部 join 若复用 `LOG_SINK_JOIN_TIMEOUT`（10s > 5s），
 	/// 动作会在自己的 deadline 处被引擎放弃，而内部 join 还挂在 10s 上限上。
 	#[test]
 	fn log_writer_rollback_joins_within_its_action_deadline() {

@@ -1,7 +1,7 @@
 #![allow(clippy::disallowed_methods)] // 测试用 SystemTime::now 生成唯一临时目录名
 
-//! C ABI 端到端测试：世代句柄语义（§4.8.4）、envelope 错误码（§4.8.6）、
-//! 废弃符号（§4.8.7）与三类入口的基本路径。
+//! C ABI 端到端测试：世代句柄语义（§4.8.4）、envelope 错误码（§4.8.6）
+//! 与三类入口的基本路径。
 //!
 //! 三个平台 crate 共用同一份测试（与导出面一样只写一次，逐字相同）。
 
@@ -508,67 +508,6 @@ fn ffi_event_envelope_instance_id_matches_init_and_status() {
 	);
 
 	shutdown_handle(handle);
-	cleanup_dir(&root);
-}
-
-// ============================================================================
-// 废弃符号（§4.8.7）：符号保留、语义为空操作
-// ============================================================================
-
-#[test]
-fn ffi_plan_local_ingest_is_deprecated_noop() {
-	let (h, root) = init_handle();
-	let ts = now_ms();
-	let snap = CString::new(format!(
-		r#"{{
-          "type":"ClipboardSnapshot",
-          "ts_ms":{ts},
-          "kind":"text",
-          "share_mode":"default",
-          "text":{{"utf8":"hello"}}
-        }}"#
-	))
-	.unwrap();
-
-	let v = envelope(cb_plan_local_ingest(h, snap.as_ptr()));
-	assert!(
-		v["ok"].as_bool().unwrap_or(false),
-		"deprecated entry must not fail: {}",
-		v["error"]
-	);
-	assert_eq!(v["data"]["deprecated"].as_bool(), Some(true));
-
-	// 无副作用：plan 不得写入任何历史记录。
-	let query = CString::new(r#"{"limit": 10}"#).unwrap();
-	let hist = envelope(cb_list_history(h, query.as_ptr()));
-	assert!(hist["ok"].as_bool().unwrap_or(false));
-	assert_eq!(
-		hist["data"]["items"].as_array().expect("items array").len(),
-		0,
-		"deprecated plan must not write anything"
-	);
-
-	// 失效句柄仍按 §4.8.4 规则 3 返回 CORE_SHUTTING_DOWN（优先于“废弃入口不报错”）。
-	let bad = envelope(cb_plan_local_ingest(CB_HANDLE_INVALID, snap.as_ptr()));
-	assert_eq!(bad["error"]["code"].as_str(), Some("CORE_SHUTTING_DOWN"));
-
-	shutdown_handle(h);
-	cleanup_dir(&root);
-}
-
-#[test]
-fn ffi_clear_stats_db_is_deprecated_noop() {
-	let (h, root) = init_handle();
-
-	let v = envelope(cb_clear_stats_db(h));
-	assert!(
-		v["ok"].as_bool().unwrap_or(false),
-		"deprecated entry must not fail: {}",
-		v["error"]
-	);
-	assert_eq!(v["data"]["deprecated"].as_bool(), Some(true));
-
-	shutdown_handle(h);
 	cleanup_dir(&root);
 }
 

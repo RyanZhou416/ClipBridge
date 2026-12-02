@@ -704,15 +704,6 @@
   <data name="Settings_RecentItemsCount_SettingsCard.Description" xml:space="preserve">
     <value>设置主页 Recent Items 区域显示的卡片数量（1-50）</value>
   </data>
-  <data name="Settings_DeleteStatsDb_SettingsCard.Header" xml:space="preserve">
-    <value>清空统计数据</value>
-  </data>
-  <data name="Settings_DeleteStatsDb_SettingsCard.Description" xml:space="preserve">
-    <value>清空所有统计数据（缓存使用、网络吞吐、活动统计等）</value>
-  </data>
-  <data name="Settings_DeleteStatsDb_Button.Content" xml:space="preserve">
-    <value>清空统计数据</value>
-  </data>
   <data name="LogsLevelFilter_Title.Text" xml:space="preserve">
     <value>级别过滤</value>
   </data>

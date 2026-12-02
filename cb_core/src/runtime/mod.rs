@@ -3,7 +3,7 @@
 // L3 执行体所有权与生命周期（§4.3.1 / §4.4）：`CoreRuntime` 的唯一住处。
 // 目标结构：mod.rs(CoreRuntime) lifecycle.rs shutdown.rs budget.rs health.rs。
 //
-// t21 先落地「阻塞任务投放 + CPU 槽位」这一最小基座 —— ingest 全异步（§4.5.1）
+// 本模块落地「阻塞任务投放 + CPU 槽位」这一最小基座 —— ingest 全异步（§4.5.1）
 // 需要它把 sha256/落盘搬离调用线程：
 //
 // - **异步任务池**：一个单 worker 的 tokio runtime，只为 `spawn_blocking` 的阻塞池
@@ -13,7 +13,7 @@
 // - **`block_on_worker`**：给「专用维护线程内驱动异步主循环」这一既有模式
 //   （`cb-durability-sync`）一个唯一入口，使 `api/` 层不再出现任何阻塞原语。
 //
-// t23（§4.4.8 / §4.4.9）：本文件只保留 `CoreRuntime` 基座；生命周期、六阶段关闭、
+// 本文件只保留 `CoreRuntime` 基座；生命周期、六阶段关闭、
 // 并发预算与 health 拆到同目录子模块，`api/mod.rs` 负责接线：
 //
 // - `budget.rs`    §4.4.6 本地并发/超时常量唯一出处（CPU 槽位、六阶段 deadline…）
@@ -41,12 +41,12 @@ pub(crate) use shutdown::{ShutdownAction, ShutdownConfig, ShutdownReport};
 pub(crate) use tasks::CoreTasks;
 
 // ---------------------------------------------------------------------------
-// 阻塞上下文标记（t23 修正 t36 的守卫判据）
+// 阻塞上下文标记（守卫判据见下）
 // ---------------------------------------------------------------------------
 //
 // 事实：tokio 的**阻塞池任务**同样会被分配 task id（`core::Task::run` 会
 // `context::set_current_task_id`），所以 `tokio::task::try_id().is_some()`
-// **不能**区分 “async task” 与 “spawn_blocking”。t36 的自动守卫因此会在全部
+// **不能**区分 “async task” 与 “spawn_blocking”。自动守卫因此会在全部
 // 合法阻塞路径上误报（实测 20+ 用例，线程 `tokio-rt-worker`）。
 //
 // 修法：由我们控制的阻塞入口显式打标；守卫改为 opt-in（见
@@ -157,7 +157,7 @@ impl AfterIngestGcState {
 	}
 }
 
-/// Core 的执行体基座（t21：阻塞任务投放 + CPU 槽位）。
+/// Core 的执行体基座（阻塞任务投放 + CPU 槽位）。
 pub(crate) struct CoreRuntime {
 	handle: tokio::runtime::Handle,
 	/// `Option` 只为在 `Drop` 里 `take()` 出来做非阻塞 shutdown。
@@ -239,7 +239,7 @@ impl Drop for CoreRuntime {
 		if let Some(rt) = self.rt.take() {
 			// `shutdown_background` 不等待、且允许在 async 上下文里 drop
 			// （直接用 `drop(rt)` 在 tokio 任务里会 panic）。真正的有序关闭
-			// 由 t23 的六阶段编排负责；这里只保证不泄漏线程。
+			// 由六阶段关闭编排负责；这里只保证不泄漏线程。
 			rt.shutdown_background();
 		}
 	}
@@ -357,7 +357,8 @@ mod tests {
 
 	/// B5/D4：`total` 是**容量**（`new` 传入的归一化值），不是当前空闲数。
 	///
-	/// 诊断投影 `health.cpu_slots.total` 读的就是它；旧实现写死 `CPU_SLOTS_MAX`。
+	/// 诊断投影 `health.cpu_slots.total` 读的就是它；写死 `CPU_SLOTS_MAX` 会让
+	/// total/available 不同源。
 	#[test]
 	fn cpu_slots_report_capacity_as_total_not_free_count() {
 		let slots = CpuSlots::new(3);

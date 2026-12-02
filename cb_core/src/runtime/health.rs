@@ -1,6 +1,6 @@
 // cb_core/src/runtime/health.rs
 //
-// t23（§4.4.8）：`get_status().health` 的快照模型。
+// `get_status().health` 的快照模型。
 //
 // 只做**数据聚合**：api 层把各执行体的真实读数（队列深度、丢弃计数、健康
 // 原子、CPU 槽位、最近一次关闭报告）填进来，本文件负责稳定形状 + 序列化。

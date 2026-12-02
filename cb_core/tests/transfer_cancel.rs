@@ -53,7 +53,10 @@ fn core_in(dir: &Path, sink: Arc<CollectSink>) -> (Core, PathBuf) {
 		disable_network: true,
 	};
 	let sink: Arc<dyn CoreEventSink> = sink;
-	(Core::init(cfg, sink), cache_dir)
+	(
+		Core::try_init(cfg, sink).expect("Core must initialize"),
+		cache_dir,
+	)
 }
 
 fn wait_until(timeout: Duration, mut predicate: impl FnMut() -> bool) -> bool {

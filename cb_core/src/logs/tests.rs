@@ -1,6 +1,6 @@
 // cb_core/src/logs/tests.rs
 //
-// t18 机械拆分：从 `logs/mod.rs` 的 `mod tests` 原样搬出的 `LogStore` 测试（纯移动，零行为变更）。
+// 机械拆分：从 `logs/mod.rs` 的 `mod tests` 原样搬出的 `LogStore` 测试（纯移动，零行为变更）。
 // 断言逐字保留。
 
 use super::*;
@@ -70,8 +70,8 @@ fn latest_selects_the_highest_id_block_with_out_of_order_timestamps() {
 
 	for filter in [None, Some("match")] {
 		let latest = store.query_latest(0, filter, 4, None).unwrap();
-		// 旧实现按 ts_utc DESC 会把 id 1（时间最新、ID 最旧）排到最前，
-		// 返回 1、9、8、7 这类跨过 2..6 的非连续块；必须按 ID 选页。
+		// 选页必须按 ID 而不是 ts_utc：按 ts_utc DESC 会把 id 1（时间最新、ID 最旧）
+		// 排到最前，返回 1、9、8、7 这类跨过 2..6 的非连续块。
 		assert_eq!(
 			entry_ids(&latest),
 			vec![10, 9, 8, 7],
@@ -87,8 +87,8 @@ fn before_id_selects_a_contiguous_id_block_then_returns_it_ascending() {
 	write_shuffled_paging_rows(&mut store);
 
 	for filter in [None, Some("match")] {
-		// 旧实现按 ts_utc DESC 会返回 5、6、1：既跨过 2..4，又把游标拖回 1，
-		// 下一次 before-id 直接把 2..4 永久跳过。
+		// 必须先按 ID 递减选中连续块，再升序返回：按 ts_utc DESC 会返回 5、6、1，
+		// 既跨过 2..4，又把游标拖回 1，下一次 before-id 直接把 2..4 永久跳过。
 		assert_eq!(
 			entry_ids(&store.query_before_id(7, 0, filter, 3, None).unwrap()),
 			vec![4, 5, 6],

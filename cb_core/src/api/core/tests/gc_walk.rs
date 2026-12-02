@@ -31,7 +31,7 @@ mod ingest_gc_walk_regression {
 			},
 			disable_network: true,
 		};
-		Core::init(cfg, Arc::new(NoopSink))
+		Core::try_init(cfg, Arc::new(NoopSink)).expect("Core must initialize")
 	}
 
 	fn full_walk_count(core: &Core) -> usize {
@@ -78,7 +78,7 @@ mod ingest_gc_walk_regression {
 		// 50 B 上限：第二条 40 B 内容摄入后账面 80 B >= 45 B（90%），必须触发
 		// 完整核算并驱逐 LRU，真实磁盘占用最终回到上限以内。
 		let core = make_core(root.path(), 50);
-		// 本用例验证的是“超限必须做完整核算并驱逐”，与 t1 的时间节流正交：
+		// 本用例验证的是“超限必须做完整核算并驱逐”，与隐式 GC 的时间节流正交：
 		// 隐式 GC 默认 1 s 才跑一次，第二条内容的摄入会被跳过，所以这里显式
 		// 关掉节流，保留旧前提（每次 ingest 都结算一次维护窗口）。
 		core.probe_set_gc_after_ingest_interval_ms(0);

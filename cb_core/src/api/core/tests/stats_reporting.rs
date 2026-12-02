@@ -33,7 +33,7 @@ mod stats_reporting_tests {
 			app_config: AppConfig::default(),
 			disable_network: true,
 		};
-		let core = Core::init(cfg, Arc::new(NoopSink));
+		let core = Core::try_init(cfg, Arc::new(NoopSink)).expect("Core must initialize");
 
 		let ts = now_ms();
 		core.ingest_local_copy_blocking(ClipboardSnapshot::Text {
@@ -92,10 +92,9 @@ mod stats_reporting_tests {
 
 	/// B5/D4（回归）：`health.cpu_slots.total` 必须是本 Core **真实**建出的槽位数。
 	///
-	/// 旧实现把 `total` 写成 `CPU_SLOTS_MAX`（硬编码上限 4），而 `available` 来自真实
-	/// 信号量：只有 1~2 个核的机器上真实槽位是 1，于是 total/available 不同源，
-	/// 诊断会读出假的空闲度（§4.4.8：只报真实值，禁止伪造）。断言用唯一出处
-	/// `runtime::cpu_slot_count()`——在 ≤4 核的机器上旧实现会直接失败。
+	/// `total` 与 `available` 必须同源，都来自真实信号量：把 `total` 写成硬编码上限
+	/// `CPU_SLOTS_MAX` 会让 1~2 核机器读出假的空闲度（§4.4.8：只报真实值，禁止伪造）。
+	/// 断言用唯一出处 `runtime::cpu_slot_count()`。
 	#[test]
 	fn health_cpu_slots_total_is_the_real_slot_count() {
 		let root = tempfile::tempdir().unwrap();
@@ -111,7 +110,7 @@ mod stats_reporting_tests {
 			app_config: AppConfig::default(),
 			disable_network: true,
 		};
-		let core = Core::init(cfg, Arc::new(NoopSink));
+		let core = Core::try_init(cfg, Arc::new(NoopSink)).expect("Core must initialize");
 
 		let status = core.status().expect("status");
 		let total = status["health"]["cpu_slots"]["total"]

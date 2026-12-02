@@ -1,9 +1,9 @@
 #![allow(clippy::disallowed_methods)] // 测试用 SystemTime::now 生成唯一临时目录与时间戳
 
-//! §4.8.7 全符号冒烟：**逐个调用**全部 35 个 `CB_API` 导出，验证「有返回、可解析、无 panic、字符串能释放」。
+//! §4.8.7 全符号冒烟：**逐个调用**全部 33 个 `CB_API` 导出，验证「有返回、可解析、无 panic、字符串能释放」。
 //!
-//! 目的不是替代针对性的行为测试（`ffi.rs` 已覆盖语义），而是保证**没有一个符号是"写了但从未被跑过"**。
-//! 之前平台测试只覆盖 15/35，另外 20 个（日志族、统计、备份、清库、废弃符号等）零调用——本文件把它们补上。
+//! 目的不是替代针对性的行为测试（`ffi.rs` 已覆盖语义），而是保证**没有一个符号是"写了但从未被跑过"**：
+//! 日志族、统计、备份、清库等入口都在这里被真实调用一次。
 //!
 //! 约定：
 //! - 每个 `const char*` 返回都必须能解析成 envelope 且含布尔 `ok`；解析后立即 `cb_free_string`（漏释放会在这里暴露为崩溃/泄漏）。
@@ -412,31 +412,12 @@ fn all_exported_symbols_are_callable() {
 	expect_ok(&v, "cb_export_backup");
 	called.push("cb_export_backup");
 
-	// ── 29-30. 废弃但保留的符号（必须是空操作成功）────────────────────────────
-	let v = envelope(cb_plan_local_ingest(handle, snap.as_ptr()));
-	expect_ok(&v, "cb_plan_local_ingest");
-	assert_eq!(
-		v["data"]["deprecated"].as_bool(),
-		Some(true),
-		"cb_plan_local_ingest must stay a deprecated no-op"
-	);
-	called.push("cb_plan_local_ingest");
-
-	let v = envelope(cb_clear_stats_db(handle));
-	expect_ok(&v, "cb_clear_stats_db");
-	assert_eq!(
-		v["data"]["deprecated"].as_bool(),
-		Some(true),
-		"cb_clear_stats_db must stay a deprecated no-op"
-	);
-	called.push("cb_clear_stats_db");
-
-	// ── 31. cb_clear_logs_db（放在日志读完之后）──────────────────────────────
+	// ── 29. cb_clear_logs_db（放在日志读完之后）──────────────────────────────
 	let v = envelope(cb_clear_logs_db(handle));
 	expect_ok(&v, "cb_clear_logs_db");
 	called.push("cb_clear_logs_db");
 
-	// ── 32. cb_clear_core_db（放在所有数据读完之后）──────────────────────────
+	// ── 30. cb_clear_core_db（放在所有数据读完之后）──────────────────────────
 	let v = envelope(cb_clear_core_db(handle));
 	expect_ok(&v, "cb_clear_core_db");
 	called.push("cb_clear_core_db");
@@ -453,23 +434,24 @@ fn all_exported_symbols_are_callable() {
 		"history must be empty after cb_clear_core_db"
 	);
 
-	// ── 33. cb_shutdown ────────────────────────────────────────────────────
+	// ── 31. cb_shutdown ────────────────────────────────────────────────────
 	let v = envelope(cb_shutdown(handle));
 	expect_ok(&v, "cb_shutdown");
 	called.push("cb_shutdown");
 
-	// ── 34. cb_free_string 已由 take_json / envelope 对每个返回值实际调用过 ────
+	// ── 32. cb_free_string 已由 take_json / envelope 对每个返回值实际调用过 ────
 	// （这里不构造假指针去调它——它的入参必须是它自己分配出来的指针。
 	//  上面每一次 `take_json` 都是一次真实的 cb_free_string 调用，共 20+ 次。）
 	called.push("cb_free_string");
 
 	cleanup_dir(&root);
 
-	// 35 个符号：cb_free_string 在上面统计；剩下 34 个都必须被调用到。
+	// 33 个符号全部被真实调用过（cb_free_string 由上面每一次 take_json 完成）。
 	called.sort_unstable();
 	called.dedup();
-	assert!(
-		called.len() >= 34,
+	assert_eq!(
+		called.len(),
+		33,
 		"expected to exercise all CB_API symbols, got {}: {called:?}",
 		called.len()
 	);

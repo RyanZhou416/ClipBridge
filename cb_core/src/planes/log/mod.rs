@@ -10,12 +10,12 @@
 // - `host/executor.rs`：writer 线程主循环 + 控制命令串行执行 + 批量写事务；
 // - `host/prune.rs`   ：运行期保留策略；`host/query.rs`：查询/清理命令面；
 // - `host/tests.rs`   ：执行体测试
-//   （t18 机械拆分，纯移动；`host.rs` 仍是句柄与常量唯一出处）。
+//   （纯移动；`host.rs` 仍是句柄与常量唯一出处）。
 //
-// 兼容壳：`cb_core/src/logs/sink.rs` 保留 `pub use`，因此
-// `crate::logs::{LogSink, LOG_SINK_CAPACITY, LOG_SINK_JOIN_TIMEOUT, LogHealth}`
-// 旧路径不变（api/net/session 零改动；lib.rs 冻结说明允许该模式）。
-// 新代码请直接用 `crate::planes::log::{LogExecutor, LogCmd, LogHealth}`。
+// 路径：`cb_core/src/logs/sink.rs` 把 `crate::logs::{LogSink, LogHealth,
+// LOG_SINK_CAPACITY, LOG_SINK_JOIN_TIMEOUT}` 固定为同一批定义的稳定出口
+// （api/net/session 按这些路径引用）。新代码可直接使用
+// `crate::planes::log::{LogExecutor, LogCmd, LogHealth}`。
 
 mod cmd;
 mod host;
@@ -25,9 +25,10 @@ pub use host::{LogExecutor, LogSink, LOG_SINK_CAPACITY, LOG_SINK_JOIN_TIMEOUT};
 
 use std::sync::{Arc, Mutex};
 
-/// 过渡兼容垫片（t23）：FFI 侧仍直接 `core.inner.log_store().lock()` 访问 9 个日志入口。
+/// FFI 的 9 个日志入口共享的 `logs.db` 连接类型（`Core::with_log_store` 在受控锁内
+/// 使用）。
 ///
-/// t23 把这些入口改成命令面后，本别名与 `api::Inner.log_store` 一起删除
-/// （届时 `logs.db` 连接就只由执行体线程持有）。这里用完整路径
-/// `Mutex<crate::logs::LogStore>` 书写，便于 G 门禁按共享锁形式收敛。
+/// 运行时日志写入只走 [`LogSink`] 命令面；本别名与 `api::Inner::log_store` 成对出现，
+/// 只服务 FFI 的日志查询/清理入口。这里用完整路径 `Mutex<crate::logs::LogStore>`
+/// 书写，便于 G 门禁按共享锁形式收敛。
 pub(crate) type SharedStore = Arc<Mutex<crate::logs::LogStore>>;

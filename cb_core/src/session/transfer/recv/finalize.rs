@@ -1,12 +1,12 @@
 // cb_core/src/session/transfer/recv/finalize.rs
 //
-// t52 阶段 1（纯移动，零语义变更）：`ContentEnd` → 最终化任务 → 完成事件；成功/失败
+// 阶段 1（纯移动，零语义变更）：`ContentEnd` → 最终化任务 → 完成事件；成功/失败
 // 收尾仍统一走 `registry::TransferRegistry::finish_transfer`。
 
 use super::*;
 use crate::api::events::CoreEvent;
 
-/// `CONTENT_CACHED.local_ref` 的载荷（C-1/t38：结构化序列化，不手拼 JSON）。
+/// `CONTENT_CACHED.local_ref` 的载荷（C-1：结构化序列化，不手拼 JSON）。
 ///
 /// 定义在模块级而不是函数体内：`clippy::items_after_statements` 把「语句之后
 /// 再声明 item」视为可读性问题（也让类型在测试里无法复用）。
@@ -149,7 +149,7 @@ impl SessionActor {
 		};
 
 		// 数据流已全部 FIN，接收任务已退出；用同一组 tx/budget 构造最终化 inbox。
-		// t20 B-2：进入 Finalizing（成功提交只允许从 Finalizing 迁移到 Committed）。
+		// B-2：进入 Finalizing（成功提交只允许从 Finalizing 迁移到 Committed）。
 		// 空传输（没有任何 payload 流，如 0 字节文件）没有 attach 过，先补一格 Streaming。
 		if self
 			.transfer_registry
@@ -276,7 +276,7 @@ impl SessionActor {
 				let file_id = done.file_id.clone();
 				let expected_sha256 = done.expected_sha256.clone();
 
-				// 【t2：async 上下文用 `_async` 版】本函数由 `SessionActor` 的 async
+				// 【async 上下文用 `_async` 版】本函数由 `SessionActor` 的 async
 				// select 循环 await（`handle_receiver_done` 在 select 分支里调用，
 				// 不阻塞读帧），所以持久化写走 `StoreHandle::run_write_async`
 				// （`send().await` + 调用方 deadline）：既不占 tokio worker，也不再
@@ -390,11 +390,11 @@ impl SessionActor {
 				// 现在把“同步最终 blob”的请求投递给后台 worker。队列有界；满了就
 				// 只记警告，行仍然是 durable=0，30 s sweep 会兜底。
 				//
-				// 不变量：**durability worker 的配置只能来自 `Core::init`**——它在
+				// 不变量：**durability worker 的配置只能来自 `Core::try_init`**——它在
 				// `NetManager` 启动之前就已 claim（见 `api/core/lifecycle.rs` 的 net 组），
 				// 所以能走到这条接收路径的 Core 一定已有 worker。这里**不得**再调用
-				// `ensure_durability_worker`：旧实现传的是空配置（`None` + 默认
-				// WalCheckpointers），一旦它在 init 窗口先抢到 claim，本进程的历史保留 /
+				// `ensure_durability_worker`：它只能拿到空配置（`None` + 默认
+				// WalCheckpointers），一旦在 init 窗口先抢到 claim，本进程的历史保留 /
 				// WAL 维护就永久失效。
 				if durability_pending && marked_rows > 0 {
 					let queued = self
@@ -446,7 +446,7 @@ impl SessionActor {
 					.await;
 				});
 
-				// C-1（t38）：类型化事件。`request_id` 与 `transfer_id` 相同：入站拉取
+				// C-1：类型化事件。`request_id` 与 `transfer_id` 相同：入站拉取
 				// 的传输 id 由发起方在 `ensure_content_cached` 里生成，完成即结算。
 				crate::session::events::emit(
 					&self.sink,
@@ -457,7 +457,7 @@ impl SessionActor {
 					},
 				);
 
-				// t20 B-2：成功提交也走唯一收口（释放 permit / 清 tmp；cache 键未登记
+				// B-2：成功提交也走唯一收口（释放 permit / 清 tmp；cache 键未登记
 				// 时不重复改 present —— 上面 `mark_item_content_cached` 已完成）。
 				let _ = self.transfer_finish(&done.transfer_id, TransferOutcome::Committed);
 			}

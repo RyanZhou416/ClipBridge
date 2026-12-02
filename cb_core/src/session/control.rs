@@ -1,6 +1,6 @@
 // cb_core/src/session/control.rs
 //
-// t38 阶段 D（纯移动，零语义变更）：把 `handle_control_msg` 从 `actor.rs` 搬到这里，
+// 阶段 D（纯移动，零语义变更）：把 `handle_control_msg` 从 `actor.rs` 搬到这里，
 // 让 `actor.rs` 回到 ≤600 行的骨架预算（§4.10）。控制消息的鉴权入口/分发逻辑本身未改；
 // 主循环与 `run_actor` 在 `run_loop.rs`。
 
@@ -193,7 +193,7 @@ impl SessionActor {
 					// F2：只有在 OPAQUE 客户端 login 完成（WaitingAuthOk）之后才接受
 					// AuthOk；否则恶意服务端可以在 HelloAck 后立刻回 AuthOk 骗取
 					// TOFU 固定与 Online 状态。TOFU 成功后才提交对端身份。
-					// t19：TOFU 走 `cb-store` 命令面（`TofuPin` 在同一临界区读+写）。
+					// TOFU 走 `cb-store` 命令面（`TofuPin` 在同一临界区读+写）。
 					// 闭包是 `move` 且返回的 future 必须自持有 `StoreHandle` 的 clone，
 					// 否则 `tofu_check_and_pin(&store, ..)` 的借用活不过闭包调用。
 					let store = self.store.clone();
@@ -405,7 +405,7 @@ impl SessionActor {
 				);
 				// 1. 如果我是发送者：在 senders map 里找
 				if let Some(state) = self.senders.remove(&req_id) {
-					// t20 B-2：发送方被对端取消 → 唯一收口（事件/permit/tmp/cache）。
+					// B-2：发送方被对端取消 → 唯一收口（事件/permit/tmp/cache）。
 					state.handle.abort(); // 终止发送任务
 					let _ = self.transfer_finish(
 						&req_id,
@@ -447,9 +447,9 @@ impl SessionActor {
 			CtrlMsg::ItemDelete { item_id, .. } => {
 				// 认证闸门已在 handle_control_msg 顶部保证此时必然 Online，无需重复判断。
 				//
-				// F8：ItemDelete 必须做归属校验。旧实现只按 item_id 软删除并删 blob，
+				// F8：ItemDelete 必须做归属校验。只按 item_id 软删除并删 blob 的话，
 				// 任何在线 peer 都能删掉别人的 item，甚至把多个 item 共享的 blob
-				// 一起删掉。现在：owner 必须是发送方；blob 仅在没有其他存活 item
+				// 一起删掉。当前规则：owner 必须是发送方；blob 仅在没有其他存活 item
 				// 引用同一 sha 时才删除（共享内容保留）。
 				//
 				// 【授权 + 写入，保留写连接】owner 校验（`get_item_owner`）与软删除

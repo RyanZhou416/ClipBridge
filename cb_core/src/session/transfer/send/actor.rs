@@ -1,6 +1,6 @@
 // cb_core/src/session/transfer/send/actor.rs
 //
-// t52 阶段 3（纯移动，零语义变更）：`ContentGet` / `RequestTransfer` / 本地取消的 actor 入口。
+// 阶段 3（纯移动，零语义变更）：`ContentGet` / `RequestTransfer` / 本地取消的 actor 入口。
 
 use super::*;
 
@@ -31,7 +31,7 @@ impl SessionActor {
 		// F6：公开 API 从不请求断点续传；在“每区间 hash”落地之前，任何
 		// `offset > 0` 的 ContentGet 都无法被接收端用整文件 hash 校验。这里
 		// 直接拒绝（非致命 ContentDenied），避免发送端构造一个注定被对端拒绝、
-		// 或（旧实现下）跳过校验的区间计划。
+		// 或跳过校验的区间计划。
 		if offset.unwrap_or(0) != 0 {
 			let detail = "resume/partial ContentGet (offset > 0) is unsupported until per-range \
 				hashes exist"
@@ -65,9 +65,9 @@ impl SessionActor {
 		) {
 			ContentGetAdmission::Accept => {}
 			ContentGetAdmission::Duplicate => {
-				// 同一 transfer_id 的 ContentGet 已经在处理：忽略（旧实现会覆盖
-				// `senders` 里的 SenderState 并再 spawn 一个读文件任务，旧任务的
-				// abort 句柄就此丢失、再也无法取消）。
+				// 同一 transfer_id 的 ContentGet 已经在处理：忽略。重复登记会覆盖
+				// `senders` 里的 SenderState 并再 spawn 一个读文件任务，前一个任务的
+				// abort 句柄就此丢失、再也无法取消。
 				self.log_sink.log_debug(
 					"Session",
 					&format!(
@@ -120,7 +120,7 @@ impl SessionActor {
 				// 路径仍可能残留；这里按 owner_device_id 再校验一次，非本机 owner
 				// 一律只从 CAS 取内容。
 				//
-				// t19：owner/sha/file_meta/mime 是**授权判据**，必须读 `cb-store`
+				// owner/sha/file_meta/mime 是**授权判据**，必须读 `cb-store`
 				// 写连接上的最新已提交元数据（命令面 `run_write`，同一临界区）；
 				// 文件系统探测（`resolve_outbound_content_path`）留在本阻塞任务里，
 				// 不把磁盘 I/O 带进 store 线程。
@@ -176,9 +176,9 @@ impl SessionActor {
 
 			// T2：**先登记，再通知对端**。登记失败 = 同一 transfer_id 已被另一方向
 			// 的传输占用：直接非致命拒绝（ContentDenied），既不发 ContentBegin，
-			// 也不 spawn 读文件任务。旧实现在 spawn 之后 `let _ = transfer_register`
-			// 忽略失败仍然 insert —— `finish_transfer` 只按 id 收口，会把对方正在
-			// 接收的 tmp/permit 一起收掉（删掉对端在写的 tmp = 数据丢失）。
+			// 也不 spawn 读文件任务。先 spawn 再登记、忽略登记失败仍然 insert 的话，
+			// `finish_transfer` 只按 id 收口，会把对方正在接收的 tmp/permit 一起收掉
+			// （删掉对端在写的 tmp = 数据丢失）。
 			if !self.transfer_register(transfer_id.clone(), None, Vec::new(), None) {
 				self.log_sink.log_warn(
 					"Session",
@@ -295,7 +295,7 @@ impl SessionActor {
 				}
 			});
 
-			// t20 B-2：出站传输已在上面登记（无 permit/tmp；`content_cache` 由入站侧
+			// B-2：出站传输已在上面登记（无 permit/tmp；`content_cache` 由入站侧
 			// 负责，出站不修正 present）。收尾统一走 `TransferRegistry::finish_transfer`。
 			self.senders.insert(
 				transfer_id,
@@ -309,7 +309,7 @@ impl SessionActor {
 			// 找不到文件，发送错误
 			self.send_ctrl(CtrlMsg::Error {
 				reply_to: Some(transfer_id),
-				code: "ITEM_NOT_FOUND".into(),
+				code: crate::api::error::ErrorCode::ItemNotFound.as_str().into(),
 				message: Some("File content not found in CAS or local path".into()),
 			})
 			.await?;
@@ -333,7 +333,7 @@ impl SessionActor {
 	) -> Result<()> {
 		let transfer_id = match transfer_id {
 			Some(id) => id,
-			// TODO(t21/net-owner): 旧 `SessionCmd::RequestTransfer` 迁移完成后，
+			// TODO(net-owner): `SessionCmd::RequestTransfer` 迁移完成后，
 			// 这里改成 `expect`-free 的必填参数（签名去掉 Option）并删掉本分支。
 			None => uuid::Uuid::new_v4().to_string(),
 		};
@@ -357,7 +357,7 @@ impl SessionActor {
 		// 1. 尝试作为 Sender 取消
 		if let Some(state) = self.senders.remove(&transfer_id) {
 			state.handle.abort(); // 杀掉读文件任务
-						 // t20 B-2：唯一收口（发 TRANSFER_CANCELLED；permit/tmp/cache 按登记处理）。
+						 // B-2：唯一收口（发 TRANSFER_CANCELLED；permit/tmp/cache 按登记处理）。
 			let _ = self.transfer_finish(
 				&transfer_id,
 				TransferOutcome::Cancelled {

@@ -1,7 +1,8 @@
 // cb_core/src/cas.rs
 //
-// t25（G2）：CAS 实现已按 §4.3.1 搬进 `content/`；本文件是**兼容壳**，
-// `crate::cas::*` 路径继续可用（lib.rs 无需改动，见其过渡说明）。
+// CAS 能力的**稳定路径出口**：实现住在 `content/`，本文件把 `crate::cas::*` 的
+// 类型与常量路径固定下来（顶层模块名 `cas` 是 §4.3.1 的冻结名，实现目录叫
+// `content`）。crate 内新代码可直接用 `crate::content::*`，两条路径指向同一批定义。
 
 pub use crate::content::Cas;
 

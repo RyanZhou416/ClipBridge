@@ -38,7 +38,7 @@ pub struct Inner {
 	core_config: CoreConfig,
 	sink: Arc<dyn CoreEventSink>,
 	is_shutdown: AtomicBool,
-	/// t19 / §4.4.2：`core.db` 单写者执行体的命令面句柄（`Clone` 共享）。
+	/// §4.4.2：`core.db` 单写者执行体的命令面句柄（`Clone` 共享）。
 	///
 	/// 写连接只存在于 `cb-store` 线程内部；这里拿到的只是命令面 + 共享只读池 +
 	/// health 原子。授权读（TOFU/出站准入/入站准入/内容准入/peer_rule/item_mime）
@@ -61,55 +61,56 @@ pub struct Inner {
 	/// P5：core.db / logs.db 的 WAL 维护器（周期 PASSIVE，超阈值 PASSIVE+RESTART，
 	/// 关闭时 TRUNCATE）。
 	wal_checkpointers: WalCheckpointers,
-	/// 过渡兼容（t23）：FFI 仍直接 `lock()` 的 `logs.db` 连接。
+	/// FFI 的 9 个日志入口共享的 `logs.db` 连接（经 `Core::with_log_store` 在锁内访问）。
 	///
-	/// G3b 之后内部写路径（api/net/session）一律走 `log_sink` 命令面，本字段只服务
-	/// `crates/cb_core_ffi` 的 9 个日志入口；t23 把它们迁到命令面后本字段删除，
-	/// 届时 `logs.db` 连接只由 `planes::log` 执行体线程持有。
+	/// 运行时（api/net/session）的日志写入一律走 [`Self::log_sink`] 命令面；本字段只
+	/// 服务 `crates/cb_core_ffi` 的 9 个日志入口——它们在受控锁内查询/写入，看不到
+	/// `Inner` 本身。
 	log_store: SharedStore,
 	/// 日志执行体句柄（`cb-log-writer` 线程 + 命令面；唯一拥有 logs.db 写路径）。
 	log_executor: LogExecutor,
 	/// 运行时路径使用的命令面入口（内部有专用 writer 线程；写入永不阻塞）。
 	log_sink: LogSink,
-	/// t17（§4.4.2 / §4.4.5 / §4.5.6）：事件生产者端。所有 Core 事件先进入它有界
+	/// 事件生产者端。所有 Core 事件先进入它有界
 	/// 队列（4096，关键/进度双通道），再由 `cb-event-pump` 线程唯一回调壳；
-	/// `sink` 字段就是它的 `CoreEventSink` 代理（过渡期，旧 producer 无需改动）。
+	/// `sink` 字段就是它的 `CoreEventSink` 代理：`Inner::emit` 经代理把事件收敛到
+	/// `cb-event-pump` 线程，调用方不必自己持有泵句柄。
 	event_sink: EventSink,
-	/// t17：`cb-event-pump` 线程句柄；`Inner::shutdown`/`Drop` 负责关闭队列并
+	/// `cb-event-pump` 线程句柄；`Inner::shutdown`/`Drop` 负责关闭队列并
 	/// 有界 join（§4.4.9 阶段 6：之后保证不再有任何回调）。
 	event_pump: EventPump,
-	/// t17：对等体内存投影。事件泵消费 `PEER_*` 时更新；`list_peers` 只做无锁读
+	/// 对等体内存投影。事件泵消费 `PEER_*` 时更新；`list_peers` 只做无锁读
 	/// （§4.5.1「查询只读内存快照，不跨执行体往返」）。
 	peer_registry: Arc<PeerRegistry>,
 	cas: Cas,
 	net: Option<mpsc::Sender<NetCmd>>,
 	/// F12：每个账号保留的历史行数（`0` = 关闭按行数保留）。
 	history_retention_rows: i64,
-	/// t21 / §4.5.1：执行体基座（阻塞任务池 + CPU 槽位）。
+	/// §4.5.1：执行体基座（阻塞任务池 + CPU 槽位）。
 	///
 	/// ingest 的 sha256/落盘经 [`CoreRuntime::spawn_blocking_cpu`] 在这里执行，
 	/// 调用线程（FFI/壳线程）只做「硬上限校验 + request_id + 投递」。
-	/// 生命周期/closing 编排由 t23 接管（本任务不实现）。
+	/// 生命周期与关闭编排由 `Lifecycle` 与 `Inner::shutdown` 负责。
 	runtime: CoreRuntime,
-	/// t23（§4.4.8）：5 态生命周期权威（`Arc` 共享给 health/queries/shutdown）。
+	/// 5 态生命周期权威（`Arc` 共享给 health/queries/shutdown）。
 	lifecycle: Arc<crate::runtime::Lifecycle>,
-	/// t23（§4.4.9）：关闭配置（Quiet 窗口可注入，测试可设 0）。
+	/// 关闭配置（Quiet 窗口可注入，测试可设 0）。
 	shutdown_config: crate::runtime::ShutdownConfig,
-	/// t23：最近一次关闭报告（`get_status().health.shutdown` 直接读）。
+	/// 最近一次关闭报告（`get_status().health.shutdown` 直接读）。
 	shutdown_report: Mutex<Option<crate::runtime::ShutdownReport>>,
-	/// §4.4.1 I5：Core 级异步任务归属（t46 只加字段；t47/t48 迁移 spawn 点）。
+	/// §4.4.1 I5：Core 级异步任务归属（字段在这里创建；spawn 点分布在各执行体）。
 	tasks: crate::runtime::CoreTasks,
 
-	/// D5-G3（t55）测试钩子专用：Core 级传输注册表（默认空）。
+	/// D5-G3 测试钩子专用：Core 级传输注册表（默认空）。
 	///
 	/// **生产路径不读它**；只有 `Core::__test_transfer_finish`（`#[doc(hidden)]`，
 	/// 供 `cb_core/tests/transfer_cancel.rs`）驱动，用来在无网络环境构造“传输进行中”
 	/// 并验证 `finish_transfer` 的幂等与“未完成内容不得标 present”。空表成本可忽略。
 	test_transfer_registry: Mutex<crate::session::TransferRegistry>,
 
-	/// 单元测试探针（t40）：本 Core 执行过多少次 `run_gc` 的 CAS 整树遍历。
+	/// 单元测试探针：本 Core 执行过多少次 `run_gc` 的 CAS 整树遍历。
 	///
-	/// t21 起 ingest 的 `run_gc` 在 CPU 槽位线程执行：thread-local 计数只会写进
+	/// ingest 的 `run_gc` 在 CPU 槽位线程执行：thread-local 计数只会写进
 	/// 那条 worker 线程，测试线程永远读到 0（`api::gc_walk_regression_tests`
 	/// 因此误判）。per-Core 原子既跨线程可见，又不会在并行测试间互相污染。
 	#[cfg(test)]
@@ -211,7 +212,7 @@ impl Inner {
 		self.store_reader.as_ref()
 	}
 
-	/// 单元测试探针（t21/t40）：`run_gc` 的 CAS 整树遍历次数。
+	/// 单元测试探针：`run_gc` 的 CAS 整树遍历次数。
 	///
 	/// **只在测试构建里存在**：字段本身就是 `#[cfg(test)]`，生产 `Inner` 没有它，
 	/// 因此不占生产 struct 的字段位（H5 审计项）。
@@ -225,9 +226,10 @@ impl Inner {
 		&self.log_sink
 	}
 
-	/// 过渡兼容（t23/G3b）：`logs.db` 原始连接的共享垫片。
+	/// FFI 的 9 个日志入口共享的 `logs.db` 原始连接（读路径）。
 	///
-	/// 只服务 FFI 的 9 个日志入口；普通日志走 [`Self::log_sink`]。
+	/// 运行时日志写入走 [`Self::log_sink`]；只有 `Core::with_log_store` 在受控锁内
+	/// 使用本访问器。
 	pub(crate) fn log_store(&self) -> &SharedStore {
 		&self.log_store
 	}
@@ -307,7 +309,7 @@ impl Inner {
 		self.history_retention_rows
 	}
 
-	/// D5-G3（t55）测试钩子的**唯一实现**（`Core::__test_transfer_finish` 只是转发）。
+	/// D5-G3 测试钩子的**唯一实现**（`Core::__test_transfer_finish` 只是转发）。
 	///
 	/// 为什么在 `Inner` 而不是 `impl Core`：`test_transfer_registry` 字段私有后
 	/// （H5），`api/mod.rs` 不再能摸它。把注册表操作收进本文件，**公开面零变化**
@@ -507,12 +509,12 @@ impl Drop for Inner {
 		// `Core::shutdown` 已经发过停止信号时，这里是幂等重复。
 		self.cas.stop_durability_worker();
 
-		// t17：未显式 shutdown 的 Core 也必须让 `cb-event-pump` 退出，
+		// 未显式 shutdown 的 Core 也必须让 `cb-event-pump` 退出，
 		// 否则会残留线程（并可能在壳已卸载后继续回调）。
 		self.event_sink.close();
 		let _ = self.event_pump.join(Duration::from_millis(500));
 
-		// t19：显式释放 `cb-store` 执行体宿主。最后一份 `StoreHost` 的 channel
+		// 显式释放 `cb-store` 执行体宿主。最后一份 `StoreHost` 的 channel
 		// 关闭后，`cb-store` 线程的 `blocking_recv` 返回 None 自然退出（写连接随
 		// 线程栈一起释放），因此这里只做「移出并 drop」，不做跨执行体阻塞 join。
 		drop(

@@ -21,16 +21,16 @@
 # ============================================================================
 
 # ---- G1/G2：哈希只有 util/hash.rs 一个实现（§4.11.2 #1/#2）----
-# 现状审计见 §4.11.1：曾有 3 份实现（util::sha256_hex、session 私有 sha256_file_hex、
-# cas 内联流式）。t51（D3）已删除会话私有的 ring 版分块实现；现在唯一驱动是
-# util/hash.rs 的 sha256_hex / sha256_reader / sha256_file（文件版内部只调流式版）。
-# 要再算哈希 → 调它们，不要 new 一个 hasher。
+# 规则：哈希只有 `util/hash.rs` 一个实现。要算 hash → 调 `sha256_hex` /
+# `sha256_reader` / `sha256_file`（文件版内部只调流式版），不要自己 new hasher，
+# 也不要自己驱动分块。`hex::encode` 同理只许出现在 `util/hash.rs`
+# （`arch.rs::g10c_hex_only_in_util_hash` 守着）。
 disallowed-methods = [
   { path = "sha2::Sha256::new", allow-invalid = true, reason = "哈希只有 util/hash.rs 一个实现：请调 sha256_hex / sha256_reader / sha256_file（§4.11.2 #1、#2）" },
 
-  # D3（§4.11.2 #1 哈希唯一出处）：ring 的 `digest::Context` 是另一条“自己驱动
-  # 分块”的入口——它是不同 crate，上面的 `sha2::` 条目抓不到；会话层曾用它算整
-  # 文件 hash。统一改调 util/hash::{sha256_hex, sha256_reader, sha256_file}。
+  # G1 的补充：ring 的 `digest::Context` 是另一条“自己驱动分块”的入口——它是另一个
+  # crate，上面的 `sha2::` 条目抓不到。统一改调
+  # util/hash::{sha256_hex, sha256_reader, sha256_file}。
   { path = "ring::digest::Context::new", reason = "哈希只有 util/hash.rs 一个实现：请调 sha256_hex / sha256_reader / sha256_file（§4.11.2 #1）" },
 
   # ---- G5：时间只有一个来源（§4.11.2 #5）----
@@ -48,7 +48,7 @@ disallowed-methods = [
 
 disallowed-types = [
   # ---- G1：只有 util/hash.rs 可以摸具体的哈希实现类型 ----
-  # 拿到 `sha2::Sha256` 类型就意味着「我又要自己驱动一遍分块」，而这正是
-  # §4.11.1 里三份 hash 实现漂移的起点。
+  # 拿到 `sha2::Sha256` 类型就意味着「我又要自己驱动一遍分块」——那正是哈希实现
+  # 漂移的起点。
   { path = "sha2::Sha256", reason = "具体哈希实现类型只许出现在 util/hash.rs；其他模块用 sha256_* 函数（§4.11.2 #1）" },
 ]

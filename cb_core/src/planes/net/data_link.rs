@@ -1,6 +1,6 @@
 // cb_core/src/planes/net/data_link.rs
 //
-// t34（G4b）：从 `cb_core/src/net/` 整体迁入 `planes::net`（纯移动，零行为变更）。
+// 从 `cb_core/src/net/` 整体迁入 `planes::net`（纯移动，零行为变更）。
 //
 // SIZE-session 阶段 1（纯 `mod` 拆分，零语义变更）：`#[cfg(test)] mod tests` 的模块体
 // 原样搬到 `data_link/tests.rs`（模块路径与用例名不变），让本文件回到 600 行预算内。

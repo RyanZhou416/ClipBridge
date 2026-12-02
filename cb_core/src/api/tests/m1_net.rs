@@ -63,7 +63,7 @@ where
 	config_modifier(&mut config);
 
 	let (sink, rx) = TestSink::new();
-	let core = Core::init(config, sink);
+	let core = Core::try_init(config, sink).expect("Core must initialize");
 	(Arc::new(core), rx, dir)
 }
 

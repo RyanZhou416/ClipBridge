@@ -25,12 +25,13 @@ pub(super) const DURABILITY_SWEEP_BATCH: i64 = 64;
 /// P5：`core.db` 的 -wal 超过该值时触发「PASSIVE 回填 + RESTART 复位」。
 pub(crate) const CORE_WAL_BACKLOG_THRESHOLD_BYTES: u64 = 32 * 1024 * 1024;
 
-/// P5：`logs.db` 写入频率高、单次很小，用更低的阈值保持 -wal 很小。
+/// P5：`logs.db` 写入频率高、单次很小，阈值取 16 MiB 以把 `-wal` 保持在很小的量级。
 ///
 /// **必须严格大于 `journal_size_limit`（8 MiB）**：RESTART 后的下一次提交只会把
 /// `-wal` 截回 `journal_size_limit`，若阈值等于它，`wal_bytes >= threshold` 会
 /// 恒成立，维护线程就会每秒复位一次，并且每次复位都写一条 info 日志——那条日志
-/// 本身又写入 logs.db/WAL，形成自持回路（历史 bug：阈值曾是 8 MiB）。
+/// 本身又写入 logs.db/WAL，形成自持回路。16 MiB 是 8 MiB 的 2 倍，复位只在真正
+/// 出现积压时发生。
 pub(crate) const LOGS_WAL_BACKLOG_THRESHOLD_BYTES: u64 = 16 * 1024 * 1024;
 
 /// P5：阈值 RESTART 允许在“持有 WAL 写锁”期间回填的最大剩余帧数（约 4 MiB）。
@@ -63,7 +64,7 @@ pub(crate) struct WalCheckpointers {
 impl WalCheckpointers {
 	/// 构造 core.db / logs.db 的维护器。
 	///
-	/// 连接由 [`WalMaintainer`] **惰性**打开：这里只保存路径，不在 `Core::init`
+	/// 连接由 [`WalMaintainer`] **惰性**打开：这里只保存路径，不在 `Core::try_init`
 	/// 的关键路径上做 SQLite open（实测两次 open 约 17 ms）。首次 checkpoint 在
 	/// 维护线程的 1 s 节拍上发生，打开失败只会让对应库跳过周期 checkpoint 并在
 	/// 日志中记录 warn，不影响业务。
@@ -335,7 +336,7 @@ pub(crate) fn log_space_reclamation(log_sink: &LogSink, reason: &str, counts: (i
 	);
 }
 
-/// F12：历史保留任务的配置（由 `Core::init` 解析一次后交给维护线程）。
+/// F12：历史保留任务的配置（由 `Core::try_init` 解析一次后交给维护线程）。
 pub(crate) struct HistoryRetention {
 	pub account_uid: String,
 	/// 每个账号保留的最新行数；`0` = 关闭保留。
@@ -399,7 +400,7 @@ pub(super) fn reconcile_cache_presence(
 /// 判据由 [`Store::list_referenced_content_hashes`] 提供（content_cache +
 /// items + FileList 子文件）；只删除年龄超过
 /// [`crate::cas::ORPHAN_BLOB_MIN_AGE_MS`] 且无任何引用的 blob，单次最多
-/// [`crate::cas::ORPHAN_SWEEP_DELETE_BATCH`] 个。调用点：`Core::init` 启动时、
+/// [`crate::cas::ORPHAN_SWEEP_DELETE_BATCH`] 个。调用点：`Core::try_init` 启动时、
 /// 以及每次入站传输最终化成功后（actor 在阻塞池里调用）。
 pub(crate) fn sweep_orphan_blobs_best_effort(
 	cas: &Cas,

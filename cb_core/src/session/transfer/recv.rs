@@ -1,10 +1,10 @@
 // cb_core/src/session/transfer/recv.rs
 //
-// t20 阶段 A（纯移动，零语义变更）：入站传输执行体 —— `ContentBegin` 准入、payload 流接收、
+// 阶段 A（纯移动，零语义变更）：入站传输执行体 —— `ContentBegin` 准入、payload 流接收、
 // 区间校验、完整性闸门与 finalize。所有结束路径的收尾仍由 `registry::TransferRegistry::finish_transfer`
 // 统一处理（阶段 B 接线）。
 //
-// t52 阶段 1（纯移动，零语义变更）：按阶段细分为 `recv/` 子模块，本文件只留共享常量/类型
+// 阶段 1（纯移动，零语义变更）：按阶段细分为 `recv/` 子模块，本文件只留共享常量/类型
 // 与子模块再导出：
 //   - `recv/admit.rs`     ContentBegin 准入事实、完整性闸门、缓存标记、越界判定；
 //   - `recv/inbox.rs`     writer 投递队列（ReceiverInbox）与最终化任务；

@@ -98,8 +98,8 @@ async fn test_m3_1_text_fetch_success() {
 	let start_fetch = std::time::Instant::now();
 	while start_fetch.elapsed() < Duration::from_secs(15) {
 		if let Ok(evt_json) = rx_b.try_recv() {
-			// t21：transfer_id 由命令边界生成并立即返回；会话侧目前仍自造 id（net 侧
-			// 接线见 t34），因此这里按 item 关联内容；接线后恢复 transfer_id 等值断言。
+			// transfer_id 由命令边界生成并立即返回；会话侧目前仍自造 id（net 侧
+			// 接线由 net 侧完成），因此这里按 item 关联内容；接线后恢复 transfer_id 等值断言。
 			if evt_json.contains("CONTENT_CACHED") && evt_json.contains(&item_id) {
 				received_cached = true;
 				let v: serde_json::Value = serde_json::from_str(&evt_json).unwrap();
@@ -201,8 +201,8 @@ async fn test_m3_2_image_fetch_success() {
 	let mut local_path_str = String::new();
 	while start.elapsed() < Duration::from_secs(15) {
 		if let Ok(evt_json) = rx_b.try_recv() {
-			// t21：transfer_id 由命令边界生成并立即返回；会话侧目前仍自造 id（net 侧
-			// 接线见 t34），因此这里按 item 关联内容；接线后恢复 transfer_id 等值断言。
+			// transfer_id 由命令边界生成并立即返回；会话侧目前仍自造 id（net 侧
+			// 接线由 net 侧完成），因此这里按 item 关联内容；接线后恢复 transfer_id 等值断言。
 			if evt_json.contains("CONTENT_CACHED") && evt_json.contains(&item_id) {
 				let v: serde_json::Value = serde_json::from_str(&evt_json).unwrap();
 				local_path_str = v["payload"]["local_ref"]["local_path"]
@@ -278,7 +278,7 @@ async fn test_m3_3_file_fetch_success() {
 	};
 
 	// B. 必须写入 A 的 DB
-	// t19：`run_write` 用阻塞投递，必须在阻塞池里调用（本测试是 async 上下文）。
+	// `run_write` 用阻塞投递，必须在阻塞池里调用（本测试是 async 上下文）。
 	let store_a = core_a.inner.store().clone();
 	let files_json = serde_json::to_string(&meta.files).unwrap();
 	let item_row = (
@@ -357,8 +357,8 @@ async fn test_m3_3_file_fetch_success() {
 	let mut local_path_str = String::new();
 	while start.elapsed() < Duration::from_secs(15) {
 		if let Ok(evt_json) = rx_b.try_recv() {
-			// t21：transfer_id 由命令边界生成并立即返回；会话侧目前仍自造 id（net 侧
-			// 接线见 t34），因此这里按 item 关联内容；接线后恢复 transfer_id 等值断言。
+			// transfer_id 由命令边界生成并立即返回；会话侧目前仍自造 id（net 侧
+			// 接线由 net 侧完成），因此这里按 item 关联内容；接线后恢复 transfer_id 等值断言。
 			if evt_json.contains("CONTENT_CACHED") && evt_json.contains("item_files_001") {
 				let v: serde_json::Value = serde_json::from_str(&evt_json).unwrap();
 				local_path_str = v["payload"]["local_ref"]["local_path"]

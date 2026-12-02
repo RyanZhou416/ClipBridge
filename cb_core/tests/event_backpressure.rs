@@ -81,7 +81,7 @@ fn core_in(dir: &Path, sink: Arc<GateSink>) -> Core {
 		app_config: AppConfig::default(),
 		disable_network: true,
 	};
-	Core::init(cfg, sink)
+	Core::try_init(cfg, sink).expect("Core must initialize")
 }
 
 fn wait_until(timeout: Duration, mut predicate: impl FnMut() -> bool) -> bool {

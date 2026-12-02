@@ -1,17 +1,18 @@
 // cb_core/src/planes/net/mod.rs
 //
-// t34（G4b）：网络执行体宿主（§4.4.2 / §4.3.1）。本模块是网络侧唯一的执行体宿主：
+// 网络执行体宿主（§4.4.2 / §4.3.1）。本模块是网络侧唯一的执行体宿主：
 // - 唯一拥有 QUIC endpoints（`Transport`）与 mDNS（`DiscoveryService`），二者都是
 //   `NetManager` 的私有字段，只在 `cb-net-manager` 线程里访问；
 // - 对外（crate 内）只暴露命令面 `NetCmd` 与健康快照 `NetHealth`
-//   （`NetManager::health`，调用方 t23）；
+//   （`NetManager::health`）；
 // - `NetManager` 结构体**定义在本模块**：Rust 字段私有性以定义模块为界，定义在
 //   `planes::net` 才能让 `dial`/`maintenance`/`run` 等同级子模块的
 //   `impl NetManager` 直接读写字段。
 //
-// 迁移期：顶层 `crate::net` 是兼容壳（`net.rs`），路径不破坏。
+// 顶层 `crate::net` 是这两类符号（`NetCmd` / `NetManager`）的固定路径出口（见
+// `net.rs`），实现只在本模块。
 //
-// 调参归属（t34 核对）：本模块的 `limits.rs` 只保存**网络侧本地**并发/超时
+// 调参归属：本模块的 `limits.rs` 只保存**网络侧本地**并发/超时
 // （worker 数、入站会话上限、拨号超时等），属于 §4.4.6 的“本地并发预算”；
 // §4.4.6 的**线上常量**唯一出处仍是 `proto/limits.rs`（后续任务收敛），
 // transport/tuning.rs 只放 QUIC 传输调参 —— 三层不要互相搬。
@@ -41,7 +42,7 @@ mod maintenance;
 mod run;
 
 pub use cmd::NetCmd;
-#[allow(unused_imports)] // 调用方：t23 status().health（接线后删除）
+#[allow(unused_imports)] // 调用方：status().health（接线后删除）
 pub use host::NetHealth;
 
 /// 入站数据连接：`(数据端点槽位, 已完成的 QUIC 连接)`。
@@ -79,7 +80,7 @@ pub struct NetManager {
 	dial_tx: mpsc::Sender<DialOutcome>,
 	dial_rx: mpsc::Receiver<DialOutcome>,
 	event_sink: Arc<dyn crate::api::CoreEventSink>,
-	/// §4.4.1 I5：网络执行体的异步任务归属（t46 只加字段；t47 迁移 spawn 点）。
+	/// §4.4.1 I5：网络执行体的异步任务归属（字段在这里创建；spawn 点分布在各执行体）。
 	tasks: crate::runtime::CoreTasks,
 
 	// --- C1（ADR-002 §4.3）：多数据端点 / 每 peer 数据连接池 ---

@@ -1,6 +1,6 @@
 // cb_core/src/transport/tls.rs
 //
-// t27（G4a）机械拆分：rustls 证书验证器（TLS 层不做信任结论，TOFU 在 session 层）。
+// 机械拆分：rustls 证书验证器（TLS 层不做信任结论，TOFU 在 session 层）。
 
 use std::fmt::Debug;
 use std::sync::Arc;

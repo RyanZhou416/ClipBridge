@@ -1,6 +1,6 @@
 // cb_core/src/api/commands.rs
 //
-// t14 机械拆分：本文件的 `impl Core` 方法块从 `api.rs` **原样搬来**（纯移动，零行为变更）。
+// 机械拆分：本文件的 `impl Core` 方法块从 `api.rs` **原样搬来**（纯移动，零行为变更）。
 // 归属：生命周期/状态变更类命令（有副作用、由壳主动触发）。只读查询在 `queries.rs`，
 // 本地摄入/lazy-fetch/GC 在 `ingest.rs`，facade 与共享类型在 `mod.rs`。
 
@@ -21,8 +21,8 @@ impl Core {
 	/// # 顺序（B9 / §4.5.1）
 	///
 	/// **先**写回 `present=0/durable=0`，写回成功**之后**才删磁盘上的 blob。
-	/// 顺序不可交换：旧实现先 `cas.clear_all()`，写回失败就会留下 `present=1`
-	/// 但 blob 全没的账实相反状态（读路径以为内容还在缓存里，且无法自愈）。
+	/// 顺序不可交换：反过来（先清 blob、后写回）会在写回失败时留下 `present=1`
+	/// 而 blob 全没的账实相反状态——读路径以为内容还在缓存里，且无法自愈。
 	///
 	/// 两段式语义（调用方看不到半完成状态）：
 	/// - 写回失败：磁盘上一个 blob 都不删，记 warn 并返回 `Err`（命令等于没执行，
@@ -32,7 +32,7 @@ impl Core {
 	pub fn clear_cache(&self) -> anyhow::Result<()> {
 		// 1) 先写回“内容已不在缓存里”。失败时**不碰磁盘**：宁可这次什么都没做，
 		//    也不要留下 present=1 却没有任何 blob 的行。
-		// t19：写连接只在 `cb-store` 线程里，经命令面（`run_write`）执行。
+		// 写连接只在 `cb-store` 线程里，经命令面（`run_write`）执行。
 		if let Err(error) = self
 			.inner
 			.store()
@@ -316,14 +316,13 @@ impl Core {
 
 		let account_uid = self.inner.config().account_uid.clone();
 		let device_id = peer_id.to_string();
-		// t19：删除指纹是写操作，经 `cb-store` 命令面执行（同一临界区）。
+		// 删除指纹是写操作，经 `cb-store` 命令面执行（同一临界区）。
 		self.inner
 			.store()
 			.run_write(move |store| store.delete_peer_fingerprint(&account_uid, &device_id))?;
 
-		// t44：原 `peer_fingerprint_cleared` 事件已删除 —— 它不在 §4.5.6 的事件表里，
-		// 全仓（Rust/FFI/C#/Kotlin/Swift）无任何消费者，且是手拼 JSON 的旧 producer（G10）。
-		// 需要通知外壳时由 §4.5.6 的类型化 `CoreEvent` 承担（event-owner）。
+		// 本方法不产生事件：§4.5.6 的事件表里没有“指纹已清除”这一项，外壳通过
+		// `list_peers` 看到最新的 peer 状态即可。
 		Ok(())
 	}
 
@@ -336,7 +335,7 @@ impl Core {
 		let data_dir = &self.inner.config().data_dir;
 		crate::transport::cert::clear_local_cert(data_dir)?;
 
-		// t44：原 `local_cert_cleared` 事件同 `peer_fingerprint_cleared` 一并删除（无消费者、非 §4.5.6 事件）。
+		// 本方法不产生事件（§4.5.6 事件表里没有“证书已清除”这一项）。
 		Ok(())
 	}
 
@@ -355,7 +354,7 @@ impl Core {
 		let device_id = peer_id.to_string();
 
 		// 获取或创建规则 + 更新 + 保存，全部在 `cb-store` 写线程的同一临界区完成
-		// （t19：写连接不再跨线程共享锁）。
+		// （写连接只在 `cb-store` 线程里）。
 		let (share_to_peer, accept_from_peer) = self.inner.store().run_write(move |store| {
 			let mut rule = store.get_or_create_peer_rule(&account_uid, &device_id, now)?;
 			if let Some(st) = share_to {
@@ -399,9 +398,9 @@ impl Core {
 		let item_id_owned = item_id.to_string();
 		// CF1：软删的时间戳同时写进变更日志（`history_changes.changed_at_ms`）。
 		let now = now_ms();
-		// t19：软删除 + 读取 sha 在同一写临界区内完成。
+		// 软删除 + 读取 sha 在同一写临界区内完成。
 		// B5/D1（F8 同款守卫）：blob 只有在“除本条之外没有存活条目引用同一 sha”
-		// 时才可以删。旧实现无条件 `remove_blob`：两条 item 共享同一份内容
+		// 时才可以删。无条件 `remove_blob` 会出事：两条 item 共享同一份内容
 		// （复制同一段文本/图片两次、或 FileList 子文件被别的条目引用）时，
 		// 删掉任意一条就会把另一条的 blob 一起抹掉，另一条变成“元数据在、
 		// 内容已丢”。共享引用判定必须和软删除在同一份最新状态上完成，所以
@@ -421,7 +420,7 @@ impl Core {
 			if remove_blob {
 				// B8 / §4.5.1：**先**写回 `present=0`，写回成功才删 blob（与远程
 				// `ItemDelete` 共用 `delete_cache_entry_missing_first`）。顺序不可交换：
-				// 旧实现先删 blob，写回失败就留下 `present=1` 但内容已丢的行。
+				// 先删 blob 再写回，会在写回失败时留下 `present=1` 但内容已丢的行。
 				// 写回失败时**不删 blob**（blob 与 present 保持一致），下次删除/GC 重试。
 				if let Err(error) = crate::api::core::maintenance::delete_cache_entry_missing_first(
 					self.inner.store(),

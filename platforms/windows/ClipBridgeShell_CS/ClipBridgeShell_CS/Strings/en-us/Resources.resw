@@ -704,15 +704,6 @@
   <data name="Settings_RecentItemsCount_SettingsCard.Description" xml:space="preserve">
     <value>Set the number of cards displayed in the Recent Items area on the main page (1-50)</value>
   </data>
-  <data name="Settings_DeleteStatsDb_SettingsCard.Header" xml:space="preserve">
-    <value>Clear Statistics</value>
-  </data>
-  <data name="Settings_DeleteStatsDb_SettingsCard.Description" xml:space="preserve">
-    <value>Clear all statistics (cache usage, network throughput, activity statistics, etc.)</value>
-  </data>
-  <data name="Settings_DeleteStatsDb_Button.Content" xml:space="preserve">
-    <value>Clear Statistics</value>
-  </data>
   <data name="LogsLevelFilter_Title.Text" xml:space="preserve">
     <value>Level Filter</value>
   </data>

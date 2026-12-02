@@ -140,7 +140,4 @@ public interface ICoreHostService
     /// <returns>导出结果的路径、各数据库尺寸与行数。</returns>
     /// <exception cref="InvalidOperationException">核心未就绪或核心返回错误 envelope。</exception>
     Task<BackupInfo> ExportBackupAsync(string destDir, bool includeContent);
-
-    /// <summary>清空统计数据库；核心未就绪或句柄不可用时返回 false。</summary>
-    Task<bool> ClearStatsDbAsync();
 }

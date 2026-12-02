@@ -37,41 +37,26 @@ use super::maintenance::{
 
 impl Core {
 	/**
-	 * 初始化核心实例。
+	 * 初始化核心实例（**唯一**启动入口）。
 	 *
-	 * @param cfg 核心配置信息
-	 * @param sink 事件回调接口实现
-	 * @return 返回初始化完成的 Core 实例
-	 */
-	// `cfg` / `sink` 按值接收是 FFI 与测试边界的既定契约：内部会把 `cfg` clone
-	// 给 NetManager / SessionActor，改成引用会让 C ABI 侧承担生命周期负担。
-	#[allow(clippy::needless_pass_by_value)]
-	pub fn init(cfg: CoreConfig, sink: Arc<dyn CoreEventSink>) -> Self {
-		// 兼容壳：既有调用方（外壳 / 测试）依赖“失败即 panic”的契约。
-		// 新代码请用 [`Self::try_init`]：路径/DB 失败是可预期的启动失败。
-		Self::try_init(cfg, sink).unwrap_or_else(|error| panic!("{error}"))
-	}
-
-	/**
-	 * 初始化核心实例的**可失败**版本（H3）。
-	 *
-	 * 与 [`Self::init`] 完全相同的初始化顺序与降级语义，唯一差别是：任何
-	 * “路径/DB 不可用”的失败都以 [`InitError`] 返回，并且在返回前**逆序回滚**
+	 * 任何“路径/DB 不可用”的失败都以 [`InitError`] 返回，并且在返回前**逆序回滚**
 	 * 已经建立的执行体（log executor / store host / CAS 持久化 worker /
 	 * core runtime / event pump），不会把线程与写连接泄漏给下一次重试。
+	 * 启动失败是可预期的结果，不是 panic。
 	 *
 	 * @param cfg 核心配置信息
 	 * @param sink 事件回调接口实现
 	 * @return 成功返回 Core；失败返回指名道姓的 [`InitError`]（已回滚）
 	 */
-	// 同上：按值接收是 FFI/测试边界的既定契约。
+	// `cfg` / `sink` 按值接收是 FFI 与测试边界的既定契约：内部会把 `cfg` clone
+	// 给 NetManager / SessionActor，改成引用会让 C ABI 侧承担生命周期负担。
 	#[allow(clippy::needless_pass_by_value)]
 	pub fn try_init(cfg: CoreConfig, sink: Arc<dyn CoreEventSink>) -> Result<Self, InitError> {
 		// 回滚登记表：每一步成功建立执行体后立刻登记撤销动作（见 `InitRollback`）。
 		let mut rollback = InitRollback::new();
 
 		// 初始化日志存储（需要先创建才能记录日志）。失败发生在任何执行体线程
-		// 启动之前，直接以 Err 返回（旧版是 `expect` → panic）。
+		// 启动之前，直接以 Err 返回（不 panic）。
 		let log_store = LogStore::open(&cfg.data_dir)
 			.map_err(|error| InitError::new("logs.open", format!("{error:#}")))?;
 		// `logs.db` 与 `core.db` 一样把 WAL 自动 checkpoint 阈值抬高到安全网值
@@ -180,7 +165,7 @@ impl Core {
 		}
 
 		// =====================================================================
-		// t23（§4.4.8）：store ∥ cas ∥ net 三组并发初始化 + 逐阶段进度事件
+		// store ∥ cas ∥ net 三组并发初始化 + 逐阶段进度事件
 		// =====================================================================
 		//
 		// 依赖关系：store/cas 两组互不依赖（并发打开）；net 组拿到两者的句柄后
@@ -226,11 +211,11 @@ impl Core {
 			emit: &phase_emitter,
 		};
 		progress.step("event.pump");
-		// §4.4.1 I5：Core 级任务归属（t46 只创建字段；t47/t48 迁移 spawn 点）。
+		// §4.4.1 I5：Core 级任务归属（字段在这里创建；spawn 点分布在各执行体）。
 		let tasks = crate::runtime::CoreTasks::new();
 		let tasks_for_net = tasks.clone();
 
-		// t21 / §4.5.1：执行体基座（阻塞任务池 + CPU 槽位）。它不依赖 store/cas/net，
+		// §4.5.1：执行体基座（阻塞任务池 + CPU 槽位）。它不依赖 store/cas/net，
 		// 因此**在并发组之前**建立：这样「若已建」的 runtime 也被回滚覆盖；成功路径
 		// 经交接槽交给 `Inner`（见下方 `runtime_slot.take()`）。
 		let runtime_slot = match CoreRuntime::new() {
@@ -338,10 +323,10 @@ impl Core {
 					);
 				};
 				// F12/P3：durability worker 必须在 NetManager 启动**之前**抢占。
-				// 不变量：**worker 的配置只能来自 init**。接收路径（finalize）也会调用
-				// `ensure_durability_worker`（兼容），但若网络先跑起来，一次入站
-				// finalize 就可能用空配置先抢到 claim，让本进程的历史保留 / WAL 维护
-				// 永久失效；`claim_durability_worker` 的原子标记保证这里总是先赢。
+				// 不变量：**worker 的配置只能来自 init**。接收路径不启动 worker（它拿不到
+				// 配置）；若网络先跑起来，一次入站 finalize 就可能让本进程的历史保留 /
+				// WAL 维护永久失效。这里是唯一的 claim 点，`claim_durability_worker` 的
+				// 原子标记保证它总是先赢。
 				ensure_durability_worker(
 					&cas,
 					store_handle.clone(),
@@ -506,9 +491,9 @@ impl Core {
 
 		let inner = Inner::new(InnerInit {
 			core_config: cfg,
-			// `sink` 是事件泵的代理：`Inner::emit`（余下 2 个待 t38 迁移的旧 producer
-			// 仍走它）也自动收敛到 `cb-event-pump` 线程。t44 起 `Inner::emit_json`
-			// 已删除（G10：生产代码禁止手拼 `{"type": ...}`）。
+			// `sink` 是事件泵代理：`Inner::emit` 的两处调用点（`peer_changed` /
+			// `ITEM_DELETED`，G10 豁免在册）经它收敛到 `cb-event-pump` 线程；类型化
+			// 事件走 `event_sink`，不产生手拼 JSON。
 			sink: event_proxy,
 			is_shutdown: AtomicBool::new(false),
 			store: store_handle,
@@ -541,7 +526,7 @@ impl Core {
 		};
 		// durability worker 已在 net 组里、`NetManager::spawn` 之前启动（配置只来自
 		// init）；这里不再二次启动，避免“先到先得”的空配置抢跑。
-		// t23（§4.4.8）：启动完成 → Running / Degraded（Degraded 是一等状态）。
+		// 启动完成 → Running / Degraded（Degraded 是一等状态）。
 		progress.step("ready");
 		if core.inner.lifecycle().phase() != crate::runtime::Phase::Degraded {
 			let _ = core

@@ -7,18 +7,18 @@
 //
 // G1–G7 的能力唯一性由 `clippy.toml` + `-D clippy::disallowed_methods` 承担（编译期，
 // 见 `scripts/ci/arch-gates.ps1`）。剩下的 G8（分层/依赖方向）、G9（文件预算）、
-// G10（字面量残留）无法用 lint 表达 —— 它们的判据是“某个符号出现在哪个文件里”，
-// 属于**仓库级**约束，只能在集成测试里扫源码。
+// G10（唯一出处：事件类型串 / 手拼 JSON / hex 编码 / 错误码 wire 名）无法用 lint
+// 表达 —— 它们的判据是“某个符号出现在哪个文件里”，属于**仓库级**约束，只能在集成
+// 测试里扫源码。
 //
-// # 豁免规则（§4.11.4 落地顺序 + 存量债）
+// # 豁免规则（§4.11.4）
 //
 // 存量违规**不清零就不许放宽规则**：每条豁免都必须带
 // - 审计当时的实测值（行数/条目数/出现次数）—— 只能变好，不能变坏；
 // - `expires`（`YYYY-MM-DD`）—— 到期后本测试直接红，逼着要么修掉要么重审；
 // - `owner`（负责清理的 owner）。
 //
-// **G9 的文件行数存量债已经清零**（SIZE-cleanup：15 个 >600 行的文件全部拆到 ≤600），
-// 所以 `g9_file_line_budget` 是**纯硬预算**：没有豁免清单，任何文件超 600 行直接红。
+// `g9_file_line_budget` 是**纯硬预算**：没有豁免清单，任何文件超 600 行直接红。
 //
 // # 本文件为什么可以读时钟
 //
@@ -46,8 +46,8 @@ const FILE_LINE_BUDGET: usize = 600;
 const DIR_ENTRY_BUDGET: usize = 8;
 
 /// 三份头文件必须导出的符号数（§4.8.7：4 生命周期 + 10 命令 + 7 查询 + 9 日志
-/// + 3 维护 + 2 废弃）。
-const HEADER_SYMBOL_COUNT: usize = 35;
+/// + 3 维护）。
+const HEADER_SYMBOL_COUNT: usize = 33;
 
 /// 一条存量豁免。
 struct Exemption {
@@ -57,15 +57,14 @@ struct Exemption {
 	audited: usize,
 	/// 到期日（`YYYY-MM-DD`）。到期后本测试失败。
 	expires: &'static str,
-	/// 负责清理的 owner（t9 门禁发现的问题不归门禁作者修）。
+	/// 负责清理的 owner（门禁发现的问题不归门禁作者修）。
 	owner: &'static str,
 }
 
 // G9：文件行数**纯硬预算**（§4.3.4）。
 //
-// 这里**故意没有** `FILE_BUDGET_EXEMPTIONS` 之类的豁免清单：SIZE-cleanup 把 15 个
-// 超过 600 行的文件全部拆到 ≤600 之后，G9 从“豁免 + 只减不增”收敛为纯硬预算——
-// 任何 `cb_core/src/**/*.rs` 超过 `FILE_LINE_BUDGET` 即失败（600 这个常量不得放宽）。
+// 这里**故意没有** `FILE_BUDGET_EXEMPTIONS` 之类的豁免清单：任何
+// `cb_core/src/**/*.rs` 超过 `FILE_LINE_BUDGET` 即失败（600 这个常量不得放宽）。
 
 /// G9：超过 `DIR_ENTRY_BUDGET` 个 `.rs` 条目的目录（§4.3.4）。
 static DIR_BUDGET_EXEMPTIONS: &[Exemption] = &[
@@ -95,26 +94,20 @@ static DIR_BUDGET_EXEMPTIONS: &[Exemption] = &[
 	},
 	Exemption {
 		path: "cb_core/tests",
-		// 12 = 11 + `shutdown_timeout.rs`（独立测试二进制）。它不是随意新增：该用例
-		// 依赖进程级静态测试钩子 `Core::__test_block_shutdown_phase`，与 `shutdown_phases`
-		// 同进程会互相干扰，**必须**单独一个二进制才能并行稳定。基线在此上调并锁定，
-		// 之后仍只减不增。
-		//
-		// 14 = 12 + `two_peer_sync.rs` + `transfer_state_model.rs`（H4 / t4）。同样不是
-		// "随便加文件"：这两条补的是整轮改造最大的验证盲区 —— 此前**没有任何**进程内、
-		// 无 socket 的「A 复制 → B 出现」证据（能证明它的 `api/tests/m1_net.rs` /
-		// `m2_meta.rs` / `m3_content.rs` 全被 `#[ignore]`，常规 CI 一条都不跑），而
-		// `testsupport::fake_transport` 在 `cb_core/tests/` 里的引用次数为 0。
-		// 两者主题不同（同步数据通路 vs. 传输状态机收口模型），合进一个二进制会让
-		// 失败信息与并行粒度都变差，故各自独立成文件。`DIR_ENTRY_BUDGET` 本身不放宽
-		// （仍是 8），这里锁定的只是"该目录的存量基线"。
+		// 14 个 `.rs` 覆盖三块互不重叠的证据：①进程内、无 socket 的「A 复制 → B 出现」
+		// 数据通路（`two_peer_sync.rs`）；②传输状态机收口模型（`transfer_state_model.rs`）；
+		// ③关闭阶段超时（`shutdown_timeout.rs` 依赖进程级静态钩子
+		// `Core::__test_block_shutdown_phase`，与 `shutdown_phases` 同进程会互相干扰，
+		// 必须单独一个二进制才能并行稳定）。三者主题不同，合进一个二进制会让失败信息
+		// 与并行粒度都变差，因此各自独立成文件。`DIR_ENTRY_BUDGET` 本身不放宽（仍是 8），
+		// 这里锁定的是该目录的存量基线。
 		audited: 14,
 		expires: "2027-03-31",
 		owner: "verifier",
 	},
-	// `src/` 顶层的兼容壳（net.rs / logs.rs / store.rs 等 re-export shim，都是
-	// t14/t34 宿主化后留下的 1~10 行文件）——把条目压到 8 以内需要先把它们
-	// 收成一个 `compat/` 子模块；属于 owner 的重构项，不是门禁可以代劳的。
+	// `src/` 顶层现在有 9 个 `.rs`（`net.rs` / `cas.rs` 两个路径出口，加 7 个模块
+	// 文件）——把条目压到 8 以内需要先合并路径出口；属于 owner 的重构项，不是门禁
+	// 可以代劳的。
 	Exemption {
 		path: "cb_core/src",
 		audited: 9,
@@ -146,8 +139,10 @@ static RUSQLITE_EXEMPTIONS: &[Exemption] = &[
 
 /// G10：`"type": "..."` 事件类型字面量只允许出现在 `api/events.rs`。
 ///
-/// 现存豁免都是**待迁移的旧 producer**（§4.11.2 #13 的存量债）或事件层自身的
-/// 信封合成；数量只能减不能增。
+/// 现存豁免是仍手拼事件 JSON 的 2 个调用点（`api/commands.rs` 的 `peer_changed` /
+/// `ITEM_DELETED`、`api/sink.rs` 的信封合成）、握手测试夹具（`proto/mod.rs`）、
+/// 事件名匹配（`planes/event/registry.rs`）与测试事件收集器（`testsupport/events.rs`）；
+/// 数量只能减不能增。
 static EVENT_TYPE_LITERAL_EXEMPTIONS: &[Exemption] = &[
 	Exemption {
 		path: "cb_core/src/api/commands.rs",
@@ -560,8 +555,9 @@ fn g4_no_shared_store_mutex() {
 		let rel = posix_rel(&root, &path);
 		let source = strip_comments(&read(&path));
 		// 只看「共享所有权」形态（`Arc<Mutex<Store>>`）：
-		// 历史违规就是三方共享 `Arc<Mutex<Store>>`；裸 `Mutex<Store>` 会误伤
-		// SQL 字符串里的说明文字（schema.rs 的 DDL 注释），那种误报会让门禁失去可信度。
+		// 共享 `Arc<Mutex<Store>>` 就是三方共同持有写连接（§4.4.2 单写者被破坏）；
+		// 裸 `Mutex<Store>` 会误伤 SQL 字符串里的说明文字（schema.rs 的 DDL 注释），
+		// 那种误报会让门禁失去可信度。
 		for needle in ["Arc<Mutex<Store>>", "Arc<Mutex<crate::store::Store>>"] {
 			for line in line_of(&source, needle) {
 				violations.push(format!(
@@ -703,7 +699,7 @@ fn g10_event_type_literals_only_in_api_events() {
 }
 
 // ============================================================================
-// M1 / L3 / I5 / I9：t10 终验审计的 medium 项（t44 落地）
+// M1 / L3 / I5 / I9：阻塞入口 / 测试钩子面 / 任务归属 / 常量唯一出处
 // ============================================================================
 
 /// M1（§4.4.2）：`block_on` **只**允许出现在驱动入口。
@@ -742,18 +738,16 @@ fn m1_block_on_only_at_driver_entries() {
 	assert!(violations.is_empty(), "M1 违反\n{}", violations.join("\n"));
 }
 
-/// L3（t10）：测试钩子（`#[doc(hidden)]` 的 `probe_*` / 关闭阶段阻塞开关）留在
-/// 公开面上——本批**只登记、不收敛**，计数只能减不能增。
+/// L3（§4.11.4）：测试钩子（`#[doc(hidden)]` 的 `probe_*` / 关闭阶段阻塞开关）留在
+/// 公开面上，计数只能减不能增；新增钩子必须写清用途与删除条件。
 ///
-/// t55（D5-G3）：**唯一一次基准上调**（5 → 6）。新增 `Core::__test_transfer_finish`：
-/// 无网络环境（`disable_network=true`）下无法构造“传输进行中”（`cancel_transfer`
-/// 是 no-op、`session::transfer` 私有），该钩子让 `tests/transfer_cancel.rs` 里一条
-/// 此前 `#[ignore]` 的回归（6 条结束路径只生效一次 + 未完成内容不得 present）转绿。
-/// 钩子面没有扩大状态机可见性：`session::transfer` 仍是私有 mod，只 re-export 了
+/// `Core::__test_transfer_finish` 的用途：无网络环境（`disable_network=true`）下无法
+/// 构造“传输进行中”（`cancel_transfer` 是 no-op、`session::transfer` 私有），该钩子让
+/// `tests/transfer_cancel.rs` 的回归（6 条结束路径只生效一次 + 未完成内容不得 present）
+/// 可以跑。钩子面不扩大状态机可见性：`session::transfer` 仍是私有 mod，只 re-export 了
 /// `TransferRegistry` / `TransferOutcome` / `SessionTransferEffects` 给 crate 内。
 ///
-/// 收敛方向（t45）：挪到 `#[cfg(test)]` 或 `feature = "test-hooks"`，届时连同本钩子
-/// 一起删除本豁免（基准回到 5）。
+/// 收敛方向：钩子挪到 `#[cfg(test)]` 或 `feature = "test-hooks"` 后，本豁免随之删除。
 static TEST_HOOK_EXEMPTIONS: &[Exemption] = &[Exemption {
 	path: "cb_core/src",
 	// 7 = `probe_store_write` / `probe_store_try_write`(D5-G1 快速失败) /
@@ -779,10 +773,10 @@ fn l3_test_hook_surface_only_shrinks() {
 	check_exemption(&TEST_HOOK_EXEMPTIONS[0], count, 0, "测试钩子");
 }
 
-/// §4.4.1 I5（t46–t48 收口，t49 硬化）：**生产代码里不允许裸 `tokio::spawn`**。
+/// §4.4.1 I5：**生产代码里不允许裸 `tokio::spawn`**。
 ///
-/// 原先是“`audited: 14` + 到期日 2027-03-31”的书面豁免；t46–t48 把 14 处全部迁到
-/// `CoreTasks` 后，这里改成**硬断言 0**——豁免会一直躺在那里，拖到 2027 就等于没有。
+/// 判据是硬断言 0：所有任务必须登记到 `CoreTasks`（owner 退出即取消）。这里没有
+/// 豁免通道——登记到 `CoreTasks` 只是一行改动，比维护一份带到期日的清单更便宜。
 ///
 /// 判据只看 `cb_core/src`：I5 说的是“登记表管理**执行体**内的任务”，而
 /// `cb_core/tests/` 的探针是自带 runtime 的独立 harness（不是任何执行体），
@@ -863,7 +857,7 @@ fn i5b_probe_harness_spawn_is_pinned() {
 	);
 }
 
-/// I5（t48 实现，t49 回归）：会话退出路径必须**先 close 再有界 wait** per-session tracker。
+/// I5：会话退出路径必须**先 close 再有界 wait** per-session tracker。
 ///
 /// per-session `CoreTasks` 是 `pub(crate)`，集成测试观测不到它的 `len()`——
 /// 能机械检查的就是这段退出路径本身：少任何一环（不 close → 迟到任务继续跑；
@@ -992,10 +986,10 @@ fn g9b_capacity_constants_have_single_source() {
 	);
 }
 
-/// G10（t44 加严）：生产代码**不得**再走 `Inner::emit_json` 这类手拼 JSON 出口。
+/// G10（加严）：生产代码**不得**再走 `Inner::emit_json` 这类手拼 JSON 出口。
 ///
-/// t17 的类型化 `CoreEvent` 是唯一事件源；旧的 `emit_json` 已在 t44 删除，
-/// 这条断言防止有人把「拼 JSON 再 emit」的旧路修回来。
+/// 类型化 `CoreEvent`（`api/events.rs`）是唯一事件源；这条断言防止有人新开
+/// 「拼 JSON 再 emit」的第二条出口。
 #[test]
 fn g10b_no_handwritten_event_json_entry() {
 	let root = src_root();
@@ -1019,8 +1013,141 @@ fn g10b_no_handwritten_event_json_entry() {
 	);
 }
 
+/// G10c：`hex::encode` / `hex::decode` 只允许出现在 `util/hash.rs`（§4.11.2 #1/#2）。
+///
+/// 唯一 hex 编码入口是 `util::hash::hex_lower`：其它模块需要 hex 时就调它，不要各自
+/// 再引 `hex`。判据只看代码（`strip_comments`：注释里提到函数名不算违规）。
+#[test]
+fn g10c_hex_only_in_util_hash() {
+	const ALLOWED: &str = "cb_core/src/util/hash.rs";
+	let root = repo_root();
+	let mut violations = Vec::new();
+	for path in all_rust_files(&src_root()) {
+		let rel = posix_rel(&root, &path);
+		if rel == ALLOWED {
+			continue;
+		}
+		let code = strip_comments(&read(&path));
+		for needle in ["hex::encode(", "hex::decode("] {
+			for line in line_of(&code, needle) {
+				violations.push(format!(
+					"{rel}:{line} 出现 `{needle}`：hex 编码只有 util/hash.rs 一个出处，请调 `util::hash::hex_lower`（§4.11.2 #1/#2 / G10c）"
+				));
+			}
+		}
+	}
+	assert!(
+		violations.is_empty(),
+		"G10c 违反\n{}",
+		violations.join("\n")
+	);
+}
+
+/// 生产代码里允许出现的 `ErrorCode` wire 名字面量（按文件登记，只能减不能增）。
+///
+/// 这些是**协议字符串 → 错误码**的映射（对端发来的 `ContentCancel.code` 等），
+/// 不是事件/FFI 侧自己写错误码；协议字符串本来就不属于 `ErrorCode` 的枚举来源。
+static ERROR_CODE_LITERAL_EXEMPTIONS: &[Exemption] = &[Exemption {
+	path: "cb_core/src/session/transfer/recv/lifecycle.rs",
+	audited: 2,
+	expires: "2027-03-31",
+	owner: "session-owner（协议字符串映射：CONN_TIMEOUT / TRANSFER_CANCELLED）",
+}];
+
+/// 从 `ErrorCode::as_str` 的 match arm 里取 wire 名（那是唯一出处）。
+///
+/// 只解析生产部分：`model/error.rs` 末尾的 `#[cfg(test)] mod tests` 里有同一批字符串
+/// 的期望表，不能算进来。
+fn error_code_wire_names() -> Vec<String> {
+	let source = read(&src_root().join("model/error.rs"));
+	let code = strip_comments(without_inline_test_module(&source));
+	let mut names = Vec::new();
+	for line in code.lines() {
+		if let Some(start) = line.find("=> \"") {
+			let rest = &line[start + "=> \"".len()..];
+			let name: String = rest
+				.chars()
+				.take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '_')
+				.collect();
+			if !name.is_empty() {
+				names.push(name);
+			}
+		}
+	}
+	names
+}
+
+/// G10d：`ErrorCode` 的 wire 名只允许出现在 `model/error.rs`（§4.7.1 / §4.11.2 #13）。
+///
+/// 直接写 `"CONTENT_TOO_LARGE"` 就是绕过枚举的第二出处：改名/新增码时不会有编译器
+/// 提醒。判据同 G11——测试代码不算生产代码（整文件跳过 + 截断内联 `#[cfg(test)] mod`）。
+#[test]
+fn g10d_error_code_wire_literals_only_in_model_error() {
+	const SOURCE: &str = "cb_core/src/model/error.rs";
+	let root = repo_root();
+	let wires = error_code_wire_names();
+	assert!(
+		wires.len() >= 20,
+		"必须能从 `ErrorCode::as_str` 解析出 wire 名（实际 {} 个）：解析规则随实现变化了？",
+		wires.len()
+	);
+	let mut violations = Vec::new();
+	let mut hit = vec![false; ERROR_CODE_LITERAL_EXEMPTIONS.len()];
+	for path in all_rust_files(&src_root()) {
+		let rel = posix_rel(&root, &path);
+		if rel == SOURCE {
+			continue;
+		}
+		// 测试代码不是"错误码第二出处"的判据：整文件跳过，内联测试模块截断。
+		if rel.contains("/tests/") || rel.ends_with("tests.rs") {
+			continue;
+		}
+		let source = read(&path);
+		let code = strip_comments(without_inline_test_module(&source));
+		let mut hits: Vec<usize> = Vec::new();
+		for wire in &wires {
+			hits.extend(line_of(&code, &format!("\"{wire}\"")));
+		}
+		hits.sort_unstable();
+		hits.dedup();
+		if hits.is_empty() {
+			continue;
+		}
+		if let Some(index) = ERROR_CODE_LITERAL_EXEMPTIONS
+			.iter()
+			.position(|exemption| exemption.path == rel)
+		{
+			check_exemption(
+				&ERROR_CODE_LITERAL_EXEMPTIONS[index],
+				hits.len(),
+				0,
+				"错误码 wire 字面量",
+			);
+			hit[index] = true;
+			continue;
+		}
+		for line in hits {
+			violations.push(format!(
+				"{rel}:{line} 出现 `ErrorCode` 的 wire 名字面量：错误码只能由 `model/error.rs` 的 `ErrorCode` 构造，改名/新增码才不会被静默绕过（§4.7.1 / G10d）"
+			));
+		}
+	}
+	for (index, exemption) in ERROR_CODE_LITERAL_EXEMPTIONS.iter().enumerate() {
+		assert!(
+			hit[index],
+			"登记未命中：`{}` 已没有 wire 名字面量——请删掉这条豁免（owner: {}）",
+			exemption.path, exemption.owner
+		);
+	}
+	assert!(
+		violations.is_empty(),
+		"G10d 违反\n{}",
+		violations.join("\n")
+	);
+}
+
 // ============================================================================
-// G11（t2，启发式）：`async fn` 体内不得直接调用同步阻塞的 store 命令面
+// G11（启发式）：`async fn` 体内不得直接调用同步阻塞的 store 命令面
 // ============================================================================
 
 /// `async fn` 体内**不允许直接出现**的同步命令面调用（文本 needle）。
@@ -1098,7 +1225,9 @@ fn without_inline_test_module(source: &str) -> &str {
 	let mut cursor = 0usize;
 	let mut pending_cfg_test = false;
 	for line in source.split_inclusive('\n') {
-		let trimmed = line.trim_start();
+		// `trim`（两端）而不是 `trim_start`：这里要按"整行内容"比较，行尾的换行符不能
+		// 参与判断，否则 `#[cfg(test)]` 永远匹配不上、空行也永远不算空。
+		let trimmed = line.trim();
 		if pending_cfg_test
 			&& (trimmed.starts_with("mod ")
 				|| trimmed.starts_with("pub mod ")
@@ -1372,8 +1501,8 @@ fn g6_platform_crates_do_not_redefine_exports() {
 //   2. **门禁（本节）**：扫 `api/**` 里形如 `inner.<访问器>(` 的调用，以及
 //      `impl Inner` 块里的 `self.<访问器>(`（方法搬出去不算绕过），映射到能力组，
 //      与白名单比对。
-//   3. **按红拆分**：白名单里能力组 ≥3 的文件是“先于门禁存在”的集中度，本任务
-//      **不拆它们**（拆 5 个文件远超 H5 范围）——门禁的职责是把它们钉住、只减不增。
+//   3. **按红拆分**：白名单里能力组 ≥3 的文件是“先于门禁存在”的集中度，门禁不
+//      拆它们（拆 5 个文件远超门禁职责）——门禁的职责是把它们钉住、只减不增。
 //
 // 判据是**文本启发式**：与全文件其余门禁一致（纯文本扫描器，不做 AST）。
 // 已知盲区（有意接受、并写在这里而不是假装没有）：`inner.health()` /
@@ -1437,11 +1566,11 @@ struct H5Allowance {
 ///
 /// 这些条目是“先于门禁存在”的集中度，不是批准继续加耦合。能力组 ≥3 的条目
 /// （`ingest.rs` 6 组、`mod.rs` 7 组、`commands.rs` 6 组、`queries.rs` 5 组、
-/// `lifecycle.rs` 5 组、`diagnostics.rs` 5 组）就是 H5 第三步“按红拆分”的候选
-/// 清单；本任务只负责让门禁看得见它们，拆分另派。
+/// `lifecycle.rs` 5 组、`diagnostics.rs` 5 组）就是“按红拆分”的候选清单；本文件只
+/// 负责让门禁看得见它们，拆分另派。
 ///
-/// owner 一律记为 H5 之后的 `api` 分层任务：这些文件不是某个执行体 owner 的
-/// 私有债，而是 facade 层的职责混装。
+/// owner 一律记为 `api` 分层任务：这些文件不是某个执行体 owner 的私有债，而是
+/// facade 层的职责混装。
 static H5_WHITELIST: &[H5Allowance] = &[
 	H5Allowance {
 		path: "cb_core/src/api/commands.rs",
@@ -1476,9 +1605,9 @@ static H5_WHITELIST: &[H5Allowance] = &[
 		owner: "arch-owner（H5 之后的 api 分层任务）",
 	},
 	H5Allowance {
-		// t2（ingest 分阶段计时）：`apply_ingest` / `run_local_ingest_job` 的实现体
-		// （带 `Instant` 计时）从 `api/ingest.rs` 搬到这里——G9 把那个文件顶到 600 行
-		// 硬预算，**不是新增耦合**：这 5 组正是搬过来那段代码原本就用的那 5 组。
+		// `apply_ingest` / `run_local_ingest_job`（带 `Instant` 计时）住在 `phases.rs`，
+		// 因为 `api/ingest.rs` 贴着 G9 的 600 行硬预算。**不是新增耦合**：这 5 组就是
+		// 这段 ingest 实现本身需要的能力组。
 		path: "cb_core/src/api/ingest/phases.rs",
 		allowed: &["cas", "config", "log", "net", "store"],
 		expires: "2027-03-31",

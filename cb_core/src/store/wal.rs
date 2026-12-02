@@ -1,6 +1,6 @@
 // cb_core/src/store/wal.rs
 //
-// t16 机械拆分：本文件内容从 store.rs 按 §4.3.1 **原样搬来**（纯移动，零行为变更）。
+// 机械拆分：本文件内容从 store.rs 按 §4.3.1 **原样搬来**（纯移动，零行为变更）。
 // 归属：WAL 维护线程（checkpoint 策略）。
 
 use super::*;
@@ -75,7 +75,7 @@ pub struct CheckpointOutcome {
 ///
 /// 连接是**惰性**打开的：`open_core` / `open_logs` 只记录数据库路径，第一次
 /// checkpoint（或 shutdown TRUNCATE）时才真正 `Connection::open` 并设置 PRAGMA。
-/// 这样 `Core::init` 不付额外两次 SQLite open 的成本（实测约 17 ms，会直接
+/// 这样 `Core::try_init` 不付额外两次 SQLite open 的成本（实测约 17 ms，会直接
 /// 拖慢启动），失败也只影响维护线程、不影响业务启动。
 ///
 /// 内部用 `Mutex<Option<Connection>>` 串行化维护线程与 shutdown 的调用
@@ -337,12 +337,12 @@ mod tests {
 }
 
 // ---------------------------------------------------------------------------
-// D4（§4.3.2 禁止项 3，t52）：备份/维护 SQL 的唯一实现点
+// D4（§4.3.2 禁止项 3）：备份/维护 SQL 的唯一实现点
 //
-// 说明：VACUUM INTO（备份快照）与 COUNT(*)（备份清单）原本住在 pi/mod.rs，
-// 直接对 usqlite::Connection 发 SQL。为不增加 store/ 的目录条目预算（g9），
-// 它们与 WAL/checkpoint 同放在本文件（store 维护面）；生产路径经 Store 方法调用，
-// logs.db（§4.3.2 允许的第二个连接所有者）复用连接级函数。
+// 说明：VACUUM INTO（备份快照）与 COUNT(*)（备份清单）是这里唯一的 SQL 出处；
+// 为不增加 store/ 的目录条目预算（g9），它们与 WAL/checkpoint 同放在本文件
+// （store 维护面）；生产路径经 Store 方法调用，logs.db（§4.3.2 允许的第二个连接
+// 所有者）复用连接级函数。
 // ---------------------------------------------------------------------------
 impl super::Store {
 	/// 把当前写连接快照 `VACUUM INTO` 到 `dest`。

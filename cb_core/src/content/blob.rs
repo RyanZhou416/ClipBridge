@@ -1,6 +1,6 @@
 // cb_core/src/content/blob.rs
 //
-// t25（G2）：内容从 `cas.rs` **原样搬来**（纯移动，零行为变更）。
+// 内容从 `cas.rs` **原样搬来**（纯移动，零行为变更）。
 // 归属：blob 路径解析、原子写（临时文件 → rename）、视图物化与删除。
 
 use super::*;

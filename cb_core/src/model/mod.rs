@@ -1,7 +1,7 @@
 // cb_core/src/model/mod.rs
 //
 // L0 数据模型（§4.6）：DTO 与领域类型的唯一定义处，不含 IO / 执行体。
-// `hash.rs` 放 `Sha256Hex` newtype（§4.11.2 #3，构造即校验），t15 已落地。
+// `hash.rs` 放 `Sha256Hex` newtype（§4.11.2 #3，构造即校验）。
 pub mod error;
 pub mod hash;
 

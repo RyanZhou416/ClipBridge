@@ -70,8 +70,8 @@ pub struct LogHealth {
 
 /// 日志执行体的唯一命令集：写入 / 查询 / 清理 / 统计 / health / 关闭。
 ///
-/// 变体由执行体线程消费；查询/清理变体的调用方在 t23（把 FFI 9 个日志入口迁到命令面）
-/// 之前只有执行体测试，故整体 `allow(dead_code)`。
+/// 变体由执行体线程消费；查询/清理变体的调用方是 FFI 的 9 个日志入口，
+/// 在此之前只有执行体测试，故整体 `allow(dead_code)`。
 #[derive(Debug)]
 #[allow(dead_code)]
 pub enum LogCmd {

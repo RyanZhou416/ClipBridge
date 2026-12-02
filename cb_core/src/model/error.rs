@@ -8,10 +8,9 @@
 //! - `retryable` / `affects_session` 由 §4.7.2 的表格决定，**不允许随手填**。
 //! - 禁止在别处写错误码字符串字面量（G10 门禁）：新增码只能加到本枚举。
 //!
-//! 归属（t31 裁决）：本枚举原先放在 L3 `api/error.rs`，导致 `policy`(L1) 反向依赖
-//! `api`(L3)（§4.3.2 禁止项 1）。t31 把它下沉到 L0 `model/error.rs`：L0 零内部依赖，
-//! 所有层都可直接使用；`api/error.rs` 保留为 `pub use` 兼容壳，
-//! `cb_core::api::error::ErrorCode` 路径对 FFI/外壳不变。
+//! 归属：本枚举住在 L0，因此所有层都能直接依赖它（若放在 L3 的 `api/error.rs`，
+//! `policy`(L1) 就会反向依赖 `api`，见 §4.3.2 禁止项 1）。FFI/外壳/平台桥使用的
+//! `cb_core::api::error::ErrorCode` 是本枚举的 `pub use` 路径，线格式与名字都不变。
 use serde::{Deserialize, Serialize};
 
 /// 统一错误码（§4.7.1 的四组：GEN / 生命周期与执行体 / CONN·TLS·AUTH / POLICY / CONTENT）。

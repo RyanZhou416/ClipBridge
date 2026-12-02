@@ -25,10 +25,11 @@ use super::maintenance::{
 
 /// 确保本 Core 恰好启动一个后台 durability worker。
 ///
-/// `Core::init` 与接收路径都会调用本函数；[`Cas::claim_durability_worker`] 用
-/// 原子标记保证只有一个调用者真正启动线程（其余 clone 直接返回）。
+/// 唯一调用方是 `Core::try_init`（net 组，`NetManager::spawn` 之前）；
+/// [`Cas::claim_durability_worker`] 用原子标记保证只有一个调用者真正启动线程
+/// （其余 clone 直接返回）。
 ///
-/// 为什么是专用线程而不是 `tokio::spawn`：`Core::init` 运行在 FFI 线程上，
+/// 为什么是专用线程而不是 `tokio::spawn`：`Core::try_init` 运行在 FFI 线程上，
 /// 此时 NetManager 的 runtime 还没建立，也没有任何 runtime 上下文。这里复刻
 /// 日志 writer / NetManager 的“专用维护线程”模式：线程内建一个最小
 /// current-thread runtime 驱动异步循环，真正的 `sync_data()` 再放进
@@ -65,7 +66,7 @@ pub(crate) fn ensure_durability_worker(
 					return;
 				}
 			};
-			// t21：把「专用维护线程内驱动异步主循环」收敛到 `runtime/`——
+			// 把「专用维护线程内驱动异步主循环」收敛到 `runtime/`——
 			// `api/` 层不得出现阻塞原语（`cb-durability-sync` 是唯一的合法驱动点）。
 			crate::runtime::drive_main_loop(
 				&rt,
@@ -202,7 +203,7 @@ async fn durability_worker(
 
 	// P5：WAL checkpoint 的 1 s 检查节拍。它只 stat 一个文件；真正执行
 	// checkpoint 的条件是「超过阈值」或「距上次已满 WAL_CHECKPOINT_INTERVAL」。
-	// 第一次 tick 立刻消费，避免在启动路径上重复做 Core::init 已经做过的收尾。
+	// 第一次 tick 立刻消费，避免在启动路径上重复做 Core::try_init 已经做过的收尾。
 	let mut wal_ticker = interval(WAL_CHECKPOINT_TICK);
 	wal_ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
 	wal_ticker.tick().await;

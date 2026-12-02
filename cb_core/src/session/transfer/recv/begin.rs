@@ -1,7 +1,7 @@
 // cb_core/src/session/transfer/recv/begin.rs
 //
-// t52 阶段 1（纯移动，零语义变更）：`handle_content_begin` —— 准入判定顺序、writer Task
-// 启动与数据流接线，逐字保持 t20 的取消安全结构。
+// 阶段 1（纯移动，零语义变更）：`handle_content_begin` —— 准入判定顺序、writer Task
+// 启动与数据流接线，逐字保持取消安全结构。
 
 use super::*;
 
@@ -145,9 +145,9 @@ impl SessionActor {
 		//    元数据一致），要么是 owner 推送的、与 files_json 一致的 FileList
 		//    子文件。拒绝时只结束本次传输（ContentDenied），不杀会话。
 		//
-		//    旧实现对 item_id/sha 完全不校验，最终化时 CAS 仍会把 blob 转正；
-		//    如果 item 是伪造的，`mark_item_content_cached` 命中 0 行，blob 就
-		//    成为永远没有 DB 引用、也永远不会被 LRU GC 回收的孤儿（磁盘耗尽）。
+		//    如果 item_id/sha 不校验就走到最终化，CAS 仍会把 blob 转正；item 是
+		//    伪造的时候 `mark_item_content_cached` 命中 0 行，blob 就成为永远没有
+		//    DB 引用、也永远不会被 LRU GC 回收的孤儿（磁盘耗尽）。
 		let remote_device_id = self
 			.peer_identity
 			.committed()
@@ -161,7 +161,7 @@ impl SessionActor {
 			let item_id_bg = item_id.clone();
 			let file_id_bg = file_id.clone();
 			tokio::task::spawn_blocking(move || {
-				// t19：授权读走 `cb-store` 写连接的命令面（`run_write` 在阻塞池里
+				// 授权读走 `cb-store` 写连接的命令面（`run_write` 在阻塞池里
 				// `blocking_send`，整段仍是一个不可与写交错的临界区）。
 				store.run_write(move |s| {
 					load_content_begin_facts(s, &item_id_bg, file_id_bg.as_deref())
@@ -484,7 +484,7 @@ impl SessionActor {
 			hard_cap_bytes: hard_cap,
 			started_ts_ms,
 		};
-		// t20 B-2 / T2：**登记与 receiver 插入是一个不可分割的门禁**，收尾统一走
+		// B-2 / T2：**登记与 receiver 插入是一个不可分割的门禁**，收尾统一走
 		// `finish_transfer`（事件 / permit / tmp / `content_cache.present` 按顺序处理）。
 		// 登记失败（同一 transfer_id 已被另一方向的传输占用）时绝不能 insert：
 		// `finish_transfer` 只按 id 收口，会把对方正在读/收的 tmp 与 permit 一起收掉。

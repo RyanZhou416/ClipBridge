@@ -1,6 +1,6 @@
 // cb_core/src/session/transfer/recv/stream.rs
 //
-// t52 阶段 1（纯移动，零语义变更）：数据流头部读写、accept loop 与单区间接收任务。
+// 阶段 1（纯移动，零语义变更）：数据流头部读写、accept loop 与单区间接收任务。
 
 use super::*;
 use crate::api::events::CoreEvent;
@@ -221,7 +221,7 @@ pub(crate) async fn receive_payload_stream(
 				let now = now_ms();
 				stats.record_chunk(chunk_len, now);
 				if now - last_progress_emit > 200 {
-					// C-1（t38）：类型化进度事件；是否走进度通道由 `CoreEvent::channel()`
+					// C-1：类型化进度事件；是否走进度通道由 `CoreEvent::channel()`
 					// 决定（`EventSinkProxy` 归一信封），这里不再手拼 JSON。
 					crate::session::events::emit(
 						&sink,

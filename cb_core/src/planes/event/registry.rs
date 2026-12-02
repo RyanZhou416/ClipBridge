@@ -1,18 +1,19 @@
 // cb_core/src/planes/event/registry.rs
 //
-// 对等体内存投影（t17 追加要求；§4.5.1“查询只读内存快照，不跨执行体往返”）。
+// 对等体内存投影（§4.5.1“查询只读内存快照，不跨执行体往返”）。
 //
 // 归属：
 // - **写**：`cb-event-pump` 线程（唯一消费者）。每投递一条事件前先调用
 //   [`PeerRegistry::apply_json`]：只有 `PEER_ONLINE` / `PEER_OFFLINE` /
 //   `PEER_CHANGED` / `PEER_REQUIRES_ATTENTION` 会改快照；`next_seq` 由事件泵用
 //   Core 事件水位（`EventQueue::current_seq`）推进。
-// - **读**：`api/queries.rs` 的 `list_peers`（t30 的 `list_peers_page(after_seq)`）：
+// - **读**：`api/queries.rs` 的 `list_peers`（`list_peers_page(after_seq)`）：
 //   调 [`PeerRegistry::snapshot`]，只拿一次读锁复制 `Arc`，随后在锁外遍历。
 //   不使用 `Mutex`（写侧是 copy-on-write：读永不阻塞事件泵的短写）。
 //
-// 迁移期兼容：旧生产者的事件名是小写（`peer_changed` 等），[`PeerRegistry`] 用
-// 大写归一后匹配，所以生产者改造（t28）前后都能工作。
+// 事件名大小写：`PEER_ONLINE` / `PEER_OFFLINE` / `PEER_CHANGED` /
+// `PEER_REQUIRES_ATTENTION` 按大写匹配；`api/commands.rs` 发的 `peer_changed` 是小写，
+// 所以 [`PeerRegistry`] 先归一到大写再比较。
 
 use std::sync::{Arc, RwLock};
 
@@ -71,7 +72,7 @@ impl PeerRegistry {
 
 	/// 无锁读入口：只复制 `Arc<PeerSnapshot>`，不深拷贝、不阻塞事件泵。
 	///
-	/// 供 `api/queries.rs::list_peers`（t30）直接使用；返回的快照不可变，
+	/// 供 `api/queries.rs::list_peers`直接使用；返回的快照不可变，
 	/// 调用方可在锁外遍历/过滤。
 	#[must_use]
 	pub fn snapshot(&self) -> Arc<PeerSnapshot> {
@@ -83,7 +84,7 @@ impl PeerRegistry {
 	}
 
 	/// 当前事件水位（= 已投递的最大 `seq` 与 Core 水位中的较大者）。
-	// 接入方：t30 的 `list_peers_page(after_seq)` 判断“是否已追平”。
+	// 接入方：`list_peers_page(after_seq)` 判断“是否已追平”。
 	#[allow(dead_code)]
 	#[must_use]
 	pub fn next_seq(&self) -> u64 {
@@ -266,7 +267,7 @@ mod tests {
 		assert_eq!(snapshot.next_seq, 4);
 	}
 
-	/// 迁移期：旧生产者用小写事件名；归一后同样生效（t28 改造前后都工作）。
+	/// 小写事件名（`peer_changed`）归一后同样生效。
 	#[test]
 	fn legacy_lowercase_peer_changed_is_applied() {
 		let registry = PeerRegistry::new();

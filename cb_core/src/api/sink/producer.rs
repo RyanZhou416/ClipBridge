@@ -69,7 +69,7 @@ impl EventSink {
 		self.state.dropped_progress.load(Ordering::Relaxed)
 	}
 
-	/// 旧 JSON 解析失败、按原样透传的事件数（迁移期观测指标）。
+	/// 事件 JSON 解析失败、按原样透传的事件数（解析失败观测指标）。
 	#[must_use]
 	pub fn legacy_parse_failures(&self) -> u64 {
 		self.state.legacy_parse_failures.load(Ordering::Relaxed)
@@ -101,10 +101,11 @@ impl EventSink {
 		}
 	}
 
-	/// 过渡期入口：把旧生产者的 JSON 补成 §4.5.6 信封后走关键通道。
+	/// `CoreEventSink` 的 JSON 入口：把生产者交来的事件 JSON 补成 §4.5.6 信封后走
+	/// 关键通道。
 	///
-	/// `{"type":"X","ts_ms":?, "payload":{..}}` 与扁平写法 `{"type":"X", ...}` 都接受；
-	/// 解析失败时按原样透传（计入 [`Self::legacy_parse_failures`]）——迁移期不丢事件。
+	/// `{"type":"X","ts_ms":?,"payload":{..}}` 与扁平写法 `{"type":"X", ...}` 都接受；
+	/// 解析失败时按原样透传（计入 [`Self::legacy_parse_failures`]）——不丢事件。
 	pub fn emit_legacy_json(&self, event_json: &str) {
 		self.enqueue_with(|| {
 			if let Some(json) = build_legacy_envelope(&self.state, event_json) {

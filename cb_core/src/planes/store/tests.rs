@@ -1,6 +1,6 @@
 // cb_core/src/planes/store/tests.rs
 //
-// t1（§4.4.2 背压）：“调用方看得见的契约”的端到端回归。
+// “调用方看得见的契约”的端到端回归。
 //
 // 投递策略的细粒度用例在 `port.rs`（容量 1 的注入通道，确定性、不碰数据库）；
 // 这里用**真执行体 + 真写连接**锁三件事：
@@ -19,7 +19,7 @@ use crate::store::StoreReader;
 /// 建一个 deadline 可注入的执行体；`TempDir` 必须活到测试结束（只读池的路径）。
 ///
 /// 写连接来自 `testsupport` 的内存库：§4.9.8 规定 `planes/` **不得**自己
-/// `Store::open`（写连接只能由 `Core::init` 打开）。
+/// `Store::open`（写连接只能由 `Core::try_init` 打开）。
 fn executor(deadline: Duration) -> (super::StoreHandle, StoreHost, tempfile::TempDir) {
 	let dir = tempfile::tempdir().expect("tempdir");
 	let store = crate::testsupport::store::TestStore::in_memory().store;

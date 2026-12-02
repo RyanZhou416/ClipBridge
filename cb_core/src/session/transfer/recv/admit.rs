@@ -1,6 +1,6 @@
 // cb_core/src/session/transfer/recv/admit.rs
 //
-// t52 阶段 1（纯移动，零语义变更）：`ContentBegin` 准入事实与判据、提交前完整性闸门、
+// 阶段 1（纯移动，零语义变更）：`ContentBegin` 准入事实与判据、提交前完整性闸门、
 // `content_cache` 标记与数据块越界判定。判定顺序与调用时机完全由 `recv/begin.rs` 保持。
 
 use super::*;
@@ -34,7 +34,7 @@ pub(crate) struct ContentBeginFileFacts {
 ///   （`file_id` 存在），该文件的 sha 与长度都与 `files_json` 登记值一致。
 ///   这是正常的“owner 推送 FileList 子文件”路径。
 ///
-/// 其余情况一律拒绝：item 不存在（旧实现会静默 commit 一个永远没有
+/// 其余情况一律拒绝：item 不存在（静默 commit 会产生永远没有
 /// `content_cache` 引用的孤儿 blob）、sha/长度不符（把合法 blob 的 sha 当
 /// “投递地址”）、或第三方试图为别人的 item 写内容。
 pub(crate) fn content_begin_admission(
@@ -153,9 +153,9 @@ pub(crate) fn load_content_begin_facts(
 /// 提交前的整文件完整性闸门（纯函数，F6.2）。
 ///
 /// 接收端只有在本次传输**确实覆盖整文件并重算过 SHA-256** 时才允许 commit：
-/// 部分区间（`base_offset > 0`）无法用 `ContentBegin.sha256` 校验，旧实现会
-/// 跳过校验直接 commit，于是“0 前缀 + 垃圾”可以抢在真实传输之前占住目标
-/// sha（投毒）。现在即使将来重新引入部分传输，也会在这里硬失败并删 tmp。
+/// 部分区间（`base_offset > 0`）无法用 `ContentBegin.sha256` 校验，跳过校验直接
+/// commit 会让“0 前缀 + 垃圾”抢在真实传输之前占住目标 sha（投毒）。所以即使将来
+/// 重新引入部分传输，也会在这里硬失败并删 tmp。
 pub(crate) fn commit_integrity_gate(
 	verify_whole_file: bool,
 	calculated_sha256: Option<&str>,

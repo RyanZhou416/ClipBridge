@@ -31,7 +31,7 @@ fn core_in(dir: &Path) -> Core {
 		app_config: AppConfig::default(),
 		disable_network: true,
 	};
-	Core::init(cfg, Arc::new(NoopSink))
+	Core::try_init(cfg, Arc::new(NoopSink)).expect("Core must initialize")
 }
 
 /// 收集 `cb_core/src` 的源码（静态契约断言的输入）。
@@ -198,7 +198,7 @@ fn shared_store_mutex_is_gone() {
 	);
 }
 
-/// §4.9.8 静态契约：写连接只由 `Core::init` 打开一次；store 执行体自己**不**重新 open。
+/// §4.9.8 静态契约：写连接只由 Core 启动路径（`Core::try_init`）打开一次；store 执行体自己**不**重新 open。
 #[test]
 fn store_is_opened_only_by_core_init_not_by_the_executor() {
 	let mut plane_opens = Vec::new();
@@ -227,7 +227,7 @@ fn store_is_opened_only_by_core_init_not_by_the_executor() {
 	);
 	assert!(
 		core_init_opens >= 1,
-		"生产路径必须由 Core::init 打开写连接（api/mod.rs）"
+		"生产路径必须由 Core 启动路径打开写连接（api/mod.rs）"
 	);
 }
 

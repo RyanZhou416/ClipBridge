@@ -1,7 +1,7 @@
 // cb_core/src/api/core/config.rs
 //
-// 从 `api/mod.rs` 原样搬来（纯移动，零行为变更）：`CoreConfig`（手写 `Debug`、
-// 密码擦除 `Drop`、为 `Copy` 兼容补的三个实现）与 `SecretString`。
+// 从 `api/mod.rs` 原样搬来：`CoreConfig`（手写 `Debug`、密码擦除 `Drop`、让结构体
+// 更新语法在 `Drop` 下仍可用的三个 `Copy` 实现）与 `SecretString`。
 use crate::policy::AppConfig;
 
 /**

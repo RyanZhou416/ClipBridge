@@ -1,11 +1,11 @@
 // cb_core/src/api/error.rs
 //
-// 兼容壳（t31）：`ErrorCode` 已下沉到 L0 的 `crate::model::error`，以消除
-// `policy`(L1) → `api`(L3) 的反向依赖（§4.3.2 禁止项 1）。
+// `ErrorCode` 的定义住在 L0 的 `crate::model::error`（这样 `policy`(L1) 不必反向
+// 依赖 `api`(L3)，见 §4.3.2 禁止项 1）；本模块只 `pub use` 它，作为
+// `cb_core::api::error::ErrorCode` 这条公开路径。
 //
-// **路径不变**：`cb_core::api::error::ErrorCode` 仍然是外部（FFI / 外壳 / 平台桥）
-// 唯一使用的错误码路径；定义、serde 名、`retryable` / `affects_session` 语义全部
-// 原样保留在 `model/error.rs`（L0，零内部依赖）。
+// **路径不变**：FFI / 外壳 / 平台桥继续只认这条 `ErrorCode` 路径；serde 名、
+// `retryable` / `affects_session` 语义全部由 `model/error.rs` 提供（L0，零内部依赖）。
 //
 // H3：`InitError` 也住在本模块。它是 `Core::try_init` 的失败类型，**不新增错误码**：
 // FFI 侧按 §4.7.1 把它投影成 `INTERNAL_ERROR`，`step` / `message` 只进
@@ -15,8 +15,7 @@ pub use crate::model::error::ErrorCode;
 
 /// Core 初始化失败的**指名道姓**错误：哪一步失败 + 底层原因。
 ///
-/// 只由 [`crate::api::Core::try_init`] 产生；[`crate::api::Core::init`] 是它的
-/// panic 兼容壳。稳定契约（测试/FFI/外壳均可依赖）：
+/// 只由 [`crate::api::Core::try_init`] 产生。稳定契约（测试/FFI/外壳均可依赖）：
 /// - [`Self::step`] 是**稳定步骤名**（`"logs.open"` / `"store.open"` /
 ///   `"cas.init"` / `"runtime.build"`），不含路径等易变内容；
 /// - [`Self::rollback`] 是失败时**已执行**的回滚动作名（逆序），便于确认

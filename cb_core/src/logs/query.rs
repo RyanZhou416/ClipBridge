@@ -1,6 +1,6 @@
 // cb_core/src/logs/query.rs
 //
-// t18 机械拆分：从 `logs/mod.rs` 原样搬出的 `LogStore` 查询族（纯移动，零行为变更）。
+// 机械拆分：从 `logs/mod.rs` 原样搬出的 `LogStore` 查询族（纯移动，零行为变更）。
 // 游标分页一律先按 ID 限页，避免时钟乱序时跳过行（语义未变）。
 
 use super::*;

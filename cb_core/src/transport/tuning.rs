@@ -1,9 +1,9 @@
 // cb_core/src/transport/tuning.rs
 //
-// t27（G4a）机械拆分：QUIC 调参常量与 TransportConfig / EndpointConfig 构造。
+// 机械拆分：QUIC 调参常量与 TransportConfig / EndpointConfig 构造。
 // 所有数值与实测依据注释逐字保留（零行为变更）。
 //
-// t34（G4b）：本文件是 §3.6 QUIC 调参的**唯一出处**（业务代码禁止写字面量）：
+// 本文件是 §3.6 QUIC 调参的**唯一出处**（业务代码禁止写字面量）：
 // - 空闲超时 / keep-alive：`QUIC_MAX_IDLE_TIMEOUT_MS` / `QUIC_KEEP_ALIVE_INTERVAL`
 // - 并发双向流上限：`QUIC_MAX_CONCURRENT_BIDI_STREAMS`
 // - 流 / 连接窗口：`QUIC_STREAM_RECEIVE_WINDOW` / `QUIC_RECEIVE_WINDOW` /
@@ -39,11 +39,11 @@ const QUIC_MAX_CONCURRENT_BIDI_STREAMS: u32 = 32;
 
 /// 单条 QUIC 流的接收窗口（8 MiB）。
 ///
-/// 旧实现沿用 quinn 默认的 1.25 MB：在 100 ms RTT 链路上，单流吞吐被 BDP 封顶
-/// 在 1.25 MB / 0.1 s ≈ 12.5 MiB/s，与链路实际带宽无关——这是公网（WAN）传输
-/// 最主要的限制。8 MB 在同样的 100 ms RTT 下单流可达 8 MB / 0.1 s ≈ 80 MiB/s。
-/// 回环（RTT 远小于 1 ms）下窗口从来装不满，因此局域网行为不受影响（此前回环
-/// 实测单流约 189 MiB/s，为纯 QUIC 基线的 97%）。
+/// 窗口就是单流吞吐的上限：沿用 quinn 默认的 1.25 MB 时，100 ms RTT 链路上单流
+/// 被 BDP 封顶在 1.25 MB / 0.1 s ≈ 12.5 MiB/s，与链路实际带宽无关——这是公网
+/// （WAN）传输最主要的限制。8 MB 在同样的 100 ms RTT 下单流可达
+/// 8 MB / 0.1 s ≈ 80 MiB/s。回环（RTT 远小于 1 ms）下窗口从来装不满，因此局域网
+/// 行为不受影响（回环实测单流约 189 MiB/s，为纯 QUIC 基线的 97%）。
 ///
 /// 单独命名成常量，便于未来的自适应控制器按实测 RTT 选择档位（或后续加环境变量
 /// 覆盖）；本轮不引入环境变量。
@@ -100,8 +100,8 @@ pub(super) const QUIC_SOCKET_BUFFER_BYTES: usize = 8 * 1024 * 1024;
 
 /// 构造两端共用的 QUIC [`TransportConfig`]。
 ///
-/// 把超时/keep-alive/窗口收在一处，防止客户端、服务端以后只改一边（此前的 bug
-/// 就是只给服务端设了 10s，客户端残留 quinn 默认的 ~30s）。
+/// 把超时/keep-alive/窗口收在一处，防止客户端、服务端只改一边（只给一端设超时会让
+/// 两端判定对端死亡的时机不一致：另一端残留 quinn 默认的 ~30s）。
 ///
 /// # UDP payload / PMTU（中文说明）
 ///

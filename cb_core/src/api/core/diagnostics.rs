@@ -134,24 +134,24 @@ impl Inner {
 		health
 	}
 
-	/// t17 / §4.5.6：当前 Core 实例 ID（`cb_init` 生成；变化即代表 Core 重建）。
-	// 接入方：t30 的 `get_status().instance_id`（本任务禁止改 `api/queries.rs`）。
+	/// §4.5.6：当前 Core 实例 ID（`cb_init` 生成；变化即代表 Core 重建）。
+	// 接入方：`get_status().instance_id`（本任务禁止改 `api/queries.rs`）。
 	#[allow(dead_code)]
 	#[must_use]
 	pub(crate) fn event_instance_id(&self) -> &str {
 		self.event_sink().instance_id()
 	}
 
-	/// t17 / §4.5.4：Core 事件水位（供 `get_status().event_seq` 与 `next_seq` 类查询）。
-	// 接入方：t30 的 `get_status().event_seq`。
+	/// §4.5.4：Core 事件水位（供 `get_status().event_seq` 与 `next_seq` 类查询）。
+	// 接入方：`get_status().event_seq`。
 	#[allow(dead_code)]
 	#[must_use]
 	pub(crate) fn event_seq(&self) -> u64 {
 		self.event_sink().current_seq()
 	}
 
-	/// t33 / §4.4.8：日志执行体健康快照（`get_status().health` 的日志项）。
-	// 接入方：t22 的 `health()` / t30 的 `get_status()`。
+	/// §4.4.8：日志执行体健康快照（`get_status().health` 的日志项）。
+	// 接入方：`health()` / `get_status()`。
 	#[allow(dead_code)]
 	#[must_use]
 	pub(crate) fn log_health(&self) -> crate::planes::log::LogHealth {

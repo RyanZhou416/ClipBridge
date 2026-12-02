@@ -1,21 +1,21 @@
 // cb_core/src/planes/log/host.rs
 //
 // G3b（§4.4.2）：`cb-log-writer` 日志执行体宿主 + 命令面实现。
-// t26 把 writer 线程/队列从 `logs.rs` 拆到 `logs/sink.rs`；t33 整体搬进执行体目录，
-// `logs/sink.rs` 变成 `pub use` 兼容壳（`crate::logs::LogSink` 等旧路径不变）。
+// 把 writer 线程/队列从 `logs.rs` 拆到 `logs/sink.rs`；本文件整体位于执行体目录，
+// `logs/sink.rs` 是这批句柄的稳定路径出口（`crate::logs::LogSink` 等）。
 //
-// t18 机械拆分（纯移动，零行为变更）：本文件只留宿主类型与命令面句柄；
+// 机械拆分（纯移动，零行为变更）：本文件只留宿主类型与命令面句柄；
 //   - `host/executor.rs`：`cb-log-writer` 线程主循环 + 控制命令串行执行 + 批量写事务；
 //   - `host/prune.rs`   ：运行期保留策略（按计数/定时触发）；
 //   - `host/query.rs`   ：`LogSink` 的查询/清理命令面（`impl` 块）；
 //   - `host/tests.rs`   ：执行体测试（含测试专用构造器）。
 //
 // - 队列 4096 / 单批 256 / 空闲轮询 500 ms / 丢弃率汇报 5 s / join 上限 10 s /
-//   保留策略触发（5 min 或 1 万条）全部逐字保留（t33 禁止改参数，零行为变更）。
+//   保留策略触发（5 min 或 1 万条）全部逐字保留（参数不得改，零行为变更）。
 // - 唯一入口是 [`LogCmd`]（写入/查询/清理/统计/health）；writer 线程是唯一持有
 //   `logs.db` 写路径的执行体，控制命令也在同一线程串行执行（单写者语义）。
-// - `SharedStore` 是过渡兼容垫片：FFI 侧仍直接 `core.inner.log_store().lock()`
-//   访问 9 个日志入口，t23 把它们迁到命令面后与 `Inner.log_store` 一起删除。
+// - `SharedStore` 是 FFI 日志入口共享的 `logs.db` 连接：FFI 的 9 个日志入口经
+//   `Core::with_log_store` 在受控锁内查询/写入；运行时写入仍只走 [`LogCmd`]。
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError};
@@ -53,9 +53,9 @@ const LOG_SINK_DROP_REPORT_INTERVAL: Duration = Duration::from_secs(5);
 
 /// F12：运行期日志保留策略的定时触发间隔（5 分钟）。
 ///
-/// 旧实现在 `LogStore::open` 里只清理一次；长驻进程永远不再 prune，`logs.db`
-/// 会一直涨到 `LOG_MAX_ROWS` 之上。现在由 `cb-log-writer` 线程按时间/计数
-/// 触发（见 [`PruneSchedule`]），调用方仍然只做 `try_send`。
+/// 保留策略必须由常驻 writer 线程周期执行：只在 `LogStore::open` 里清理一次的话，
+/// 长驻进程不再 prune，`logs.db` 会一路涨到 `LOG_MAX_ROWS` 之上。触发条件按时间或
+/// 已写条数（见 [`PruneSchedule`]），调用方仍然只做 `try_send`。
 const LOG_PRUNE_INTERVAL: Duration = Duration::from_mins(5);
 
 /// F12：writer 每成功提交多少条记录触发一次保留策略。
@@ -392,7 +392,7 @@ impl LogSink {
 ///
 /// 一个 `LogExecutor` = 一条专用 writer 线程 + 有界命令队列；它**唯一**持有
 /// `logs.db` 的写路径，所有访问都经 [`LogCmd`]。`LogSink` 是它可克隆的命令面句柄
-/// （api/net/session 使用的仍是 `LogSink` 这个名字，旧路径不变）。
+/// （api/net/session 都按 `LogSink` 引用它）。
 ///
 /// `Clone` 共享同一条 writer 线程（克隆只持 `LogSink` 的 `Arc`）：init 回滚
 /// （H3）需要在保留宿主所有权的同时，把「排空并 join」登记成回滚动作；

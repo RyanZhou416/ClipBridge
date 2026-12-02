@@ -31,9 +31,9 @@ pub const MAX_FRAME_SIZE: usize = 10 * 1024 * 1024; // 10MB
 
 /// 最小合法控制帧长度（`len` 只覆盖 Type + Payload）。
 ///
-/// `len == 0` 时旧实现会在空 `BytesMut` 上执行 `src[0]` / `split_off(1)` 而
-/// panic；`len == 1` 只有 Type、没有可解析的 JSON。两者都必须作为解码错误
-/// 在消费长度前缀**之前**拒绝。
+/// `len == 0` 和 `len == 1` 都必须作为解码错误在消费长度前缀**之前**拒绝：
+/// `len == 0` 会让后续 `src[0]` / `split_off(1)` 落在空 `BytesMut` 上（panic 风险），
+/// `len == 1` 只有 Type、没有可解析的 JSON。
 pub const MIN_FRAME_LEN: usize = 2;
 
 /// 数据流头部的长度前缀字节数（小端 u32）。

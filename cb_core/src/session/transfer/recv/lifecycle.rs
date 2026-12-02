@@ -1,6 +1,6 @@
 // cb_core/src/session/transfer/recv/lifecycle.rs
 //
-// t52 阶段 1（纯移动，零语义变更）：取消/失败收尾、空闲与占位符回收、错误码映射。
+// 阶段 1（纯移动，零语义变更）：取消/失败收尾、空闲与占位符回收、错误码映射。
 
 use super::*;
 use crate::api::events::CoreEvent;
@@ -213,7 +213,7 @@ impl SessionActor {
 				Some("FINALIZE_PLACEHOLDER_EXPIRED"),
 			);
 			self.receivers.remove(&id);
-			// t20 B-2：占位符被回收也要收口，避免注册表槽位/permit 永久泄漏。
+			// B-2：占位符被回收也要收口，避免注册表槽位/permit 永久泄漏。
 			let _ = self.transfer_finish(
 				&id,
 				TransferOutcome::Failed {
@@ -244,7 +244,7 @@ impl SessionActor {
 			// 取消与数据流到达可能交叉：记一小段时间，迟到的数据流会被立即拒绝。
 			self.record_cancelled_payload(req_id);
 
-			// t20 B-2：取消事件 + permit/tmp/cache 收尾统一由注册表完成（幂等）。
+			// B-2：取消事件 + permit/tmp/cache 收尾统一由注册表完成（幂等）。
 			// 未登记（理论上不会发生：Begin 已登记）退化为直接发事件。
 			if self.transfer_registry.contains(req_id) {
 				let _ = self.transfer_finish(
@@ -271,7 +271,7 @@ impl SessionActor {
 		);
 
 		let error_code = transfer_error_code(code);
-		// t20 B-2：**唯一收口**——已登记的传输由注册表发事件并释放 permit/tmp/修正
+		// B-2：**唯一收口**——已登记的传输由注册表发事件并释放 permit/tmp/修正
 		// `content_cache`（重复调用幂等）；未登记的早期拒绝没有槽位可收，仍要发一条
 		// `TRANSFER_FAILED` 让壳可见（序列化仍走 `effects.rs`，不重新手拼 JSON）。
 		let outcome = TransferOutcome::Failed {

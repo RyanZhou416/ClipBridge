@@ -28,12 +28,12 @@
 //      重复的 HelloAck 只能被拒绝（返回 `Err(已存在的值)`），不能覆盖已确认的身份；
 //   3. 状态迁移是单字节原子写，`load` 是单原子写，二者互不阻塞。
 //
-// 接线（`SessionHandle` 换字段、`net`/`data_link` 改读取点）**不在 t18 范围**：
+// 接线（`SessionHandle` 换字段、`net`/`data_link` 改读取点）**不在本模块范围**：
 // `SessionHandle` 的字段在 `cb_core/src/net/` 里被直接构造（`manager.rs` 的测试
 // helper、`data_link.rs` 的结构体更新式），改字段必须与 net owner 同波次落地。
 // 精确的"旧 → 新"接线规格见 `supervisor.rs` 的模块文档末尾。
 
-#![allow(dead_code)] // t18 只交付模块，接线由 net 波次执行；接线完成后删除本行。
+#![allow(dead_code)] // 接线由 net 侧完成；接线完成后删除本行。
 
 use super::{HandshakeStep, SessionState};
 use crate::api::PeerConnectionState;

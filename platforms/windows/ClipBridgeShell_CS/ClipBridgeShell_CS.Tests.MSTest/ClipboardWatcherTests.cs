@@ -663,8 +663,6 @@ public class ClipboardWatcherTests
         {
             return Task.FromResult(new BackupInfo());
         }
-
-        public Task<bool> ClearStatsDbAsync() => Task.FromResult(false);
     }
 
     private sealed class CapturingLoggerFactory : ILoggerFactory

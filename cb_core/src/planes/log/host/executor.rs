@@ -1,6 +1,6 @@
 // cb_core/src/planes/log/host/executor.rs
 //
-// t18 机械拆分：从 `planes/log/host.rs` 原样搬出的 `cb-log-writer` 执行体循环（纯移动，零行为变更）。
+// 机械拆分：从 `planes/log/host.rs` 原样搬出的 `cb-log-writer` 执行体循环（纯移动，零行为变更）。
 // 命令面（[`LogSink`]）只负责入队；批量写事务、控制命令串行执行与丢弃率汇报都在本文件。
 
 use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
@@ -235,7 +235,7 @@ fn handle_command(
 	}
 }
 
-/// 取 `logs.db` 连接（与 FFI 过渡垫片共享同一把锁；锁中毒不影响继续写）。
+/// 取 `logs.db` 连接（与 FFI 日志入口经 `Core::with_log_store` 共享同一把锁；锁中毒不影响继续写）。
 fn lock_store(store: &SharedStore) -> std::sync::MutexGuard<'_, LogStore> {
 	store
 		.lock()

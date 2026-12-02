@@ -1,6 +1,6 @@
 // cb_core/src/store/mod.rs
 //
-// t16 机械拆分：本模块由 `store.rs` 按 §4.3.1 **纯移动**而来（零行为变更）。
+// 机械拆分：本模块由 `store.rs` 按 §4.3.1 **纯移动**而来（零行为变更）。
 // 这里只放 Store 结构、共享 DTO/上限常量、共享只读查询自由函数与 re-export；
 // schema/items/history/cache/peers/reader/wal/gc 各管一域，测试就近放在各自文件里。
 

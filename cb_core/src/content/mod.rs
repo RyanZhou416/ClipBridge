@@ -1,6 +1,6 @@
 // cb_core/src/content/mod.rs
 //
-// t25（G2）：CAS 能力层从 `cas.rs` 搬入本目录（§4.3.1）。**能力，不是执行体**：
+// CAS 能力层从 `cas.rs` 搬入本目录（§4.3.1）。**能力，不是执行体**：
 // 不建专属线程；并发仍靠调用方的 `Semaphore` + 按 sha 键序列化（`commit_tmp_file*`）。
 // 子模块：blob（路径/原子写）、fsync（策略/后台队列）、sweep（清扫/空间）、safety（唯一安全入口）。
 
@@ -52,7 +52,7 @@ pub struct Cas {
 	cache_dir: PathBuf,
 	blobs_dir: PathBuf,
 	tmp_dir: PathBuf,
-	/// 接收路径采用的 fsync 策略（`Core::init` 解析一次后注入）。
+	/// 接收路径采用的 fsync 策略（`Core::try_init` 解析一次后注入）。
 	fsync_policy: FsyncPolicy,
 	/// 可注入的同步实现：生产为真实 fsync，测试为计数器。
 	syncer: Arc<dyn FileSyncer>,
@@ -63,13 +63,13 @@ pub struct Cas {
 impl Cas {
 	/// 默认构造：`large-only` 策略 + 真实 fsync。
 	///
-	/// 生产路径（`Core::init`）使用 [`Cas::new_with_policy`]，把从环境变量解析出的
+	/// 生产路径（`Core::try_init`）使用 [`Cas::new_with_policy`]，把从环境变量解析出的
 	/// 策略显式注入；测试/会话夹具使用本函数即可保持默认行为。
 	pub fn new(cache_dir: impl AsRef<Path>) -> anyhow::Result<Self> {
 		Self::new_with_policy(cache_dir, FsyncPolicy::default())
 	}
 
-	/// 用指定 fsync 策略构造（`CB_FSYNC_POLICY` 在 `Core::init` 只解析一次）。
+	/// 用指定 fsync 策略构造（`CB_FSYNC_POLICY` 在 `Core::try_init` 只解析一次）。
 	pub fn new_with_policy(
 		cache_dir: impl AsRef<Path>,
 		policy: FsyncPolicy,

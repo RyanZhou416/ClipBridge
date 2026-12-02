@@ -99,7 +99,8 @@ static REGISTRATION_CACHE: OnceLock<Mutex<Option<RegistrationCacheEntry>>> = Onc
 fn registration_cache_key(password: &str) -> String {
 	let mut hasher = Sha512::new();
 	hasher.update(password.as_bytes());
-	hex::encode(&hasher.finalize()[..16])
+	// hex 编码唯一入口（`util/hash.rs`；`arch.rs::g10c_hex_only_in_util_hash` 守着）。
+	crate::util::hash::hex_lower(&hasher.finalize()[..16])
 }
 
 /// 取得本机账户密码对应的 `(ServerSetup, ServerRegistration)`。

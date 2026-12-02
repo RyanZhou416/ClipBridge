@@ -41,7 +41,7 @@ impl SessionActor {
 				Some(&format!("握手已完成，会话在线: 远程设备ID={did}")),
 			);
 			// 日志只入队（非阻塞），随后触发回调，不存在持锁重入问题
-			// C-1（t38）：只构造类型化事件；信封/序号由事件泵补。
+			// C-1：只构造类型化事件；信封/序号由事件泵补。
 			crate::session::events::emit(
 				&self.sink,
 				&CoreEvent::PeerOnline {

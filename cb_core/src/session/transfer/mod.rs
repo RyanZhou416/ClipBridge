@@ -1,19 +1,19 @@
 // cb_core/src/session/transfer/mod.rs
 //
-// t20 阶段 A（纯移动 + 标识符改名，零语义变更）：t18 整块搬来的 C1 传输执行体按
+// 阶段 A（纯移动 + 标识符改名，零语义变更）：C1 传输执行体按
 // §4.3.1 / §4.4.10 细分为：
 //   - `plan.rs`  区间规划、流级自适应（`StreamAdapt`，与连接级 `ConnBackoff` 严格区分）、路由判定；
 //   - `recv.rs`  入站：ContentBegin 准入、payload 接收/校验、finalize；
 //   - `send.rs`  出站：ContentGet 准入、区间发送、取消；
-//   - `state.rs` / `registry.rs` 传输状态机与 `finish_transfer` 唯一出口（t20 前已交付）；
+//   - `state.rs` / `registry.rs` 传输状态机与 `finish_transfer` 唯一出口；
 //   - 本文件只留共享常量/守卫与两个测试模块，并 re-export 三个子模块的项。
 //
 // 子模块统一 `use super::*;`（拿到本文件再导出的项：常量、守卫、`pub(crate) use` 的跨文件项）；
 // 需要共享 use 表时各自显式写 `use crate::session::imports::*;`。
-// t43：子模块不再无条件复制那行 glob —— 没有实际使用时 clippy 会报 `unused_imports`
+// 子模块不再无条件复制那行 glob —— 没有实际使用时 clippy 会报 `unused_imports`
 // （`-D warnings` 下即失败），所以按需引入。
 //
-// t52 阶段 2（纯移动，零语义变更）：两个测试模块搬到 `transfer/tests/` 子目录（`mod tests`），
+// 阶段 2（纯移动，零语义变更）：两个测试模块搬到 `transfer/tests/` 子目录（`mod tests`），
 // 本文件只留共享常量 / RAII 守卫与子模块再导出。
 
 use super::imports::*;
@@ -81,7 +81,7 @@ pub(crate) struct TaskAbortGuard(tokio::task::AbortHandle);
 impl TaskAbortGuard {
 	/// 包住一条 payload accept loop 的 abort 句柄，`Drop` 时自动中止该任务。
 	///
-	/// 用构造函数而不是公开元组字段（t18 收口，§4.4.10）：`TaskAbortGuard` 只在
+	/// 用构造函数而不是公开元组字段（§4.4.10）：`TaskAbortGuard` 只在
 	/// `actor.rs` 的主循环里构造一次，字段没必要对兄弟模块可见 —— 拆分前它和
 	/// `run_actor` 同处一文件，`TaskAbortGuard(..)` 的元组构造从来不是公开面。
 	pub(crate) fn new(handle: tokio::task::AbortHandle) -> Self {

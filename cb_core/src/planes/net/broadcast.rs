@@ -1,8 +1,8 @@
 // cb_core/src/planes/net/broadcast.rs
 //
-// t34（G4b）：从 `cb_core/src/net/` 整体迁入 `planes::net`（纯移动，零行为变更）。
+// 从 `cb_core/src/net/` 整体迁入 `planes::net`（纯移动，零行为变更）。
 //
-// t27（G4a）机械拆分：广播路径的非阻塞投递与元数据 / 删除广播。
+// 机械拆分：广播路径的非阻塞投递与元数据 / 删除广播。
 
 use tokio::sync::mpsc;
 
@@ -96,8 +96,8 @@ pub(super) fn try_send_meta_to_session(
 
 /// 发一条 `BACKPRESSURE`（§4.4.5 / §4.5.6）。
 ///
-/// 序列化的是类型化 `CoreEvent`（不是手拼 JSON）；过渡期由 `EventSinkProxy`
-/// 补齐 `instance_id/seq/ts_ms` 信封（与 `session/transfer/effects.rs` 同一做法）。
+/// 序列化的是类型化 `CoreEvent`（不是手拼 JSON）；`instance_id`/`seq`/`ts_ms` 信封由
+/// `EventSinkProxy` 补齐（与 `session/transfer/effects.rs` 同一做法）。
 fn emit_backpressure(sink: &Arc<dyn CoreEventSink>, device_id: &str, target: &str) {
 	let event = CoreEvent::Backpressure {
 		target: target.to_string(),

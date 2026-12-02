@@ -1,6 +1,6 @@
 // cb_core/src/store/history.rs
 //
-// t16 机械拆分：本文件内容从 store.rs 按 §4.3.1 **原样搬来**（纯移动，零行为变更）。
+// 机械拆分：本文件内容从 store.rs 按 §4.3.1 **原样搬来**（纯移动，零行为变更）。
 // 归属：历史查询与软删除。
 
 use super::*;
@@ -80,23 +80,23 @@ impl Store {
 		self.insert_meta_and_history_inner(account_uid, meta, now_ms, None)
 	}
 
-	/// 落库 + **同事务**结算 `content_cache` 行（一次 store 往返，原来要两次）。
+	/// 落库 + **同事务**结算 `content_cache` 行：`apply·db` 只付一次 store 往返。
 	///
-	/// 性能动机（t4，分阶段探针）：本地 ingest 的 `apply·db` ≈ 950µs，正好是两次
+	/// 性能动机（分阶段探针）：本地 ingest 的 `apply·db` ≈ 950µs，正好等于两次
 	/// `run_write` 往返（每次 ~470µs）；把「落库」与「cache 结算」并进同一个事务
-	/// 只付一次往返。
+	/// 就只付一次往返。
 	///
 	/// `blob_existed_before`：调用方**不持 store 连接**先做完 CAS 后，告诉库这次
 	/// ingest 之前 blob 是否就已经在盘上（CAS 命中）。它只影响 cache 行的结算方式，
-	/// 与落库内容无关，且完全复刻合并前的判定表（`present` 为合并前读到的旧值）：
-	/// - 命中且该行原本 `present=1` → 只 touch LRU（等价 [`Store::touch_cache`]，
+	/// 与落库内容无关；判定表只有两种形态（`present` 取调用方读到的 ingest 前值）：
+	/// - 命中且该行 `present=1` → 只 touch LRU（等价 [`Store::touch_cache`]，
 	///   **不动** `durable`，让接收路径遗留的“待后台 sync_data”标记继续生效）；
 	/// - 其他情况 → `present=1, durable=1, last_access=now`（等价
 	///   [`Store::mark_cache_present`]，本地 ingest 的既有语义）。
 	///
-	/// 与 [`Self::insert_meta_and_history`] 的唯一差别是最后那步结算被搬进了**同一个
-	/// 事务**：任一语句失败 → 整段回滚。比合并前更严格（原来 insert 事务已提交、
-	/// 结算失败会留下 `present=0` 的半成品行，靠启动对账修复）。
+	/// 与 [`Self::insert_meta_and_history`] 的唯一差别是最后那步结算在**同一个
+	/// 事务**里：任一语句失败 → 整段回滚，不会留下 `present=0` 的半成品行
+	/// （那种行只能靠启动对账修复）。
 	///
 	/// # Errors
 	/// 事务创建 / JSON 序列化 / 任一 SQL 失败均返回错误（整段回滚，不留半成品）。
@@ -187,7 +187,7 @@ impl Store {
 			.optional()?
 			.unwrap_or(0);
 
-		// t4：合并进来的那次「第二次往返」——cache 结算与落库同事务。
+		// 合并进来的那次「第二次往返」——cache 结算与落库同事务。
 		// 判定表见 [`Self::insert_meta_and_history_with_cache`] 的文档（与合并前一致）。
 		if let Some(blob_existed_before) = settle_cache {
 			if blob_existed_before && present_i != 0 {
@@ -393,7 +393,7 @@ mod tests {
 			.expect("content_cache row must exist")
 	}
 
-	/// t4：合并版在**同一个事务**里结算 cache 行。新 blob（CAS 刚写成功）→
+	/// 合并版在**同一个事务**里结算 cache 行。新 blob（CAS 刚写成功）→
 	/// `present=1` + `durable=1`（等价合并前的 `mark_cache_present`）。
 	#[test]
 	fn merged_insert_marks_cache_present_when_blob_is_new() {

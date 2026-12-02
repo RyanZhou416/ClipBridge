@@ -5,19 +5,19 @@
 // `registry.rs` 只认 `TransferEffects::{emit, remove_tmp, set_cache_present}` 三个副作用，
 // 因此它的 12 个单测可以用 `RecordingEffects` 伪造副作用；本文件是 session 层的唯一实现：
 //
-// - `emit`             → 旧 `CoreEventSink`（过渡期经 `EventSinkProxy` 补信封，见 t17）。
-//                        序列化的是 `CoreEvent` 本身（`type` + 扁平字段），不是手写 JSON。
+// - `emit`             → `CoreEventSink`（JSON 回调面）：序列化 `CoreEvent` 后交给
+//                        `EventSinkProxy` 补信封，不手写 JSON。
 // - `remove_tmp`       → 直接删 tmp 文件（成功路径已 rename 走，剩下的都是半成品）。
 // - `set_cache_present` → `StoreHandle::mark_cache_present/missing`（`content_cache` 修正）。
 //
-// **阻塞边界（t36，t2 复核）**：`StoreHandle` 的阻塞 API（`run_write` /
+// **阻塞边界**：`StoreHandle` 的阻塞 API（`run_write` /
 // `try_call_blocking`）内部走有界阻塞投递，并带 `debug_assert_blocking_context`
 // （要求当前不在 async 上下文）。`finish_transfer` 可能被 actor 的 async 分支调用，
 // 所以这里只在拿得到 tokio runtime 时把修正交给 `spawn_blocking`
 // （fire-and-forget：收尾修正不允许阻塞事件与状态机）；没有 runtime（纯同步测试）
 // 时直接调用。
 //
-// **为什么这里不换成 `run_write_async`**（t2 决策）：`set_cache_present` 是
+// **为什么这里不换成 `run_write_async`**：`set_cache_present` 是
 // **同步 trait 方法**，调用链是 6 条结束路径 → 同步收口 `finish_transfer` →
 // 公开同步钩子 `Core::__test_transfer_finish`。要在这里 `.await` 就得把
 // `TransferEffects` + `finish_transfer` + 钩子整条链改成 async，而同步钩子没有
@@ -49,8 +49,9 @@ impl SessionTransferEffects {
 
 impl TransferEffects for SessionTransferEffects {
 	fn emit(&self, event: CoreEvent) {
-		// 过渡期：旧 sink 只接受 JSON 字符串；`EventSinkProxy`（t17）负责补 `instance_id/seq/
-		// ts_ms/type/payload` 信封。这里序列化 `CoreEvent` 即可，禁止再手拼 JSON。
+		// `CoreEventSink` 只接受 JSON 字符串；这里序列化类型化 `CoreEvent` 即可，
+		// 信封的 `instance_id`/`seq`/`ts_ms` 与 payload 归一由 `EventSinkProxy` 负责，
+		// 禁止再手拼 JSON。
 		match serde_json::to_string(&event) {
 			Ok(json) => self.sink.emit(json),
 			Err(error) => eprintln!("[transfer] failed to serialize transport event: {error}"),

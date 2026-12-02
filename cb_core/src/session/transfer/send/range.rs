@@ -1,6 +1,6 @@
 // cb_core/src/session/transfer/send/range.rs
 //
-// t52 阶段 3（纯移动，零语义变更）：单区间数据流发送与失败字节回滚。
+// 阶段 3（纯移动，零语义变更）：单区间数据流发送与失败字节回滚。
 
 use super::*;
 

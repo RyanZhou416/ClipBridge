@@ -1,13 +1,13 @@
 // cb_core/src/content/fsync.rs
 //
-// t25（G2）：内容从 `cas.rs` **原样搬来**（纯移动，零行为变更）。
+// 内容从 `cas.rs` **原样搬来**（纯移动，零行为变更）。
 // 归属：fsync 策略/决策、可注入同步实现、后台 durability 队列。
 
 use super::*;
 
 /// 环境变量：选择接收路径的 fsync 策略（`always` | `large-only` | `never`）。
 ///
-/// 只在 `Core::init` 读取一次，之后由 [`Cas`] 持有；接收路径（`session::actor`）
+/// 只在 `Core::try_init` 读取一次，之后由 [`Cas`] 持有；接收路径（`session::actor`）
 /// 通过 [`Cas::fsync_policy`] 读取，绝不在每次传输时重新解析环境变量。
 pub const FSYNC_POLICY_ENV: &str = "CB_FSYNC_POLICY";
 
@@ -71,7 +71,7 @@ impl FsyncPolicy {
 	/// 解析 `CB_FSYNC_POLICY` 的取值。
 	///
 	/// `None` / 空串按默认值（`large-only`）处理；大小写与首尾空白会被归一化。
-	/// 非法值返回 `Err(原始值)`，由调用方（`Core::init`）记录警告后回退默认值。
+	/// 非法值返回 `Err(原始值)`，由调用方（`Core::try_init`）记录警告后回退默认值。
 	pub fn parse(raw: Option<&str>) -> Result<Self, String> {
 		match raw.map(str::trim) {
 			None | Some("") => Ok(Self::default()),
@@ -284,7 +284,7 @@ mod tests {
 			FsyncPolicy::Never
 		);
 
-		// 非法值必须报错，由 Core::init 记录警告后回退默认（不是 panic）。
+		// 非法值必须报错，由 Core::try_init 记录警告后回退默认（不是 panic）。
 		for bad in ["sometimes", "large", "0", "true", "-"] {
 			assert!(
 				FsyncPolicy::parse(Some(bad)).is_err(),

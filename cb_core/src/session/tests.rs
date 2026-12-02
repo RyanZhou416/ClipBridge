@@ -90,7 +90,7 @@ struct TestContext {
 	sink: Arc<TestSink>,
 	transport: Arc<Transport>, // 保持引用防止 drop
 	store: crate::planes::store::StoreHandle,
-	/// t19：`cb-store` 执行体宿主必须活到测试结束——它是 channel 的最后一份
+	/// `cb-store` 执行体宿主必须活到测试结束——它是 channel 的最后一份
 	/// 发送端，提前 drop 会让执行体线程退出、后续命令一律 `Closed`。
 	_store_host: crate::planes::store::StoreHost,
 	cas: Cas,
@@ -399,8 +399,8 @@ async fn test_tofu_reject_changed_fingerprint() {
 /// 永不 ready 的 Sink：`send()`（= `feed` + `flush`）永远不完成。
 ///
 /// 模拟"对端不读控制流"：quinn 的 `SendStream::poll_write` 在发送窗口/流控用尽后
-/// 一直返回 `Pending`，`FramedWrite::send` 因此永久挂起 —— 旧实现正是这样把
-/// `select!` 的分支体卡死，64 个入站控制槽位逐个作废。
+/// 一直返回 `Pending`，`FramedWrite::send` 因此永久挂起 —— 主循环若在分支体里
+/// 直接 await 它，`select!` 就会被卡死，64 个入站控制槽位逐个作废。
 struct NeverReadySink;
 
 impl futures::Sink<CBFrame> for NeverReadySink {

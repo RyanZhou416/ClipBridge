@@ -329,7 +329,5 @@ public sealed class HistoryPaginationTests
 
         public Task<BackupInfo> ExportBackupAsync(string destDir, bool includeContent)
             => Task.FromResult(new BackupInfo());
-
-        public Task<bool> ClearStatsDbAsync() => Task.FromResult(true);
     }
 }

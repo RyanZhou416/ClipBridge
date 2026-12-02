@@ -1,6 +1,6 @@
 // cb_core/src/planes/store/port.rs
 //
-// t1（§4.4.2 背压）：`cb-store` 命令面的**投递策略**与**调用方 deadline**。
+// `cb-store` 命令面的**投递策略**与**调用方 deadline**。
 //
 // 为什么单独一个文件：`mod.rs` 是“执行体 + 命令面”（谁执行、执行什么），本文件是
 // “投递语义”（用哪个 tokio API、等多久、满了怎么办）。分开后 `mod.rs` 仍在 G9 的
@@ -270,7 +270,7 @@ fn reply_dropped() -> StoreError {
 	StoreError::Internal("reply dropped (panic)".to_string())
 }
 
-/// 阻塞命令面的调用守卫（§4.4.4，t36；判据由 t23 修正）。
+/// 阻塞命令面的调用守卫（§4.4.4；判据见 `debug_assert_blocking_context`）。
 ///
 /// 只允许在 `spawn_blocking` 或非 async 线程调用；见 `mod.rs` 模块文档的
 /// “阻塞调用契约”。
@@ -281,7 +281,7 @@ fn reply_dropped() -> StoreError {
 /// async task 的任务上下文”返回 `Some`；`spawn_blocking`/普通线程/FFI 线程
 /// 均为 `None`。
 pub(super) fn debug_assert_blocking_context(method: &str) {
-	// **判据修正（t23）**：tokio 的阻塞池任务同样有 task id
+	// **判据修正**：tokio 的阻塞池任务同样有 task id
 	// （`core::Task::run` 会 `context::set_current_task_id`），所以
 	// `try_id().is_some()` 无法区分 “async task” 与 “spawn_blocking”，
 	// 自动守卫会在全部合法阻塞路径上误报（实测 20+ 用例）。

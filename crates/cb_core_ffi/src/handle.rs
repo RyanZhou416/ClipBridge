@@ -238,7 +238,7 @@ impl CoreEventSink for FfiSink {
 			return;
 		};
 		// 先计数再回调：`event_seq` 表达“边界已发出的事件条数”，与 §4.5.6 的
-		// `seq` 口径一致（目标态由事件泵直接给出，见 t17）。
+		// `seq` 口径一致（由事件泵直接给出）。
 		self.event_seq.fetch_add(1, Ordering::AcqRel);
 		(self.cb)(cstr.as_ptr(), self.user);
 		// cstr 释放后指针失效；壳侧必须在回调里拷贝

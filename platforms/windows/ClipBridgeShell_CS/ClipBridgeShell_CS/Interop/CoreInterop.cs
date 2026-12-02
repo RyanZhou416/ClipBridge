@@ -113,11 +113,6 @@ internal static class CoreInterop
     // 2. 剪贴板采集 (Ingest)
     // ==========================================================
 
-    // CB_API const char* cb_plan_local_ingest(cb_handle h, const char* snapshot_json);
-    // 废弃保留（4.8.7）：语义为空操作，外壳不再调用。
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern IntPtr cb_plan_local_ingest(ulong h, [MarshalAs(UnmanagedType.LPUTF8Str)] string snapshot_json);
-
     // CB_API const char* cb_ingest_local_copy(cb_handle h, const char* snapshot_json);
     // 命令：立即返回 {"ok":true,"data":{"request_id":"uuid"}}；结果走事件。
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
@@ -275,10 +270,6 @@ internal static class CoreInterop
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
     internal static extern IntPtr cb_clear_logs_db(ulong h);
-
-    // 废弃保留（4.8.7）：stats.db 子系统已删除，符号仍在，语义为空操作。
-    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern IntPtr cb_clear_stats_db(ulong h);
 
     // CB_API const char* cb_export_backup(cb_handle h, const char* request_json);
     // 单向导出备份；request_json: {"dest_dir":"...","include_content":false}

@@ -1,6 +1,6 @@
 // cb_core/src/session/transfer/recv/inbox.rs
 //
-// t52 阶段 1（纯移动，零语义变更）：writer 投递队列（`ReceiverInbox`）、writer 侧消息与
+// 阶段 1（纯移动，零语义变更）：writer 投递队列（`ReceiverInbox`）、writer 侧消息与
 // 独立最终化任务（`finalize_receiver`）。actor 主循环绝不在这些 `.await` 上阻塞。
 
 use super::*;

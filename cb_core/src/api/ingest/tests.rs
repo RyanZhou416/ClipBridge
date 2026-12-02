@@ -1,6 +1,6 @@
 // cb_core/src/api/ingest/tests.rs
 //
-// t2（ingest 性能）：ingest 管线的**分阶段计时**测量（`#[ignore]`，显式跑才执行）。
+// ingest 管线的**分阶段计时**测量（`#[ignore]`，显式跑才执行）。
 //
 // 为什么不写进 `cb_core/tests/perf_probe.rs`：那是独立 crate，只能看到 `pub` 项，
 // 为让它看得见就得把计时入口推上公开面（第 8 个 `#[doc(hidden)]`）——而
@@ -12,13 +12,14 @@
 // ```
 //
 // ============================================================================
-// 测量方法学（t6：踩过的坑，别再踩）
+// 测量方法学
 // ============================================================================
 //
 // 1) **「改前 N 轮 / 改后 N 轮」在这台机器上会骗人。**
 //    会话中期机器负载会漂移 ~±8%（同一份代码，隔一段时间能测出 2.00ms 与
-//    2.45ms 的 total p50）。t4 第一次按常规测法对照，得到的是「`apply·db` 降了
-//    31% 但 total 净收益 0」的**误导结论**——差一点把一个真实的优化判成无效改回去。
+//    2.45ms 的 total p50）。按常规「改前跑一轮、改后跑一轮」对照，会得到
+//    「`apply·db` 降了 31% 但 total 净收益 0」这类**误导结论**——足以把一个
+//    真实的优化判成无效并改回去。
 //
 // 2) **正确做法：存两份 release 二进制 + 同会话交错跑。**
 //    - `cargo test --release --lib` 会产出 `target/release/deps/cb_core-*.exe`
@@ -28,13 +29,13 @@
 //      每个字段取「轮间中位数」；
 //    - 本次留证：`target/t4_ab/ab_{before,after}_{1..4}.log`
 //      （before.exe sha256 47A69827… / after.exe 3E9E182D…）。
-//    交错对照下 t4 的结论是每轮 after 的 `apply·db` 与 `total` 都低于同轮 before，
-//    这才把「改动效果」与「机器漂移」分开。
+//    交错对照下，每轮 after 的 `apply·db` 与 `total` 都低于同轮 before，这才把
+//    「改动效果」与「机器漂移」分开。
 //
 // 3) **判据优先用 p50，mean 只作参考。**
 //    偶发的 ~20ms 进程级停顿会把 mean 拉偏；对照测量里见过 60ms / 190ms 的单次
 //    离群值（独立复核时还见过 217ms）——它们只值一行 `max`，不该左右结论。
-//    尾部归因见 t2 的结论：它落在当时占墙钟比例最大的那一段，不是某条慢路径。
+//    尾部归因只看逐阶段分解：它落在当时占墙钟比例最大的那一段，不是某条慢路径。
 //    为了看得清尾巴，探针每次都打印「最慢样本的逐阶段分解」「尾部样本落在哪一段」
 //    和尾部样本在本次测量里的**时间位置**（后者用来分辨“偶发调度噪声”与
 //    “周期性维护，如每秒一次的 WAL checkpoint”）。
@@ -43,7 +44,7 @@
 // 观察记录（**后续参考，未实施**）：`apply·cas` 是现在的大头
 // ============================================================================
 //
-// t4 之后 `apply·cas` ≈ 68% 的 `apply`（120 B p50 ≈ 1054µs）。成本不在字节 IO
+// `apply·cas` ≈ 68% 的 `apply`（120 B p50 ≈ 1054µs）。成本不在字节 IO
 // （120 B 的写入量可忽略），而在 Windows 的文件元操作链：
 // `exists → 写 tmp → exists → rename`（外加一次写后的 `blob_exists` 复核）。
 // 三个候选省法及各自代价，**均已裁决，不要重新提议**：
@@ -94,7 +95,7 @@ fn make_core(root: &std::path::Path) -> Core {
 		},
 		disable_network: true,
 	};
-	Core::init(cfg, Arc::new(NoopSink))
+	Core::try_init(cfg, Arc::new(NoopSink)).expect("probe Core must initialize")
 }
 
 /// 单阶段统计（微秒）。
@@ -328,7 +329,7 @@ fn text_of(len: usize, tag: &str, i: usize) -> String {
 	out
 }
 
-/// t2 主探针：对 120 B 与 64 KiB 各采 N 次，打印分阶段 p50/p95/p99 与尾部归因。
+/// 主探针：对 120 B 与 64 KiB 各采 N 次，打印分阶段 p50/p95/p99 与尾部归因。
 #[test]
 #[ignore = "性能探针：cargo test -p cb_core --release --lib ingest_phase -- --ignored --nocapture"]
 fn ingest_phase_profile_120b_and_64k() {

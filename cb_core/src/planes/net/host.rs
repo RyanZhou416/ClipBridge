@@ -1,9 +1,9 @@
 // cb_core/src/planes/net/host.rs
 //
-// t34（G4b）：NetManager 执行体宿主 —— 唯一拥有 QUIC endpoints 与 mDNS。
+// NetManager 执行体宿主 —— 唯一拥有 QUIC endpoints 与 mDNS。
 // 从 `cb_core/src/net/manager.rs` 整体迁入（纯移动，零行为变更），新增 health 快照。
 //
-// t23（§4.4.8）：`spawn` 额外返回 [`NetReady`] 就绪信号 —— Transport/mDNS
+// `spawn` 额外返回 [`NetReady`] 就绪信号 —— Transport/mDNS
 // 初始化在 `cb-net-manager` 线程里完成，Core 必须能在有界时间内知道结果，
 // 才能按“网络失败只降级不崩”进入 `Degraded`。
 
@@ -55,8 +55,8 @@ use crate::transport::Transport;
 /// 网络执行体健康快照（§4.4.8）。
 ///
 /// 纯内存快照：读时不阻塞、无副作用；`alive=false` 表示宿主线程已退出。
-/// 目前未接线：调用方 = t23 的 `get_status().health`。
-#[allow(dead_code)] // 调用方：t23 status().health
+/// 目前未接线：调用方 = 的 `get_status().health`。
+#[allow(dead_code)] // 调用方：status().health
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct NetHealth {
 	pub alive: bool,
@@ -125,11 +125,10 @@ impl NetManager {
 			.spawn(move || {
 				// 1. 创建专用的 Runtime
 				//
-				// P1 审计：旧实现是 new_current_thread()，accept 循环、mDNS 发现、
-				// 全部会话 actor、接收器与上传器都挤在同一个 OS 线程上，任何一个
+				// 必须是多线程运行时：`new_current_thread()` 会把 accept 循环、mDNS
+				// 发现、全部会话 actor、接收器与上传器挤在同一个 OS 线程上，任何一个
 				// 对等设备的同步阻塞都会让所有对等设备一起卡住（超过 6 s 心跳
-				// 超时即全体掉线）。这里改为多线程运行时，让不同会话的任务真正
-				// 并行推进。
+				// 超时即全体掉线）。多线程运行时让不同会话的任务真正并行推进。
 				//
 				// worker_threads 取值：min(available_parallelism, 8)，且不低于 2；
 				// 取不到并行度时回退 2。
@@ -279,7 +278,7 @@ impl NetManager {
 										max
 									};
 
-									// t19：只读池由命令面句柄派生（全进程只有一份）。
+									// 只读池由命令面句柄派生（全进程只有一份）。
 									let store_reader = store.reader();
 									// 主循环退出后 `log_sink` 已被移进 manager：单独留一份
 									// 用来记录执行体退出（fail-fast 的可见信号）。
@@ -311,7 +310,7 @@ impl NetManager {
 										local_data_ports,
 										next_data_port_rotation: 0,
 									};
-									// t23：就绪信号必须在进入主循环前发出（此时
+									// 就绪信号必须在进入主循环前发出（此时
 									// Transport 已绑定、mDNS 已注册、数据端点已拉起）。
 									let _ = ready_tx.send(Ok(()));
 									// 4. 运行主循环
@@ -340,7 +339,7 @@ impl NetManager {
 										Some(&format!("mDNS 发现服务启动失败: {e}")),
 										Some(&e.to_string()),
 									);
-									// t23：mDNS 失败 = 网络降级（不崩）；Core 侧据此进入 Degraded。
+									// mDNS 失败 = 网络降级（不崩）；Core 侧据此进入 Degraded。
 									let _ = ready_tx
 										.send(Err(format!("mDNS discovery failed to start: {e}")));
 								}
@@ -353,7 +352,7 @@ impl NetManager {
 								Some(&format!("传输层初始化失败: {e}")),
 								Some(&e.to_string()),
 							);
-							// t23：网络不可用 = 降级（不崩）；Core 侧进入 Degraded。
+							// 网络不可用 = 降级（不崩）；Core 侧进入 Degraded。
 							let _ = ready_tx.send(Err(format!("transport init failed: {e}")));
 						}
 					}
@@ -381,8 +380,8 @@ impl NetManager {
 
 	/// 执行体健康快照（§4.4.8）：只读当前内存状态，不触达 store/CAS。
 	///
-	/// 目前未接线：调用方 = t23 的 `get_status().health`。
-	#[allow(dead_code)] // 调用方：t23 status().health
+	/// 目前未接线：调用方 = 的 `get_status().health`。
+	#[allow(dead_code)] // 调用方：status().health
 	pub(crate) fn health(&self) -> NetHealth {
 		NetHealth {
 			alive: true,
@@ -453,7 +452,7 @@ mod accept_loop_tests {
 	//!
 	//! 用**注入的假 accept**（`FnMut() -> Future<Output = Option<T>>`）复现 quinn
 	//! 的 `driver_lost` 语义：第一次 `accept()` 就返回 `None` 并置“端点已死”标志，
-	//! 此后每次都立刻 `None`。旧实现会在这里 100% CPU 空转 / busy-loop。
+	//! 此后每次都立刻 `None`。循环必须在这里退出——否则就是 100% CPU 空转。
 
 	use super::drive_accept_loop;
 	use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -484,7 +483,7 @@ mod accept_loop_tests {
 		};
 		tokio::time::timeout(TEST_TIMEOUT, loop_fut)
 			.await
-			.expect("端点死亡后 accept 循环必须退出（旧实现在 None 上空转）");
+			.expect("端点死亡后 accept 循环必须退出（不得在 None 上忙等）");
 		assert_eq!(
 			calls.load(Ordering::Acquire),
 			1,
@@ -530,7 +529,7 @@ mod accept_loop_tests {
 	/// N3：accept 由独立任务驱动后，主循环 `select!` 的**其他分支先就绪**不会
 	/// 吞掉已经接到的连接 —— 它留在有界 channel 里，后面的轮次仍能取到。
 	///
-	/// 旧实现把 `transport.accept()`（内部 await 完整握手）直接放进 `select!`：
+	/// 因此 `transport.accept()`（内部 await 完整握手）不能直接放进 `select!`：
 	/// 只要别处先就绪，这个 future 就被丢弃，已经拿到的 `Incoming` 一起没了。
 	#[tokio::test]
 	async fn accepted_connection_survives_select_picking_another_branch_first() {

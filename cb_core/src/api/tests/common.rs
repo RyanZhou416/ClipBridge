@@ -44,7 +44,7 @@ pub fn mk_core(sub: &str, gc_history_max_items: i64, gc_cas_max_bytes: i64) -> (
 	};
 
 	let sink: Arc<dyn CoreEventSink> = Arc::new(PrintSink);
-	let core = Core::init(cfg, sink);
+	let core = Core::try_init(cfg, sink).expect("Core must initialize");
 
 	(core, dirs)
 }

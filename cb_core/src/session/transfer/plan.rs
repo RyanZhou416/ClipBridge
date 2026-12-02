@@ -1,6 +1,6 @@
 // cb_core/src/session/transfer/plan.rs
 //
-// t20 阶段 A（纯移动 + 标识符改名，零语义变更）：区间规划、流级自适应与路由判定。
+// 阶段 A（纯移动 + 标识符改名，零语义变更）：区间规划、流级自适应与路由判定。
 // 流级自适应统一以 `StreamAdapt*` 命名（§4.3.5），与连接级 `ConnBackoff` / `DialPolicy` 的
 // “backoff” 彻底分开：本文件不出现连接退避语义。
 
@@ -145,10 +145,10 @@ pub(crate) const STREAM_ADAPT_MAX_INTERVAL: Duration = Duration::from_secs(2);
 /// 整个传输失败（用非致命的 `ContentCancel` 通知对端）。
 pub(crate) const MAX_RANGE_STREAM_RETRIES: u8 = 3;
 
-/// 数据块发送超时的步进粒度：旧版 64 KiB 分块时代固定使用 500ms。
+/// 数据块发送超时的步进粒度：每个步进给 500ms 预算（见 [`chunk_send_timeout`]）。
 pub(crate) const CHUNK_SEND_TIMEOUT_STEP_MS: u64 = 500;
 
-/// 每个 [`CHUNK_SEND_TIMEOUT_STEP_MS`] 预算覆盖的分块字节数（即旧分块大小 64 KiB）。
+/// 每个 [`CHUNK_SEND_TIMEOUT_STEP_MS`] 预算覆盖的分块字节数（超时预算的 64 KiB 粒度）。
 pub(crate) const CHUNK_SEND_TIMEOUT_STEP_BYTES: usize = 64 * 1024;
 
 /// 数据块发送超时的硬上限（4s）。
@@ -162,10 +162,9 @@ pub(crate) const CHUNK_SEND_TIMEOUT_CAP: Duration = Duration::from_secs(4);
 ///
 /// 公式：`max(500ms, 500ms × ceil(chunk_len / 64 KiB))`，即"每 64 KiB（不足按
 /// 64 KiB 计）给 500ms 预算，至少给 500ms"。含义：
-/// - 64 KiB → 500ms，与旧版行为完全一致；
-/// - 256 KiB（[`UPLOAD_CHUNK_BYTES`]）→ 2s，吞吐下限 = 256 KiB / 2s = 128 KiB/s，
-///   与旧版 64 KiB / 500ms 的 128 KiB/s 下限相同，分块放大 4 倍不会再误杀慢速链路
-///   （移动网络、弱 Wi-Fi、小窗口 WAN）；
+/// - 64 KiB → 500ms（保底）；
+/// - 256 KiB（[`UPLOAD_CHUNK_BYTES`]）→ 2s，吞吐下限 = 256 KiB / 2s = 128 KiB/s：
+///   分块放大 4 倍不会误杀慢速链路（移动网络、弱 Wi-Fi、小窗口 WAN）；
 /// - 超大分块（如协议允许的 10 MiB 单帧）→ 封顶 4s，仍低于心跳超时。
 pub(crate) fn chunk_send_timeout(chunk_len: usize) -> Duration {
 	let steps = chunk_len.div_ceil(CHUNK_SEND_TIMEOUT_STEP_BYTES).max(1);
@@ -262,10 +261,9 @@ pub(crate) fn initial_range_plan(
 ///
 /// F6：断点续传（`base_offset > 0`）当前**不支持**。公开 API 从不请求 resume；
 /// 在引入“每区间 hash”之前，部分传输无法用 `ContentBegin.sha256` 校验整文件，
-/// 旧实现会因此跳过校验直接 commit —— 对端只要知道目标 sha，就能用
-/// “0 前缀 + 垃圾”抢先占住 blob，之后真实传输看到目标已存在便保留投毒内容。
-/// 因此这里直接拒绝任何非 0 起点，用明确错误码
-/// `TRANSFER_RANGE_UNSUPPORTED_OFFSET` 而非静默接受。
+/// 跳过校验直接 commit 会让对端只要知道目标 sha 就用“0 前缀 + 垃圾”抢先占住
+/// blob，之后真实传输看到目标已存在便保留投毒内容。因此这里直接拒绝任何非 0
+/// 起点，用明确错误码 `TRANSFER_RANGE_UNSUPPORTED_OFFSET` 而非静默接受。
 ///
 /// 返回 `Err((error_code, detail))`，调用方直接映射为 TRANSFER_FAILED。
 pub(crate) fn validate_range_plan(

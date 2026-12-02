@@ -1,11 +1,11 @@
 // cb_core/src/planes/store/mod.rs
 //
-// t19（M3）阶段 1：`core.db` 单写者执行体骨架（§4.4.2 / §4.4.3）。
+// 阶段 1：`core.db` 单写者执行体骨架（§4.4.2 / §4.4.3）。
 //
 // 所有权：本模块的 `cb-store` 线程**唯一**持有 [`Store`] 的写连接；其他执行体
 // 只能通过 [`StoreHandle`] 的命令面访问（`Cmd` + `oneshot` 回复），不再共享锁。
 //
-// 投递语义（t1“H1 单写者加固”，§4.4.2 背压）：
+// 投递语义（§4.4.2 背压）：
 // - **有界 `tokio::sync::mpsc`**（容量 [`STORE_QUEUE_CAPACITY`]）：它的 `Sender` 同时
 //   支持 `blocking_send`（同步入口）与 `send().await`（将来的 async 入口），
 //   **一个通道服务两种调用者**。
@@ -31,7 +31,7 @@
 // 闸门实测：actor 原有 3 处 store 访问全在 `spawn_blocking` 内，主 select 循环
 // 不直接碰 store，所以阻塞式 handle 满足“不阻塞循环”的实质。
 //
-// **阻塞调用契约（§4.4.4，t36）**：本模块的命令面方法是**阻塞**的（内部
+// **阻塞调用契约（§4.4.4）**：本模块的命令面方法是**阻塞**的（内部
 // `blocking_send` + `blocking_recv`），tokio 禁止在 async 任务里这样做（会 panic）。
 // 允许的调用位置只有两类：
 // 1. `tokio::task::spawn_blocking(|| ...)` 的闭包内；
@@ -41,25 +41,25 @@
 // durability worker、transfer 的 finalize 任务都是这个形状）。**注意**：不是“只要
 // 在 tokio 里就不能用”——`spawn_blocking` 内就是合法用法。
 //
-// **这条契约靠约定 + 代码评审，不能靠运行期断言强制**（t36 曾加过自动防线，
-// 已按 t39 判定为不可靠）：tokio 1.54.1 下 `spawn_blocking` 的阻塞任务本身也是被
-// `Task::poll` 驱动的（`BlockingTask` 是 `Future`，经 `Task::run → Core::poll →
-// TaskIdGuard::enter`），所以 `tokio::task::try_id()` 在阻塞池里**同样返回 `Some`**；
+// **这条契约靠约定 + 代码评审，不能靠运行期断言强制**：tokio 1.54.1 下
+// `spawn_blocking` 的阻塞任务本身也是被 `Task::poll` 驱动的（`BlockingTask` 是
+// `Future`，经 `Task::run → Core::poll → TaskIdGuard::enter`），所以
+// `tokio::task::try_id()` 在阻塞池里**同样返回 `Some`**；
 // 且默认线程名 worker 与阻塞池**同为 `tokio-rt-worker`**。这两个信号都无法区分
 // “async 任务”与“合法阻塞池”，用公开 API 做运行期判据会误伤全部合法调用。
 // 现状：`debug_assert_blocking_context`（实现已搬到 `port.rs`）已改为 **opt-in 严格模式**
 //（`CB_STORE_BLOCKING_GUARD=1`，判定“已由 `runtime::mark_blocking` 打标，或完全
 // 不在 runtime 里”），默认关闭；把剩余裸 `spawn_blocking` 调用点套上
 // `runtime::mark_blocking` 后才能默认开启。终态防护改为编译期令牌化
-//（`BlockingStore` 令牌，见 t23/终验）。
+//（`BlockingStore` 令牌）。
 //
 // 稳定性：每条命令都在 `catch_unwind` 内执行；panic 只影响该条命令并把 health
 // 置为 unhealthy，线程继续存活。命令因 panic 丢掉 reply 时，调用方收到
 // `StoreError::Internal`（映射到 `INTERNAL_ERROR`），不会被误判为成功。
 //
-// 阶段划分：本文件是 t19 的“执行体 + 句柄 + 命令面”。命令面只保留实际接线的
+// 阶段划分：本文件是「执行体 + 句柄 + 命令面」。命令面只保留实际接线的
 // 命令：`RunWrite`（整段复合逻辑）、`Shutdown`、`TofuPin`、`GetPeerRule`、
-// `GetItemMime`、`MarkCacheMissing`。未接线的命令在收尾时删除（t23 需要时再加，
+// `GetItemMime`、`MarkCacheMissing`。未接线的命令在收尾时删除（需要时再加，
 // 不靠 `#![allow(dead_code)]` 把未接线的能力藏在绿色下面）。
 
 use std::any::Any;
@@ -113,7 +113,8 @@ impl std::fmt::Display for StoreError {
 
 impl std::error::Error for StoreError {}
 
-/// 过渡型 `RunWrite` 的闭包类型：整段复合逻辑一次进写线程（t23/t30 收敛为具名命令）。
+/// `RunWrite` 的闭包类型：整段复合逻辑作为一条命令整体进写线程，事务/临界区边界
+/// 由闭包自己决定（因此必须整体执行）。
 type WriteFn = Box<dyn FnOnce(&mut Store) -> anyhow::Result<Box<dyn Any + Send>> + Send>;
 
 /// `RunWrite` 的回复通道：类型擦除的返回值，调用方 downcast 回 `T`。
@@ -138,8 +139,8 @@ pub(crate) enum TofuOutcome {
 
 /// WAL checkpoint 的两个正交维度（§4.4.3）。
 ///
-/// 目前未接线：写者拥有 WAL 维护权，调用方 = t23（六阶段关闭 / 周期 checkpoint）。
-#[allow(dead_code)] // 调用方：t23 六阶段关闭/周期 checkpoint（`Core`/`Logs` 变体暂未构造）
+/// 目前未接线：写者拥有 WAL 维护权，调用方 = 六阶段关闭 / 周期 checkpoint。
+#[allow(dead_code)] // 调用方：六阶段关闭/周期 checkpoint（`Core`/`Logs` 变体暂未构造）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CheckpointDb {
 	Core,
@@ -147,7 +148,7 @@ pub(crate) enum CheckpointDb {
 }
 
 /// 见 [`CheckpointDb`]。
-#[allow(dead_code)] // 调用方：t23 六阶段关闭/周期 checkpoint（变体暂未构造）
+#[allow(dead_code)] // 调用方：六阶段关闭/周期 checkpoint（变体暂未构造）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CheckpointMode {
 	Passive,
@@ -157,7 +158,7 @@ pub(crate) enum CheckpointMode {
 
 /// 执行体健康度。
 ///
-/// 目前未接线：`status().health` 要报执行体健康，调用方 = t23。
+/// 目前未接线：`status().health` 要报执行体健康，调用方 = 状态查询。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct StoreHealth {
 	pub unhealthy: bool,
@@ -167,7 +168,8 @@ pub(crate) struct StoreHealth {
 const HEALTH_OK: u8 = 0;
 const HEALTH_UNHEALTHY: u8 = 1;
 
-/// 命令枚举。回复一律走 `oneshot`；`RunWrite` 是过渡型复合命令（保持临界区）。
+/// 命令枚举。回复一律走 `oneshot`；`RunWrite` 承载整段复合写逻辑（写线程内保持
+/// 临界区/事务语义），其余变体是具名单步命令。
 pub(crate) enum StoreCmd {
 	TofuPin {
 		account_uid: String,
@@ -189,19 +191,19 @@ pub(crate) enum StoreCmd {
 		now_ms: i64,
 		reply: oneshot::Sender<Result<usize, StoreError>>,
 	},
-	/// 未接线：调用方 = t23（WAL 维护必须由写者执行体拥有）。
-	#[allow(dead_code)] // 调用方：t23 六阶段关闭/周期 checkpoint
+	/// 未接线：调用方 = WAL 维护（必须由写者执行体拥有）。
+	#[allow(dead_code)] // 调用方：六阶段关闭/周期 checkpoint
 	Checkpoint {
 		db: CheckpointDb,
 		mode: CheckpointMode,
 		reply: oneshot::Sender<Result<(), StoreError>>,
 	},
-	/// 未接线：调用方 = t23（status().health）。
-	#[allow(dead_code)] // 调用方：t23 status().health
+	/// 未接线：调用方 = status().health。
+	#[allow(dead_code)] // 调用方：status().health
 	Health {
 		reply: oneshot::Sender<Result<StoreHealth, StoreError>>,
 	},
-	/// 过渡：整段复合逻辑一次进写线程（不拆事务；t23/t30 收敛为具名命令）。
+	/// 整段复合写逻辑一次进写线程：不拆事务，事务边界由闭包自己决定。
 	RunWrite { f: WriteFn, reply: WriteReply },
 	Shutdown {
 		reply: oneshot::Sender<Result<(), StoreError>>,
@@ -222,7 +224,7 @@ impl StoreHandle {
 		Arc::clone(&self.reader)
 	}
 
-	#[allow(dead_code)] // 调用方：t23 降级判定
+	#[allow(dead_code)] // 调用方：降级判定
 	pub(crate) fn is_unhealthy(&self) -> bool {
 		self.health.load(Ordering::Acquire) == HEALTH_UNHEALTHY
 	}
@@ -328,7 +330,7 @@ impl StoreHandle {
 		}
 	}
 
-	/// 把 `T` 返回值的闭包擦成命令面的 boxed 闭包（`RunWrite` 的过渡形状）。
+	/// 把 `T` 返回值的闭包擦成命令面的 boxed 闭包（`RunWrite` 的类型擦除形状）。
 	fn boxed_write<T, F>(f: F) -> WriteFn
 	where
 		T: Send + 'static,
@@ -424,13 +426,13 @@ impl StoreHandle {
 	}
 
 	/// 维护 tick（可重试）：满队列立即 `STORE_BUSY`，下一 tick 再来，不挤占写者。
-	#[allow(dead_code)] // 调用方：t23 六阶段关闭/周期 checkpoint
+	#[allow(dead_code)] // 调用方：六阶段关闭/周期 checkpoint
 	pub(crate) fn checkpoint(&self, db: CheckpointDb, mode: CheckpointMode) -> anyhow::Result<()> {
 		self.try_call_blocking(|reply| StoreCmd::Checkpoint { db, mode, reply })
 	}
 
 	/// 观测类（可重试）：`health` 绝不应该成为压垮写者的最后一根稻草。
-	#[allow(dead_code)] // 调用方：t23 status().health
+	#[allow(dead_code)] // 调用方：status().health
 	pub(crate) fn health(&self) -> anyhow::Result<StoreHealth> {
 		self.try_call_blocking(|reply| StoreCmd::Health { reply })
 	}
@@ -505,8 +507,8 @@ impl StoreHost {
 	/// deadline 判死。
 	///
 	/// 目前未接线：生产 Drop 走“取走并 drop → channel 关闭 → 线程自然退出”；
-	/// 六阶段关闭需要确定性 join，调用方 = t23。
-	#[allow(dead_code)] // 调用方：t23 六阶段关闭
+	/// 六阶段关闭需要确定性 join，调用方 = 关闭编排。
+	#[allow(dead_code)] // 调用方：六阶段关闭
 	pub(crate) fn shutdown(mut self) {
 		debug_assert_blocking_context("StoreHost::shutdown");
 		let (reply, _rx) = oneshot::channel();
@@ -567,7 +569,7 @@ fn handle_cmd(store: &mut Store, cmd: StoreCmd) {
 
 		StoreCmd::Checkpoint { db, mode, reply } => {
 			let _ = (db, mode);
-			// 维护器（WalMaintainer）目前仍由 api 侧持有；t23 搬进本执行体。
+			// 维护器（WalMaintainer）目前由 api 侧持有。
 			let _ = reply.send(Err(StoreError::Internal(
 				"checkpoint is owned by api until t23".to_string(),
 			)));

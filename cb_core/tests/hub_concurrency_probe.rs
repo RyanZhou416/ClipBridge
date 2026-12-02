@@ -350,7 +350,7 @@ fn make_core(
 		disable_network: false,
 	};
 
-	Core::init(cfg, sink)
+	Core::try_init(cfg, sink).expect("Core must initialize")
 }
 
 /// 一个 K 轮次里创建的全部 Core；`finish` 负责 shutdown + 删目录。

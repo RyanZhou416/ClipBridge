@@ -45,7 +45,7 @@ $required = @(
     # 生命周期
     'cb_init', 'cb_shutdown', 'cb_free_string',
     # 本机注入
-    'cb_plan_local_ingest', 'cb_ingest_local_copy',
+    'cb_ingest_local_copy',
     # 状态设备
     'cb_get_status', 'cb_list_peers', 'cb_set_peer_policy',
     # 内容拉取

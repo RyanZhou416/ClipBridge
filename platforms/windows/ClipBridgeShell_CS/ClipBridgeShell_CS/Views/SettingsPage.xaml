@@ -186,15 +186,6 @@
 							l:Uids.Uid="Settings_DeleteCloudDb_Button"/>
 						</ctk:SettingsCard>
 
-						<!-- 清空统计数据库 -->
-						<ctk:SettingsCard l:Uids.Uid="Settings_DeleteStatsDb_SettingsCard"
-								  HeaderIcon="{ui:FontIcon Glyph=&#xE74D;}"
-								  HorizontalAlignment="Stretch">
-							<Button Click="DeleteStatsDb_Click"
-							Width="180"
-							l:Uids.Uid="Settings_DeleteStatsDb_Button"/>
-						</ctk:SettingsCard>
-
 						<!-- 删除缓存库（CAS blobs/tmp） -->
 						<ctk:SettingsCard l:Uids.Uid="Settings_DeleteCache_SettingsCard"
 								  HeaderIcon="{ui:FontIcon Glyph=&#xE74D;}"

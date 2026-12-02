@@ -1,9 +1,9 @@
 // cb_core/src/session/transfer/send.rs
 //
-// t20 阶段 A（纯移动，零语义变更）：出站传输执行体 —— `ContentGet` 准入、区间发送、
+// 阶段 A（纯移动，零语义变更）：出站传输执行体 —— `ContentGet` 准入、区间发送、
 // 发送侧取消。结束路径同样汇入 `registry::TransferRegistry::finish_transfer`（阶段 B 接线）。
 //
-// t52 阶段 3（纯移动，零语义变更）：按阶段细分为 `send/` 子模块，本文件只留共享常量/类型与
+// 阶段 3（纯移动，零语义变更）：按阶段细分为 `send/` 子模块，本文件只留共享常量/类型与
 // 子模块再导出：
 //   - `send/range.rs`  单区间发送与失败字节回滚；
 //   - `send/job.rs`    PayloadPlanJob + drive_payload_plan（流级自适应）；
@@ -118,13 +118,13 @@ pub(crate) enum ContentGetAdmission {
 /// 出站 `ContentGet` 的准入判定（纯函数，T2/T3 的回归点）。
 ///
 /// **顺序即优先级**：
-/// 1. 同一 id 已在 `senders` → `Duplicate`。旧实现没有这个守卫：第二个
-///    `ContentGet` 会覆盖 `senders` 里的 `SenderState`（旧任务的 abort 句柄就此
+/// 1. 同一 id 已在 `senders` → `Duplicate`。没有这个守卫的话：第二个
+///    `ContentGet` 会覆盖 `senders` 里的 `SenderState`（前一个任务的 abort 句柄就此
 ///    丢失、再也无法取消）并再 spawn 一个读文件任务。
-/// 2. 注册表里已有同 id（另一方向的传输）→ `Deny(TRANSFER_ID_CONFLICT)`。旧实现
-///    `let _ = transfer_register(..)` 忽略失败仍然 insert：之后 `finish_transfer`
-///    只按 id 收口，会把对方正在读/收的 tmp、permit 与 `content_cache.present`
-///    一起收掉（接收侧 = 删掉对端正在写的 tmp）。
+/// 2. 注册表里已有同 id（另一方向的传输）→ `Deny(TRANSFER_ID_CONFLICT)`。忽略
+///    登记失败仍然 insert 的话，之后 `finish_transfer` 只按 id 收口，会把对方正在
+///    读/收的 tmp、permit 与 `content_cache.present` 一起收掉（接收侧 = 删掉对端
+///    正在写的 tmp）。
 /// 3. 出站并发已满 → `Deny(TOO_MANY_TRANSFERS)`（该判定从不修改 `senders`）。
 /// 4. 否则 `Accept`。
 ///

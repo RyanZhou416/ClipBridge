@@ -28,7 +28,7 @@ async fn test_opaque_handshake_integration() {
 
 	// 1. 初始化两个 Core
 	// 使用下划线前缀避免未使用变量警告。
-	// t36：`Core::init` 是同步契约（生产由 FFI 非 async 线程调用），内部启动
+	// `Core::try_init` 是同步契约（生产由 FFI 非 async 线程调用），内部启动
 	// `run_gc("Startup")` 会走 `StoreHandle` 的阻塞命令面；因此 async 测试必须把它
 	// 放进 `spawn_blocking`，否则 `blocking_send` 会在 tokio 任务里 panic。
 	let (c1, mut c1_rx, d1) =

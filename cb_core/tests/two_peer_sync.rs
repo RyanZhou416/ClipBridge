@@ -2,13 +2,12 @@
 //!
 //! # 这个文件补的是哪个盲区
 //!
-//! 本仓此前没有任何**进程内、无 socket、确定性**的同步证据：
+//! 进程内、无 socket、确定性的同步证据只有这个文件：
 //! - 能证明「A 复制 → B 出现」的用例只有 `src/api/tests/m1_net.rs`、`m2_meta.rs`、
 //!   `m3_content.rs` 与 `src/session/tests.rs`，它们全被 `#[ignore]` 掉（要真 QUIC +
-//!   mDNS + 防火墙规则），因此**常规 CI 一条都没跑**；
+//!   mDNS + 防火墙规则），因此**常规 CI 一条都不跑**；
 //! - `testsupport::fake_transport`（`FakeTransport` / `LinkHandle` / `FaultProfile`）
-//!   在 `cb_core/tests/` 里的引用次数**此前为 0** —— 夹具写好了，没人用；本文件是
-//!   第一个把两端接起来的用例。
+//!   在 `cb_core/tests/` 里的引用只有本文件 —— 本文件是第一个把两端接起来的用例。
 //!
 //! 本文件把两者接起来：`TestCore`（真实 `Core` + 事件收集器）当两端，
 //! `FakeTransport` 当链路，控制面字节走**生产编解码器**（`CBFrameCodec` +

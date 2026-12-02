@@ -2,10 +2,10 @@
 //
 // §4.4.10 / §4.4.3：**传输生命周期的唯一收口**（`finish_transfer`）。
 //
-// 迁移前（t18 搬进 `transfer/mod.rs` 的那份代码）"传输结束"有 6 条独立路径：
+// "传输结束"有 6 条独立路径：
 // 正常 `handle_receiver_done`、对端 `handle_content_cancel`、本地
 // `handle_local_cancel`、`sweep_idle_receivers` 超时、`begin_finalize` 之后的
-// 失败分支、以及 `attach_payload` 的越界早退。每条都自己：
+// 失败分支、以及 `attach_payload` 的越界早退。每条都要做四件事：
 //   1. 发一个 `TRANSFER_FAILED` / `TRANSFER_CANCELLED` JSON（手拼）；
 //   2. `abort` writer 任务（tmp 文件靠 `TempFileGuard` 的 Drop 删）；
 //   3. 释放 `Semaphore` permit（有时靠 guard，有时靠作用域结束）；

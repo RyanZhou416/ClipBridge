@@ -1,8 +1,8 @@
 // cb_core/src/planes/net/run.rs
 //
-// t34（G4b）：从 `cb_core/src/net/` 整体迁入 `planes::net`（纯移动，零行为变更）。
+// 从 `cb_core/src/net/` 整体迁入 `planes::net`（纯移动，零行为变更）。
 //
-// t27（G4a）机械拆分：NetManager 主循环、C1 数据连接建立 / 回退与传输请求投递。
+// 机械拆分：NetManager 主循环、C1 数据连接建立 / 回退与传输请求投递。
 // 原样搬自 `net.rs`（零行为变更）。
 //
 // SIZE-session 阶段 4（纯 `mod` 拆分，零语义变更）：C1 数据连接的建立/回退段落

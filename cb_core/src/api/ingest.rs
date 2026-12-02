@@ -1,17 +1,18 @@
 // cb_core/src/api/ingest.rs
 //
-// t21（§4.5.1 / §4.5.4）：本地摄入收敛成「命令入口 + 异步管道」。
+// 本地摄入收敛成「命令入口 + 异步管道」。
 // - 命令入口（`ingest_local_copy` / `submit_local_ingest`）：硬上限校验（只看快照
 //   自报字节数，O(1)、不算哈希）→ 边界生成 `request_id` → 投递到 `runtime/` 的
 //   CPU 槽位 → **立即返回**。调用线程（FFI/壳线程）绝不做 sha256、绝不写盘。
 // - 异步管道（`run_local_ingest_job`）：在 `spawn_blocking` + CPU 槽位内完成
 //   sha256 → 落库 → CAS → 广播 → 结算事件 `ITEM_META_ADDED{origin=local}` 或
 //   `INGEST_REJECTED`。
-// - 过渡同步桥（`ingest_local_copy_blocking` / `ingest_local_copy_with_force`）：
-//   供尚未异步化的 FFI（`cb_ingest_local_copy`）与既有测试使用；它同样把哈希放进
-//   CPU 槽位，只是**等**结果（等的是 worker，不是自己算）。
+// - 测试/探针用同步桥（`ingest_local_copy_blocking` / `ingest_local_copy_with_force`）：
+//   仅供测试与探针（`perf_probe`、`shutdown_phases` 等）；生产路径是
+//   `submit_local_ingest`。它同样把哈希放进 CPU 槽位，只是**等**结果（等的是
+//   worker，不是自己算）。
 // - lazy fetch（`ensure_content_cached`）：`transfer_id` 在边界生成并立即返回，
-//   不再同步等待 NetManager 的回包（旧实现的 `NetCmd` 往返已删除）。
+//   内容落地与否只走事件，调用方不等 NetManager 回包。
 //
 // 归属：本地摄入规划/应用、lazy fetch 命中、GC 触发。命令在 `commands.rs`，
 // 查询在 `queries.rs`，执行体基座在 `runtime/`。
@@ -144,9 +145,10 @@ impl Core {
 		Ok(request_id)
 	}
 
-	/// **过渡同步桥**（仅供尚未异步化的 FFI 与既有测试）：等同一条异步管道的结果。
+	/// **测试/探针用同步桥**：等同一条异步管道的结果，只是阻塞到结果返回。
 	///
-	/// `force = false`；sha256 已经离开调用线程。FFI 完全切到 `request_id` 后删除。
+	/// `force = false`；sha256 在 CPU 槽位里算，不占调用线程。生产路径是
+	/// [`Self::submit_local_ingest`]（投递即返回，结果走事件）。
 	#[allow(clippy::needless_pass_by_value)]
 	pub fn ingest_local_copy_blocking(
 		&self,
@@ -155,7 +157,7 @@ impl Core {
 		self.ingest_local_copy_with_force(snapshot, false)
 	}
 
-	/// 带 `force` 的过渡同步桥（历史入口：`crates/cb_core_ffi` 仍在用）。
+	/// 带 `force` 的测试/探针用同步桥（`force` = 跳过软上限确认，硬上限仍然拒绝）。
 	///
 	/// 与 [`Self::ingest_local_copy_blocking_profiled`] 同一条路径，只是丢弃阶段耗时。
 	#[allow(clippy::needless_pass_by_value)]
@@ -168,7 +170,7 @@ impl Core {
 			.map(|(meta, _phases)| meta)
 	}
 
-	/// **分阶段计时入口**（t2 诊断探针）：与 [`Self::ingest_local_copy_with_force`]
+	/// **分阶段计时入口**（分阶段诊断探针）：与 [`Self::ingest_local_copy_with_force`]
 	/// 完全同一条路径，额外返回各阶段耗时。
 	///
 	/// 可见性是 `#[cfg(test)] pub(crate)`（**不上公开面**）：`#[doc(hidden)]` 的数量被
@@ -184,7 +186,7 @@ impl Core {
 		self.ingest_local_copy_with_force_profiled(snapshot, force)
 	}
 
-	/// 两条同步桥（带/不带计时）的**唯一**实现。
+	/// 测试/探针同步桥（带/不带计时）的**唯一**实现。
 	#[allow(clippy::needless_pass_by_value)]
 	fn ingest_local_copy_with_force_profiled(
 		&self,
@@ -467,7 +469,7 @@ impl Core {
 	/// 观察会话对 `EnsureContentCached` 的回包（**不阻塞调用线程**）。
 	///
 	/// 回包只用于诊断与错误上报：`CONTENT_CACHED` 由会话自己发。回包超时/丢弃
-	/// 都不影响传输本身（它只是 FFI 旧实现的同步返回值）。
+	/// 都不影响传输本身（它只是同步调用方拿到的返回值）。
 	fn watch_session_transfer_id(
 		&self,
 		session_reply: tokio::sync::oneshot::Receiver<anyhow::Result<String>>,
@@ -524,7 +526,7 @@ impl Core {
 	}
 }
 
-/// ingest 管线的**分阶段耗时**（微秒；t2 诊断探针，生产代码不读）。
+/// ingest 管线的**分阶段耗时**（微秒；分阶段诊断探针，生产代码不读）。
 ///
 /// 各阶段之和 ≈ [`Self::total_us`]，差额是 spawn / `rx.recv` / `request_id` 等
 /// 未单独计时的边角。
@@ -534,7 +536,7 @@ impl Core {
 /// 变成 `cb_core` 的稳定 API，也不去放宽 `l3_test_hook_surface_only_shrinks`。
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct IngestPhases {
-	/// 投递到 job 真正开始：**含 CPU 槽位 / 阻塞池排队**（t2 的嫌疑段之一）。
+	/// 投递到 job 真正开始：**含 CPU 槽位 / 阻塞池排队**（嫌疑段之一）。
 	pub(crate) dispatch_wait_us: f64,
 	/// `plan_local_ingest`：sha256 + 规划日志入队。
 	pub(crate) plan_us: f64,
@@ -548,7 +550,7 @@ pub(crate) struct IngestPhases {
 	/// 拆开是为了回答「尾部卡在 store 写线程，还是卡在 CAS 落盘」——两者的修法
 	/// 完全不同（SQLite/WAL 调优 vs 写入路径/引用策略）。
 	pub(crate) apply_cas_us: f64,
-	/// `run_gc("AfterIngest")`；被时间节流跳过时≈0（t1 的收益就在这里）。
+	/// `run_gc("AfterIngest")`；被时间节流跳过时≈0（时间节流的收益在这里）。
 	pub(crate) gc_us: f64,
 	/// 结算事件入队 + 成功日志入队 + 网络广播 `try_send`。
 	pub(crate) emit_us: f64,

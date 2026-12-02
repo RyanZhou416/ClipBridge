@@ -1,6 +1,6 @@
 // cb_core/src/store/reader/page_tests.rs
 //
-// t18 机械拆分：从 `store/reader.rs` 的 `mod page_tests` 原样搬出的增量分页测试
+// 机械拆分：从 `store/reader.rs` 的 `mod page_tests` 原样搬出的增量分页测试
 // （纯移动，零行为变更）；A4 补齐**双向 keyset**（`before_seq` / `prev_seq`）契约；
 // CF2 起增量方向改扫 `history_changes`（`change_seq`），因此新增“删除也能被发现”
 // 的回归用例，并把预期水位从 `MAX(history_id)` 改为 `MAX(change_seq)`。
@@ -286,7 +286,7 @@ fn incremental_reports_soft_delete_of_old_item_below_watermark() {
 	assert_eq!(
 		delta.deleted,
 		vec!["item-00".to_string()],
-		"旧条目的软删必须被增量发现（旧实现永远看不到）"
+		"旧条目的软删必须被增量发现（只看新插入的增量实现会永远看不到）"
 	);
 	assert!(delta.items.is_empty(), "没有新插入，items 必须为空");
 	assert_eq!(delta.next_seq, 6, "水位前进到这条 delete 变更");

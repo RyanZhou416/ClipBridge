@@ -1,6 +1,6 @@
 // cb_core/src/planes/log/host/prune.rs
 //
-// t18 机械拆分：从 `planes/log/host.rs` 原样搬出的运行期保留策略（纯移动，零行为变更）。
+// 机械拆分：从 `planes/log/host.rs` 原样搬出的运行期保留策略（纯移动，零行为变更）。
 // 只在 `cb-log-writer` 线程调用，调用方（Tokio worker）永远只做 `try_send`。
 
 use super::*;

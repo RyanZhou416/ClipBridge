@@ -1,6 +1,6 @@
 // cb_core/src/session/handshake.rs
 //
-// t18 机械拆分（纯移动，零行为变更）：本文件从原 `session/actor.rs` 搬来握手相关实现 ——
+// 机械拆分（纯移动，零行为变更）：本文件从原 `session/actor.rs` 搬来握手相关实现 ——
 // Hello/HelloAck 校验、OPAQUE 登录/响应/确认、TOFU 指纹固定，以及 §4.4.10 的
 // **预认证预算**（`PreAuthDeadline`：PreAuth → Authenticating 共享同一个 deadline，
 // PAKE 排队时间也计入）。主循环与状态迁移在 `actor.rs`。
@@ -159,8 +159,8 @@ pub(crate) fn ctrl_msg_kind(msg: &CtrlMsg) -> &'static str {
 /// 握手阶段闸门：只有处于 `expected` 阶段才允许推进。
 ///
 /// 线格式上 OPAQUE 消息是独立的控制帧，对端（或中间人）可以重复/乱序发送。
-/// 例如在 `OpaqueStart` 阶段直接发 `OpaqueFinish`，旧实现会拿 `None` 的
-/// server state 去 finish（只报 Missing server state），但 duplicate OpaqueStart
+/// 例如在 `OpaqueStart` 阶段直接发 `OpaqueFinish` 会让 finish 拿 `None` 的
+/// server state（只报 Missing server state），但 duplicate OpaqueStart
 /// 会覆盖已生成的 server state，等于让对端重置认证状态机。这里统一在入口拒绝。
 pub(crate) fn ensure_handshake_step(
 	state: &SessionState,
@@ -355,14 +355,14 @@ where
 	peer.commit()
 }
 
-/// TOFU 指纹校验/首次固定（t19：走 `core.db` 单写者执行体的命令面）。
+/// TOFU 指纹校验/首次固定（走 `core.db` 单写者执行体的命令面）。
 ///
 /// **安全关键，绝不上只读池**：TOFU pin 是"是否信任这个对端"的唯一判据，必须看到
-/// 最新已提交的 `trusted_peers` 行，并在首次配对时把它写回。历史上这里为了躲开
-/// `Mutex<Store>` 的排队，**每次校验都自己 `Store::open` 两次**——那是同一个库的
-/// 第二、第三条写连接，既破坏单写者假设，也让"读-比对-写"不是同一个临界区。
+/// 最新已提交的 `trusted_peers` 行，并在首次配对时把它写回。自己 `Store::open`
+/// 两次来做校验是不可行的——那会是同一个库的第二、第三条写连接，既破坏单写者
+/// 假设，也让"读-比对-写"不是同一个临界区。
 ///
-/// 现在整段逻辑在 `cb-store` 线程的 `StoreCmd::TofuPin` 里一次完成（读+写同一
+/// 因此整段逻辑在 `cb-store` 线程的 `StoreCmd::TofuPin` 里一次完成（读+写同一
 /// 临界区），调用方只等 `oneshot` 回复：
 /// - `TofuOutcome::Matched` → `Ok(())`；
 /// - `TofuOutcome::FirstPin` → `Ok(())`（首次固定已落库）；
@@ -404,7 +404,7 @@ mod auth_gate_tests;
 
 /// §4.4.10 预认证预算：**PreAuth → Authenticating 共用同一个 deadline**。
 ///
-/// 关键点（t18 补测）：
+/// 关键点：
 ///   1. 预算从会话创建（PreAuth）起算，进入 `Authenticating`（OPAQUE 各阶段）**不重置**；
 ///      `pre_auth_deadline_decision` 的签名里根本没有"当前握手步骤"入参，这在结构上
 ///      就保证了"换一步 = 重新计时"不可能发生 —— 本测试把这个约束固化下来。

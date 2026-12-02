@@ -1,6 +1,6 @@
 // cb_core/src/logs/write.rs
 //
-// t18 机械拆分：从 `logs/mod.rs` 原样搬出的 `LogStore` 写入/清理族（纯移动，零行为变更）。
+// 机械拆分：从 `logs/mod.rs` 原样搬出的 `LogStore` 写入/清理族（纯移动，零行为变更）。
 // 同步写入（单语言 + 多语言）与删除/清空；异步 writer 走 `planes/log/host/executor.rs`。
 
 use super::*;

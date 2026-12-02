@@ -459,7 +459,7 @@ pub fn get_or_create_cert(
 	let (cert_chain, priv_key) =
 		generate_self_signed_cert(common_name).context("generate_self_signed_cert failed")?;
 
-	// 保存到磁盘：失败必须上抛（旧实现只 eprintln 后继续跑，下一次启动又要轮换身份）
+	// 保存到磁盘：失败必须上抛——只 eprintln 后继续跑，下一次启动又要轮换身份
 	save_cert_and_key(&data_dir, device_id, account_uid, &cert_chain, &priv_key)
 		.context("failed to persist generated cert/key")?;
 

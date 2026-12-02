@@ -4,8 +4,8 @@
 // facade 与再导出，`crate::api::X` 的既有路径由那里的 `pub use` 保持。
 //
 //   - `config.rs`      `CoreConfig` / `SecretString`（含 `Debug`/`Drop`/`Zeroize`）
-//   - `lifecycle.rs`   `Core::try_init`（可失败；失败逆序回滚已建立的执行体）+ 兼容壳
-//                      `Core::init`：store ∥ cas ∥ net 三组并发初始化 + 降级 + 对账
+//   - `lifecycle.rs`   `Core::try_init`：store ∥ cas ∥ net 三组并发初始化 + 降级
+//                      + 对账；失败时逆序回滚已建立的执行体
 //   - `maintenance.rs` WAL checkpoint 维护、有界空间回收、历史保留配置、启动对账 /
 //                      孤儿 blob 清扫
 //   - `durability.rs`  `cb-durability-sync` 维护线程（pending 补同步 + 周期 sweep +
