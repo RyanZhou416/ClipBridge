@@ -448,7 +448,7 @@ loop {
 | `cb-store` / `cb-log-writer` 单条命令 panic | 每条命令包 `catch_unwind` → 回复 `INTERNAL_ERROR` + 执行体 `health = Unhealthy` + `CORE_ERROR{scope: Plane}`，**线程存活** |
 | net runtime 整体不可用 | Core 进入 `Degraded`（网络关闭，其余执行体继续），外壳可提示“重启网络”而非重启进程 |
 | 控制面写超时（对端不读流） | `CTRL_WRITE_TIMEOUT`（默认 5s）+ 粘滞失败位：写超时即终止该会话并记明确日志，**绝不无限阻塞 actor**（控制面写必须有上限） |
-| QUIC driver 丢失 | `EndpointLiveness`（dead + reason）；`is_unusable() = closed \|\| dead`：控制面退出并上抛、数据面 break，`accept()` 移出 `select!` 由独立任务供队列。端点死亡 **fail-fast 且可见**（`get_status` 可见降级原因），恢复网络需重启 Core |
+| QUIC driver 丢失 | `EndpointLiveness`（dead + reason）；`is_unusable() = closed \|\| dead`：控制面退出并上抛、数据面 break，`accept()` 移出 `select!` 由独立任务供队列。端点死亡 **fail-fast 且可见**（`get_status().health.net` 可见降级原因），随后由 **`NetSupervisor` 重建 Transport**（退避 1s→60s、连续失败 10 次放弃），无需重启 Core |
 | 连续失败（重连风暴） | 熔断：`DialPolicy` 的退避状态连续 N 次失败 → `Offline` + `PEER_REQUIRES_ATTENTION`，停止自动重连 |
 
 > `catch_unwind` 的定位：现代 Rust 中 panic 穿过 `extern "C"` 是 **abort**（不是 UB），所以 `catch_unwind` 的目的不是防 UB，而是**别让用户进程直接死掉** `[catch_unwind](https://doc.rust-lang.org/stable/std/panic/fn.catch_unwind.html)`、`[Nomicon: FFI and panics](https://android.googlesource.com/toolchain/rustc/+/ff3f07ae99a30006dd85b9d73084edd9355c9db6%5E%21/src/doc/nomicon)`。熔断语义参照 OTP supervisor 的 meltdown 阈值 `[ractor-supervisor](https://crates.io/crates/ractor-supervisor/0.1.3)`。
@@ -597,6 +597,27 @@ pub struct HistoryPage { pub items: Vec<ItemMeta>, pub deleted: Vec<String>, pub
 pub struct PeerPage    { pub peers: Vec<PeerStatus>,      pub next_seq: u64 }
 ```
 
+**`list_history(query)` 的请求体**（C ABI 是同名投影，见 §4.8.8.7）：
+
+```json
+{
+  "after_seq": 1234,
+  "limit": 50,
+  "kind": "text",
+  "device_id": "peer-device-uuid",
+  "from_ms": 1730000000000,
+  "to_ms": 1730000600000
+}
+```
+
+- **游标**：`after_seq` / `before_seq` 互斥（同时给非 0 值 → `INVALID_MESSAGE`），语义见上；`limit` 缺省 20，Core 侧夹在 `1..=500`。
+- **过滤（四个字段都可省略；谓词作用在 `items` 侧，不改变游标语义）**：返回的仍是**匹配行**的连续一段，`has_more` / `prev_seq` / `next_seq` 只由匹配行决定（先取页再筛会出短页/空页并让 `has_more` 失真）。
+  - `kind`：`text` | `image` | `file_list`，匹配 `items.kind`（取值同 `ItemMeta.kind`）；
+  - `device_id`：匹配 `items.owner_device_id`（条目来源设备；本地摄入即本机 `device_id`）；
+  - `from_ms` / `to_ms`：匹配 `items.created_ts_ms`，范围 `from_ms..=to_ms` 是**闭区间**（等于 `from_ms` 或等于 `to_ms` 的行都命中；`from_ms == to_ms` 是合法单点区间）。
+- **非法取值 → `INVALID_MESSAGE`，不静默忽略**：未知 `kind`（含空串）、空 `device_id`、`from_ms > to_ms`、字段类型不对。
+- 过滤生效时增量方向的 `next_seq` 只推进到本页最后一条**匹配**变更（被过滤掉的变更下次重扫，幂等、不漏行）；`items` 行已被保留策略/TTL 硬删的历史行无法参与 kind/设备/时间判定，因此不会出现在带过滤的 `deleted` 里（不带过滤时照旧报出）。
+
 > 依据：不持久化 cursor 的消费者会“从最新边缘重启并静默丢掉停机期间的全部事件”；有界重放 + 水位才能把重启变成无空洞续传 `[CursorStore](https://pub.dev/documentation/bluesky/2.15.6/firehose/CursorStore-class.html)`、`[holon #2648](https://github.com/holon-run/holon/issues/2648)`。
 
 ---
@@ -678,11 +699,13 @@ C ABI 只做“薄镜像”：
 
 | 通道 | 事件 | 说明 |
 |---|---|---|
-| **关键（不可丢）** | `CORE_PHASE { phase, step? }` | `Initializing/Running/Degraded/ShuttingDown/Stopped`；`step` 用于启动进度 |
-| | `PEER_ONLINE { device_id, name?, addr? }` | |
+| **关键（不可丢）** | `CORE_PHASE { phase, step? }` | `Initializing/Running/Degraded/ShuttingDown/Stopped`；`step` 用于启动进度。网络自愈期间会在 `Running ⇄ Degraded` 间转换（`step = net.restarting / net.recovered`），转换次数有界（见 `NET_UNRECOVERABLE`） |
+| | `PEER_ONLINE { device_id, name?, addr? }` | `name` 是对端在 `HELLO`/`HELLO_ACK` 通告的展示名（纯展示字段，`None` = 对端没给或名字非法） |
 | | `PEER_OFFLINE { device_id, reason }` | `reason` 来自 `SessionCloseReason` 枚举 |
 | | `PEER_CHANGED { device_id, share_to_peer, accept_from_peer }` | 命名统一大写 |
 | | `PEER_REQUIRES_ATTENTION { device_id, reason }` | 熔断：连续失败超阈值，已停止自动重连，等用户处置 |
+| | `NET_RECOVERING { attempt, reason }` | 网络自愈：端点死亡后**正在重建 Transport**（`attempt` 从 1 起，逐次可见；`reason` 是端点死亡原因） |
+| | `NET_UNRECOVERABLE { attempts, reason }` | 网络自愈：连续失败达上限（默认 10 次）已**放弃**自动重建，Core 保持 `Degraded`，等用户处置 |
 | | `ITEM_META_ADDED { meta, origin, policy? }` | `origin = local \| remote` |
 | | `ITEM_DELETED { item_id, origin }` | |
 | | `INGEST_REJECTED { request_id, code, message? }` | ingest 全异步后的失败出口 |
@@ -893,6 +916,8 @@ C ABI 只做“薄镜像”：
 说明：
 
 * `device_name` 仅在已知时出现（`skip_serializing_if`）；`state` 取 `PeerConnectionState`：`Discovered` / `Connecting` / `TransportReady` / `AccountVerifying` / `AccountVerified` / `Online` / `Backoff` / `Offline`，与 Session 状态机一致（2.2.6/2.2.7）。
+  * 来源：对端在 `HELLO` / `HELLO_ACK` 通告的展示名（已过白名单，见 4.7.2 A）。**没有会话就没有名字**（地址簿只有地址/能力），此时省略该字段，外壳显示"未知设备"。
+  * `last_seen_ts_ms` 同理不伪造：有存活会话 = 当前时刻（此刻确实在通信）；仅地址簿发现 = 最近一次发现该设备的观测时刻；都没有 = `0`（从未见过）。
 * `share_to_peer` / `accept_from_peer` 是 `peer_rules` 的投影（§4.6.7 / §4.8.8.3）。
 * 地址（discovery）与能力声明（HELLO `capabilities`）是连接期线索，不进入该快照。
 
@@ -1058,6 +1083,7 @@ pub enum ErrorCode {
     * 握手失败/超时（TLS/CONN）可能可重试：true（但受 Backoff 控制）
     * 账号撤销/OPAQUE 失败：默认 false（除非用户重新配对/刷新凭据）
   * **对端 Hello 自称的 `device_id` 不得等于本机**：Hello 入口显式拒绝空 / 冒充本机 / 超长 / 控制字符 / 路径分隔符（`hello_device_id_problem`），拨号侧另有“绝不拨自己”防线。接受冒充会让 TOFU 把本机 id 锚到攻击者指纹，从而绕过 `ItemDelete` 的 owner 校验。
+  * **`HELLO` / `HELLO_ACK` 的 `device_name` 是纯展示字段**（设备页显示对端名称、`PEER_ONLINE.name`）：它不参与身份/授权判定；对端可控，消费侧必须过白名单（`MAX_HELLO_DEVICE_NAME_BYTES` = 64 字节、无控制字符），非法即丢弃为 `None`，**绝不**因为一个奇怪的名字拒绝握手（`sanitize_hello_device_name`）。字段可选，旧对端缺失时解出 `None`，不影响互通。
 
 #### B) Permission / Policy 类（POLICY）
 
@@ -1307,7 +1333,7 @@ v1 使用 **单一事件回调**：
 >
 > 本节与 4.8.1（ABI/实例标识）、4.8.4（世代句柄）、4.8.6（同步/异步错误）、4.5.1（三类入口）保持一致。
 
-**导出面：共 33 个符号**
+**导出面：共 34 个符号**
 
 | 类 | 数量 | 说明 |
 |---|---:|---|
@@ -1315,7 +1341,7 @@ v1 使用 **单一事件回调**：
 | 命令 | 10 | 立即返回 `request_id`/`transfer_id`/`accepted`，结果走事件 |
 | 查询 | 7 | 有界同步（`QUERY_DEADLINE`，默认 2s），支持 `after_seq` 增量 |
 | 日志 | 9 | 唯一使用 `int` 返回 + 出参的风格，理由见注释 |
-| 维护/导出 | 3 | 备份、清库 |
+| 维护/导出 | 4 | 备份导出、**pre-init 恢复**（无句柄）、清库 ×2 |
 
 ```c
 #pragma once
@@ -1408,8 +1434,10 @@ CB_API const char* CB_CALL cb_run_gc(cb_handle h, const char* reason_json);
  * 每个可列举对象都支持 after_seq 增量：外壳只需拉“上次 seq 之后的变化”，
  * 禁止每收到一个事件就全量 Refresh（见 4.5.6 / 4.11）。
  */
-/* query_json: {after_seq?:u64, before_seq?:u64, limit:u32, kind?, device_id?, from_ms?, to_ms?}
+/* query_json: {after_seq?:u64, before_seq?:u64, limit:u32,
+ *             kind?:string, device_id?:string, from_ms?:i64, to_ms?:i64}
  * 两个游标互斥（同时给非 0 → INVALID_MESSAGE）；after_seq:0 等同未指定。
+ * 过滤四字段可省略；时间范围 from_ms..=to_ms 为闭区间；非法取值 → INVALID_MESSAGE（详见 4.8.8.7）。
  * data: {items:[ItemMeta], deleted:[item_id], next_seq:u64, prev_seq:u64|null, has_more:bool} */
 CB_API const char* CB_CALL cb_list_history(cb_handle h, const char* query_json);
 CB_API const char* CB_CALL cb_get_item_meta(cb_handle h, const char* item_id_json);
@@ -1447,10 +1475,25 @@ CB_API int CB_CALL cb_logs_delete_before(cb_handle h, int64_t cutoff_ms, int64_t
 CB_API int CB_CALL cb_logs_delete_by_ids(cb_handle h, const char* ids_json, int64_t* out_deleted);
 
 /* ---------------- 维护 / 导出 ---------------- */
-/* 单向导出备份；目标必须为空目录或不存在。data: BackupInfo（见 4.9.10） */
+/* 导出备份；目标必须为空目录或不存在。data: BackupInfo（见 4.9.10） */
 CB_API const char* CB_CALL cb_export_backup(cb_handle h, const char* req_json);
 CB_API const char* CB_CALL cb_clear_core_db(cb_handle h);
 CB_API const char* CB_CALL cb_clear_logs_db(cb_handle h);
+/* pre-init 覆盖式灾难恢复（F3）：把备份目录原子地换到 data_dir。**无句柄**，与
+ * cb_init 同级：只能在 cb_init 之前 / cb_shutdown 之后调用（不注册句柄、不启 runtime、
+ * 不发事件）。
+ * cfg_json: {"backup_dir":"...","data_dir":"...","cache_dir":"...","overwrite":false}
+ * - backup_dir 必须是 cb_export_backup 的产物：core.db 可打开且 user_version 在支持范围
+ *   内、logs.db 存在。cache/ 内容镜像可选——include_content=false 的元数据-only 备份
+ *   同样可恢复（恢复后 present 由 cb_init 的启动对账改成 0，正文可按需从对端重拉）；
+ * - data_dir 已有数据时必须显式 overwrite=true；
+ * - 失败不动目标目录：备份缺 core.db/logs.db（或 core.db 打不开、user_version 超出
+ *   支持范围、cache 存在但不是目录）/ 参数或路径非法 / 目标非空但未 overwrite →
+ *   INVALID_MESSAGE；目标 core.db 正被运行中的 Core 独占 → CORE_BUSY（retryable）；
+ * - 实现：先复制到 data_dir 同级的 *.restore-partial → rename 原子替换，失败回滚旧目录。
+ * data: {"data_dir","cache_dir","core_db_bytes","logs_db_bytes","content_bytes",
+ *        "replaced_existing","created_at_ms"} */
+CB_API const char* CB_CALL cb_restore_backup(const char* cfg_json);
 
 #ifdef __cplusplus
 }
@@ -1651,6 +1694,53 @@ Network 返回（示例）：
     { "ts_ms": 123, "bytes_sent": 12000, "bytes_recv": 8000 },
     { "ts_ms": 133, "bytes_sent": 0, "bytes_recv": 64000 }
   ]
+}
+```
+
+---
+
+#### 4.8.8.7 cb_list_history(query_json)
+
+`cb_list_history(handle, query_json) -> result_json`（有界同步查询，见 §4.5.4 / §4.5.6）
+
+入参（示例；省略的字段表示“未指定 / 不过滤”）：
+
+```json
+{
+  "after_seq": 1234,
+  "before_seq": null,
+  "limit": 50,
+  "kind": "image",
+  "device_id": "peer-device-uuid",
+  "from_ms": 1730000000000,
+  "to_ms": 1730000600000
+}
+```
+
+约定：
+
+* `after_seq`（增量，`change_seq` 水位）与 `before_seq`（浏览，`history_id` 水位）**互斥**；都省略或给 `0` = 首拉；`limit` 缺省 20、Core 侧夹在 `1..=500`。两个序列的语义见 §4.5.6「双游标契约」，**不可混用**。
+* **过滤字段（F2，四个都可省略）**：谓词作用在 `items` 侧三列上，因此**不改变**返回结构与游标语义——`has_more` / `prev_seq` / `next_seq` 只由**匹配行**决定（不会出现短页/空页配错 `has_more`）。
+  * `kind`：`"text"` | `"image"` | `"file_list"`（`items.kind`，取值同 `ItemMeta.kind`）；
+  * `device_id`：`items.owner_device_id`（条目来源设备；本地摄入即本机 `device_id`）；
+  * `from_ms` / `to_ms`：`items.created_ts_ms`，范围 `from_ms..=to_ms` 是**闭区间**（等于 `from_ms` 或等于 `to_ms` 的行都命中；`from_ms == to_ms` 是合法的单点区间）。
+* **非法取值 → `INVALID_MESSAGE`**（fail-closed，与 `cb_list_peers` 的入参校验一致，见 §4.8.6 A 表）：未知 `kind`（含空串）、空 `device_id`、`from_ms > to_ms`、字段类型不对。**不会**静默忽略成“全量”。
+* 过滤生效时增量方向的 `next_seq` 只推进到本页最后一条**匹配**变更（被过滤掉的变更下次重扫，幂等、不漏行）；`items` 行已被保留策略/TTL 硬删的历史行无法参与 kind/设备/时间判定，因此不会出现在带过滤的 `deleted` 里（不带过滤时照旧报出）。
+
+返回（示例；`data` 结构与不带过滤时逐字段一致）：
+
+```json
+{
+  "ok": true,
+  "data": {
+    "items": [
+      { "type": "ItemMeta", "item_id": "uuid", "kind": "image", "created_ts_ms": 1730000000123 }
+    ],
+    "deleted": ["uuid-removed"],
+    "next_seq": 1240,
+    "prev_seq": 4096,
+    "has_more": true
+  }
 }
 ```
 
@@ -2358,8 +2448,8 @@ disallowed-methods = [
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | EXIT 0 |
 | `cargo test --workspace --locked` | **0 失败**（**全部通过**；23 ignored；20 个可执行测试二进制 + 2 个 doc-test 块）；`cb_core` lib 454 passed / 0 failed / 15 ignored（另 8 条 ignored 在各集成测试二进制与 doc-test 里） |
 | `cargo test -p cb_core --test arch` | **25 断言**通过（G1–G11 + H5 三连） |
-| `pwsh -NoProfile -File scripts/verify-headers.ps1` | 三份头文件 **12113 B / SHA256 `2B1604C3…`** 逐字一致；声明集 == 导出集 == **33 符号** |
-| `pwsh -NoProfile -File scripts/verify-ffi-surface.ps1` | PASS：三平台导出集一致（33），且覆盖 §4.1 的最小集合 |
+| `pwsh -NoProfile -File scripts/verify-headers.ps1` | 三份头文件 **15238 B / SHA256 `CA06FBBA…`** 逐字一致；声明集 == 导出集 == **34 符号** |
+| `pwsh -NoProfile -File scripts/verify-ffi-surface.ps1` | PASS：三平台导出集一致（34），且覆盖 §4.1 的最小集合 |
 | Windows 外壳 `dotnet build`（Core + 主应用） | 0 警告 0 错误 |
 
 #### B. 门禁自身的有效性（防止“规则写了但不生效”）
@@ -2425,14 +2515,14 @@ disallowed-methods = [
   1. FFI 的 `after_seq` 已接线：`cb_list_history` / `cb_list_peers` 直接走 `Core::list_history_page` / `list_peers_page`。
   2. `health` 投影完整：`Inner::health()` 填 `Some(store.queue_depth())` 与 `dropped_commands()`（生产容量 256 的满队列测试断言 `dropped.store > 0`、排空后 `store_cmd == 0` 而非 null）。
   3. 历史页是**双向 keyset**（`before_seq`/`prev_seq`），见 §4.5.6「双游标契约」；外壳 3 条分页 MSTest 覆盖连续翻页无重复。
+  4. `cb_list_history` 的四个过滤字段（`kind` / `device_id` / `from_ms` / `to_ms`）已接线：谓词进 SQL（`items` 侧三列），过滤下 keyset 与 `has_more` / `prev_seq` / `next_seq` 语义不变，非法取值 `INVALID_MESSAGE`（§4.8.8.7）。
 - **已知限制**（都不改变当前契约）：
   1. **Android 外壳未编译验证**：代码完成 + 4 条静态门禁绿；构建需 JDK 21 与 Gradle 依赖联网下载，当前环境未执行 `:app:compileDebugJavaWithJavac`。
   2. **测试钩子在公开面**：钩子面 7 个（`probe_store_write` / `probe_store_try_write` / `probe_cas` / `probe_event_sink` / `__test_transfer_finish` / `__test_block_shutdown_phase` / `is_shutdown`），全部 `#[doc(hidden)]`、不进 FFI；`arch.rs::l3_test_hook_surface_only_shrinks` 锁成只减，到期 2027-03-31；终态应改 `cfg(test)` 或 feature gate。
   3. **8 处** async fn 仍在 `spawn_blocking` 内调具名阻塞命令（`tofu_pin` / `get_peer_rule` / `get_item_mime` / `mark_cache_missing`）与只读池查询——彻底消除需给这些命令补 `_async`（不在 G11 needle 集内）。
   4. `cargo-perf` 未接入 CI（需允许网络安装）；接入后可替换/并行 G11。
   5. `Inner` 仍有 `test_transfer_registry` 一个测试专用字段（不可 `cfg(test)`，因集成测试经公开钩子访问；已私有 + 具名方法）。
-  6. `cb_list_history` 的过滤字段（`kind` / `device_id` / `from_ms` / `to_ms`）头文件已声明但 **FFI 尚未实现**。
-  7. **网络端点死亡后不自动重建 Transport**：driver 丢失时 fail-fast + 可见降级（`EndpointLiveness` → 退出并记原因），恢复网络需重启 Core；自动重绑定/重发现/重连会话属单独特性，不在本规范内。
+  6. **网络端点死亡后的自愈**（F1，已落地）：`NetSupervisor` 在同一 `cb-net-manager` 线程里重建**整个平面**（新 Transport + 新 mDNS + 新会话），指数退避 1s→60s（±20% 抖动），连续失败 10 次放弃并保持 `Degraded`；`instance_id`/事件 `seq`/store-CAS/`trusted_peers` 跨重建保留。**已知限制**：只由“driver 丢失”触发，不做网卡/地址变化监听（`if-watch` 类依赖留到有真实案例时再评估）；放弃后需重启应用才能恢复网络。
 
 ### 4.11.8 性能基线
 

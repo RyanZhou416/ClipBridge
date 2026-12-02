@@ -8,9 +8,12 @@ use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
 use cb_core::api::{AppConfig, CoreConfig, GlobalPolicy};
 use cb_core::clipboard::{ClipboardFileEntry, ClipboardSnapshot};
+use cb_core::model::ItemKind;
 use cb_core::policy::SizeLimits;
+use cb_core::store::HistoryFilter;
 use serde::Deserialize;
 use std::os::raw::c_char;
+use std::path::PathBuf;
 
 /// 把 C 侧 NUL 结尾字符串借成 `&str`。
 ///
@@ -154,11 +157,17 @@ struct ClipboardSnapshotDto {
 }
 
 /// `cb_list_history` 查询 DTO
-/// （头文件的 `query_json` 投影：`{after_seq?, before_seq?, limit?}`）。
+/// （头文件的 `query_json` 投影：`{after_seq?, before_seq?, limit?, kind?, device_id?,
+/// from_ms?, to_ms?}`）。
 ///
 /// 两个游标**互斥**：`after_seq` 向前增量、`before_seq` 向后浏览（见
 /// [`crate::exports::cb_list_history`] 的入口校验）。`0` 与缺省同义，两个字段都按这个
 /// 编码处理，避免外壳把 `0` 当成“合法游标”而触发误判。
+///
+/// 四个过滤字段（F2）由 [`Self::filter`] 校验并投影成
+/// [`cb_core::store::HistoryFilter`]：**非法取值是参数错误**（`INVALID_MESSAGE`），
+/// 不像未知字段那样被 serde 静默忽略——否则一次拼错的 `kind` 会悄悄退化成
+/// “全类型”，外壳看不出自己筛了个空气。
 ///
 /// 头文件从未声明基于 `cursor` 的倒序翻页，因此这里没有 `cursor` 字段：未知字段由
 /// serde 忽略，不会出现“两套分页游标”的分叉。
@@ -174,6 +183,70 @@ pub(crate) struct HistoryQueryDto {
 	/// （LoadMore），与 `after_seq` 互斥；`None` / `Some(0)` 都表示“未指定”。
 	#[serde(default)]
 	pub(crate) before_seq: Option<u64>,
+	/// F2 过滤：只保留该类型（`text` / `image` / `file_list`）。
+	#[serde(default)]
+	pub(crate) kind: Option<String>,
+	/// F2 过滤：只保留该来源设备（`items.owner_device_id`）。
+	#[serde(default)]
+	pub(crate) device_id: Option<String>,
+	/// F2 过滤：`items.created_ts_ms >= from_ms`（闭区间下界，含端点）。
+	#[serde(default)]
+	pub(crate) from_ms: Option<i64>,
+	/// F2 过滤：`items.created_ts_ms <= to_ms`（闭区间上界，含端点）。
+	#[serde(default)]
+	pub(crate) to_ms: Option<i64>,
+}
+
+impl HistoryQueryDto {
+	/// 把四个过滤字段校验并投影成 `HistoryFilter`（借用本 DTO 的 `device_id`）。
+	///
+	/// fail-closed 的判据（全部映射成 `INVALID_MESSAGE`，**不静默忽略**）：
+	/// - `kind` 不是 `text` / `image` / `file_list`（含空串、大小写不符）；
+	/// - `device_id` 是空串（空设备号不是“不过滤”，是拼错了参数）；
+	/// - `from_ms > to_ms`（空区间；`from_ms == to_ms` 是合法的单点闭区间）。
+	///
+	/// `kind` / `device_id` 的类型错误（例如给数字）在 serde 反序列化阶段就已经
+	/// 失败，同样是 `INVALID_MESSAGE`。
+	pub(crate) fn filter(&self) -> anyhow::Result<HistoryFilter<'_>> {
+		let kind = match self.kind.as_deref() {
+			None => None,
+			Some(raw) => Some(parse_item_kind(raw)?),
+		};
+		let device_id = match self.device_id.as_deref() {
+			None => None,
+			Some("") => {
+				return Err(FfiError::invalid_msg(
+					"device_id must not be empty (omit the field to disable the filter)",
+				));
+			}
+			Some(raw) => Some(raw),
+		};
+		let filter = HistoryFilter {
+			kind,
+			device_id,
+			from_ms: self.from_ms,
+			to_ms: self.to_ms,
+		};
+		// 区间合法性只有一条规则，出处与 Core/Store 相同（`HistoryFilter::validate`），
+		// 这里只是把错误码换成调用方参数错误该有的 `INVALID_MESSAGE`。
+		filter
+			.validate()
+			.map_err(|e| FfiError::invalid_msg(format!("invalid history filter: {e:#}")))?;
+		Ok(filter)
+	}
+}
+
+/// `ItemKind` 的 wire 形态（与 `ItemMeta.kind` 的 serde snake_case、`items.kind` 的
+/// CHECK 约束同一组取值）。未知值 → `INVALID_MESSAGE`（fail-closed）。
+fn parse_item_kind(raw: &str) -> anyhow::Result<ItemKind> {
+	match raw {
+		"text" => Ok(ItemKind::Text),
+		"image" => Ok(ItemKind::Image),
+		"file_list" => Ok(ItemKind::FileList),
+		other => Err(FfiError::invalid_msg(format!(
+			"invalid kind: {other} (expected text|image|file_list)"
+		))),
+	}
 }
 
 fn default_limit() -> usize {
@@ -400,9 +473,98 @@ pub fn parse_snapshot(json: &str) -> anyhow::Result<(ClipboardSnapshot, ShareMod
 	Ok((snap, dto.share_mode))
 }
 
+/// `cb_restore_backup`（F3）的请求 DTO。
+///
+/// 入参：`{"backup_dir":"...","data_dir":"...","cache_dir":"...","overwrite":false}`
+#[derive(Debug, serde::Deserialize)]
+struct RestoreBackupDto {
+	backup_dir: String,
+	data_dir: String,
+	cache_dir: String,
+	/// 目标 `data_dir` 已有数据时必须显式 `true`（缺省 = 只允许空/全新目标）。
+	#[serde(default)]
+	overwrite: bool,
+}
+
+/// `cb_restore_backup` 的**已校验**入参。
+#[derive(Debug, Clone)]
+pub struct RestoreCfg {
+	pub backup_dir: PathBuf,
+	pub data_dir: PathBuf,
+	pub cache_dir: PathBuf,
+	pub overwrite: bool,
+}
+
+/// 解析并校验 `cb_restore_backup` 的 `cfg_json`（F3：pre-init 覆盖式恢复）。
+///
+/// 为什么在 `parse_cfg` 的同一层多做一步白名单：`cb_init` 的 `data_dir` / `cache_dir`
+/// 只是**只读字符串**（Core 侧自己 `create_dir_all`），而恢复会 `rename`/替换目标
+/// 目录、还会在它旁边建 `*.restore-partial`。也就是说路径在这里是**写入/改名凭据**，
+/// 必须 fail-closed（§4.11.2 #6 的同一口径）：空串、首尾空白、控制字符、`..` 穿越、
+/// 没有 `file_name()` 的根路径一律 `INVALID_MESSAGE`。
+pub fn parse_restore_cfg(json: &str) -> anyhow::Result<RestoreCfg> {
+	let dto: RestoreBackupDto = serde_json::from_str(json)
+		.map_err(|e| FfiError::invalid_msg(format!("invalid restore cfg_json: {e}")))?;
+	let backup_dir = restore_dir("backup_dir", &dto.backup_dir)?;
+	let data_dir = restore_dir("data_dir", &dto.data_dir)?;
+	let cache_dir = restore_dir("cache_dir", &dto.cache_dir)?;
+
+	// 自证灾难：把 backup_dir 当成目标，恢复会把备份自己 rename 走。
+	if backup_dir == data_dir || backup_dir == cache_dir {
+		return Err(FfiError::invalid_msg(
+			"backup_dir must not be the restore target (data_dir / cache_dir)",
+		));
+	}
+
+	Ok(RestoreCfg {
+		backup_dir,
+		data_dir,
+		cache_dir,
+		overwrite: dto.overwrite,
+	})
+}
+
+/// 单个目录字段的白名单校验（恢复的写入/改名凭据）。
+fn restore_dir(field: &'static str, raw: &str) -> anyhow::Result<PathBuf> {
+	if raw.trim().is_empty() {
+		return Err(FfiError::invalid_msg(format!("{field} must not be empty")));
+	}
+	// 首尾空白会被部分平台静默裁剪（NTFS 尾点/空格、Win32 路径规范化），
+	// 于是“校验的那份”和“实际落盘的那份”不是同一个路径。
+	if raw.trim() != raw {
+		return Err(FfiError::invalid_msg(format!(
+			"{field} must not carry leading/trailing whitespace: {raw:?}"
+		)));
+	}
+	// 控制字符（含 NUL）不进文件系统路径（与 util::path 的口径一致）。
+	if raw.bytes().any(|byte| byte < 0x20) {
+		return Err(FfiError::invalid_msg(format!(
+			"{field} contains control characters"
+		)));
+	}
+	let path = PathBuf::from(raw);
+	// 穿越：恢复会把目标目录整个 rename 走，任何 `..` 都让“目标”落在不可预期的位置。
+	for component in path.components() {
+		if matches!(component, std::path::Component::ParentDir) {
+			return Err(FfiError::invalid_msg(format!(
+				"{field} must not contain `..`: {raw}"
+			)));
+		}
+	}
+	// 根目录 / `.` / `..` 没有 file_name：无法在它旁边构造 `*.restore-partial`。
+	let has_name = path.file_name().is_some_and(|name| !name.is_empty());
+	if !has_name {
+		return Err(FfiError::invalid_msg(format!(
+			"{field} must name a directory (not a filesystem root): {raw}"
+		)));
+	}
+	Ok(path)
+}
+
 #[cfg(test)]
 mod tests {
-	use super::{parse_cfg, password_weakness_reason};
+	use super::{parse_cfg, parse_restore_cfg, password_weakness_reason, HistoryQueryDto};
+	use std::path::PathBuf;
 
 	/// 构造一份字段齐全、仅密码可变的合法 cfg JSON（parse_cfg 不访问文件系统）。
 	fn cfg_json(password: &str) -> String {
@@ -485,5 +647,155 @@ mod tests {
 			password_weakness_reason(&cfg.account_password, &cfg.account_uid),
 			Some("too_short")
 		);
+	}
+
+	/// 反序列化 + 在同一个作用域里用 `filter()`（返回值借用 DTO，不能跨作用域外带）。
+	fn with_dto<T>(json: &str, f: impl FnOnce(&HistoryQueryDto) -> T) -> T {
+		let dto: HistoryQueryDto = serde_json::from_str(json)
+			.unwrap_or_else(|e| panic!("query json {json} 解析失败: {e}"));
+		f(&dto)
+	}
+
+	/// F2：四个过滤字段都能解析；缺省 = 不过滤（全 `None`）。
+	#[test]
+	fn history_filter_parses_all_four_fields() {
+		with_dto("{}", |dto| {
+			let filter = dto.filter().expect("缺省过滤字段合法");
+			assert!(filter.kind.is_none());
+			assert!(filter.device_id.is_none());
+			assert!(filter.from_ms.is_none());
+			assert!(filter.to_ms.is_none());
+		});
+
+		with_dto(
+			r#"{"kind":"image","device_id":"peer-a","from_ms":100,"to_ms":200}"#,
+			|dto| {
+				let filter = dto.filter().expect("合法过滤字段");
+				assert_eq!(filter.kind, Some(cb_core::model::ItemKind::Image));
+				assert_eq!(filter.device_id, Some("peer-a"));
+				assert_eq!(filter.from_ms, Some(100));
+				assert_eq!(filter.to_ms, Some(200));
+			},
+		);
+
+		// 三个 kind 的 wire 名与 `ItemMeta.kind` 的 serde snake_case 一致。
+		for (wire, expected) in [
+			("text", cb_core::model::ItemKind::Text),
+			("image", cb_core::model::ItemKind::Image),
+			("file_list", cb_core::model::ItemKind::FileList),
+		] {
+			with_dto(&format!(r#"{{"kind":"{wire}"}}"#), |dto| {
+				assert_eq!(
+					dto.filter().expect("合法 kind").kind,
+					Some(expected.clone()),
+					"kind={wire}"
+				);
+			});
+		}
+
+		// 单点闭区间（from == to）合法。
+		with_dto(r#"{"from_ms":5,"to_ms":5}"#, |dto| {
+			assert!(dto.filter().is_ok(), "from_ms == to_ms 是合法的单点区间");
+		});
+	}
+
+	/// F2（fail-closed）：非法取值必须是参数错误，**不静默忽略**——一次拼错的
+	/// `kind` 悄悄退化成“全类型”会让外壳以为自己筛过了。
+	#[test]
+	fn history_filter_rejects_invalid_values() {
+		let cases = [
+			(r#"{"kind":"file"}"#, "kind"),
+			(r#"{"kind":""}"#, "kind"),
+			(r#"{"kind":"TEXT"}"#, "kind"),
+			(r#"{"device_id":""}"#, "device_id"),
+			(r#"{"from_ms":200,"to_ms":100}"#, "from_ms"),
+		];
+		for (json, expected) in cases {
+			with_dto(json, |dto| {
+				let error = dto
+					.filter()
+					.err()
+					.unwrap_or_else(|| panic!("query json {json} 必须被拒绝"));
+				let message = format!("{error:#}");
+				assert!(
+					message.contains(expected),
+					"query json {json} 的错误必须点名 {expected}（实际: {message}）"
+				);
+			});
+		}
+
+		// 类型错误在 serde 阶段就失败（同样是 INVALID_MESSAGE，不是“忽略该字段”）。
+		for json in [
+			r#"{"kind":123}"#,
+			r#"{"device_id":42}"#,
+			r#"{"from_ms":"100"}"#,
+			r#"{"to_ms":1.5}"#,
+		] {
+			assert!(
+				serde_json::from_str::<HistoryQueryDto>(json).is_err(),
+				"query json {json} 的类型错误必须让反序列化失败"
+			);
+		}
+	}
+
+	/// 恢复入参（F3）：三个目录缺一不可、`overwrite` 缺省 false。
+	#[test]
+	fn parse_restore_cfg_accepts_three_dirs_and_defaults_overwrite_false() {
+		let cfg = parse_restore_cfg(
+			r#"{"backup_dir":"C:/bak","data_dir":"C:/data","cache_dir":"C:/data/cache"}"#,
+		)
+		.expect("合法恢复入参");
+		assert_eq!(cfg.backup_dir, PathBuf::from("C:/bak"));
+		assert_eq!(cfg.data_dir, PathBuf::from("C:/data"));
+		// 真实布局里 cache_dir 就在 data_dir 之下，必须允许。
+		assert_eq!(cfg.cache_dir, PathBuf::from("C:/data/cache"));
+		assert!(
+			!cfg.overwrite,
+			"overwrite 缺省必须是 false（危险动作要显式声明）"
+		);
+
+		let cfg = parse_restore_cfg(
+			r#"{"backup_dir":"/bak","data_dir":"/data","cache_dir":"/cache","overwrite":true}"#,
+		)
+		.expect("合法恢复入参（overwrite=true）");
+		assert!(cfg.overwrite);
+	}
+
+	/// 恢复入参 fail-closed（§4.11.2 #6）：这些路径会被用来 `rename`/替换目标目录，
+	/// 空串 / 首尾空白 / 控制字符 / `..` 穿越 / 根路径一律拒绝。
+	#[test]
+	fn parse_restore_cfg_rejects_unsafe_paths() {
+		let unsafes = [
+			"",
+			"   ",
+			" /bak",
+			"/bak ",
+			"/ba\u{0}k",
+			"../escape",
+			"/bak/../escape",
+			"/",
+			".",
+		];
+		for value in unsafes {
+			let json = serde_json::json!({
+				"backup_dir": value,
+				"data_dir": "/data",
+				"cache_dir": "/cache",
+			})
+			.to_string();
+			let Err(error) = parse_restore_cfg(&json) else {
+				panic!("backup_dir={value:?} 必须被拒绝");
+			};
+			assert!(
+				format!("{error:#}").contains("backup_dir"),
+				"backup_dir={value:?} 的错误必须点名字段（实际: {error:#}）"
+			);
+		}
+
+		// 自证灾难：备份目录 == 恢复目标，恢复会把备份自己 rename 走。
+		let error =
+			parse_restore_cfg(r#"{"backup_dir":"/same","data_dir":"/same","cache_dir":"/cache"}"#)
+				.expect_err("backup_dir == data_dir 必须被拒绝");
+		assert!(format!("{error:#}").contains("must not be the restore target"));
 	}
 }

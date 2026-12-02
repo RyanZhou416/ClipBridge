@@ -19,6 +19,8 @@ mod reader;
 mod schema;
 mod wal;
 
+pub use history::HistoryFilter;
+
 pub use reader::read_pool_size;
 
 pub use reader::StoreReader;
@@ -27,6 +29,8 @@ pub use schema::SCHEMA_VERSION;
 
 pub use wal::CheckpointOutcome;
 pub(crate) use wal::{count_table_rows_on, vacuum_into_connection};
+/// pre-init 恢复（F3）的只读探测：`user_version` 读取与“目标库是否被占用”。
+pub(crate) use wal::{probe_exclusive, read_user_version, DbAvailability};
 
 pub use wal::WAL_AUTOCHECKPOINT_PAGES;
 

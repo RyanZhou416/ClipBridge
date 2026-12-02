@@ -14,7 +14,7 @@
 //!
 //! 真正的 C ABI 实现只存在于 `cb_core_ffi`（`crates/cb_core_ffi`），只写一次。本 crate
 //! 仍然是独立的 cdylib / ABI 边界包（路径、包名、`crate-type` 与头文件都不变），只是通过
-//! `pub use cb_core_ffi::exports::*;` 把同一份完整导出表面（§4.8.7 的 33 个符号）挂到这里。
+//! `pub use cb_core_ffi::exports::*;` 把同一份完整导出表面（§4.8.7 的 34 个符号）挂到这里。
 //!
 //! `bridge.rs` / `error.rs` 保留为一行 re-export shim，以维持文档中的目录布局。
 

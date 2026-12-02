@@ -100,7 +100,8 @@ CB_API const char* CB_CALL cb_run_gc(cb_handle h, const char* reason_json);
  * 历史列表的两个游标属于**两个不同的序列**（change_seq 变更序 / history_id 展示序），
  * 见下面历史查询入口的“两个序列不许混用”一节。
  */
-/* query_json: {after_seq?:u64, before_seq?:u64, limit:u32, kind?, device_id?, from_ms?, to_ms?}
+/* query_json: {after_seq?:u64, before_seq?:u64, limit:u32,
+ *             kind?:string, device_id?:string, from_ms?:i64, to_ms?:i64}
  *   两个游标**互斥**（同时给非 0 值 → INVALID_MESSAGE），一次只选一个方向：
  *   - after_seq：增量（向前）。取上一次返回的 next_seq，返回 change_seq > n 的**升序**页
  *     （按变更顺序；同一 item 在本页折叠成“当前终态”，只会出现在 items 或 deleted
@@ -131,7 +132,22 @@ CB_API const char* CB_CALL cb_run_gc(cb_handle h, const char* reason_json);
  *   - 只保证 **TTL 窗口内**的变更（默认 7 天，到期由 Core 分批裁剪）：滞后超过窗口的
  *     消费者，其水位以下的删除记录已经不存在，**必须做一次全量对账**（首拉 + 本地差集），
  *     不能假设“没收到 deleted 就等于还在”。
- *   - clear_core_db 是整库重置，不逐条记变更：外壳应据 instance_id 变化做全量重建。 */
+ *
+ * 过滤字段（四个都可省略；**本版已支持**，谓词作用在 items 侧三列上）：
+ *   - kind：'text' | 'image' | 'file_list'（匹配 items.kind，取值同 ItemMeta.kind）；
+ *   - device_id：匹配 items.owner_device_id（条目来源设备；本地摄入即本机 device_id）；
+ *   - from_ms / to_ms：匹配 items.created_ts_ms，范围 from_ms..=to_ms 是**闭区间**
+ *     （等于 from_ms 或等于 to_ms 的行都命中；from_ms == to_ms 是合法单点区间）。
+ *   - 过滤**不改变游标语义**：返回的仍是“匹配行”的连续一段，
+ *     has_more/prev_seq/next_seq 只由匹配行决定（不会出现短页/空页配错 has_more）。
+ *   - 过滤生效时增量方向的 next_seq 只推进到本页最后一条**匹配**变更（被过滤掉的
+ *     变更下次会重扫，幂等、不漏行）；items 行已被硬删（保留策略/TTL）的历史行无法
+ *     参与 kind/设备/时间判定，因此不会出现在带过滤的 deleted 里（不过滤时照旧报出）。
+ *   - **非法取值返回 INVALID_MESSAGE，不静默忽略**：未知 kind（含空串）、空
+ *     device_id、from_ms > to_ms、字段类型不对。
+ *
+ * 其余语义见上面几节；clear_core_db 是整库重置，不逐条记变更：外壳应据
+ * instance_id 变化做全量重建。 */
 CB_API const char* CB_CALL cb_list_history(cb_handle h, const char* query_json);
 CB_API const char* CB_CALL cb_get_item_meta(cb_handle h, const char* item_id_json);
 /* query_json: {after_seq?:u64}；data: {peers:[PeerStatus], next_seq:u64}
@@ -168,10 +184,31 @@ CB_API int CB_CALL cb_logs_delete_before(cb_handle h, int64_t cutoff_ms, int64_t
 CB_API int CB_CALL cb_logs_delete_by_ids(cb_handle h, const char* ids_json, int64_t* out_deleted);
 
 /* ---------------- 维护 / 导出 ---------------- */
-/* 单向导出备份；目标必须为空目录或不存在。data: BackupInfo（见 4.9.10） */
+/* 导出备份；目标必须为空目录或不存在。data: BackupInfo（见 4.9.10）。
+ * 恢复入口是同级的 cb_restore_backup（本入口的形状/语义未因它改变）。 */
 CB_API const char* CB_CALL cb_export_backup(cb_handle h, const char* req_json);
 CB_API const char* CB_CALL cb_clear_core_db(cb_handle h);
 CB_API const char* CB_CALL cb_clear_logs_db(cb_handle h);
+/* **pre-init** 覆盖式灾难恢复（F3）：把备份目录原子地换到 data_dir。
+ * **无句柄**（与 cb_init 同级）：只能在 cb_init 之前 / cb_shutdown 之后调用；
+ * 不注册句柄、不启动 runtime、不产生任何事件。
+ * cfg_json: {"backup_dir":"...","data_dir":"...","cache_dir":"...","overwrite":false}
+ * - backup_dir 必须是 cb_export_backup 的产物：core.db 可打开且 user_version 在支持
+ *   范围内、logs.db 存在。cache/ 内容镜像**可选**——include_content=false 的
+ *   元数据-only 备份同样可恢复（恢复后 content_cache.present 由 cb_init 的启动对账
+ *   改成 0，正文可按需从对端重拉）；
+ * - data_dir 已有数据时必须显式 overwrite=true（缺省 false）；
+ * - 失败一律**不动目标目录**：备份缺 core.db/logs.db（或 core.db 打不开、user_version
+ *   超出支持范围、cache 存在但不是目录）/ 参数或路径非法（含 `..` 穿越、根路径）/
+ *   目标非空但未 overwrite → INVALID_MESSAGE；
+ * - 目标 core.db 正被运行中的 Core 独占 → CORE_BUSY（retryable=true，§4.7.2）：
+ *   只探测、不强删，关掉 Core 后重试即可；
+ * 实现：先复制到 data_dir 同级的 *.restore-partial，再 rename 原子替换；发布失败回滚
+ * 旧目录（不存在半新半旧的目录）。内容缓存在备份里存在时尽力合并（CAS 按 sha256
+ * 寻址、幂等），缺失由 cb_init 的启动对账改成 present=0。
+ * 成功: {"ok":true,"data":{"data_dir":"...","cache_dir":"...","core_db_bytes":N,
+ *        "logs_db_bytes":N,"content_bytes":N,"replaced_existing":bool,"created_at_ms":N}} */
+CB_API const char* CB_CALL cb_restore_backup(const char* cfg_json);
 
 #ifdef __cplusplus
 }

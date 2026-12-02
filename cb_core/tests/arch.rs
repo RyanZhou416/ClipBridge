@@ -46,8 +46,8 @@ const FILE_LINE_BUDGET: usize = 600;
 const DIR_ENTRY_BUDGET: usize = 8;
 
 /// 三份头文件必须导出的符号数（§4.8.7：4 生命周期 + 10 命令 + 7 查询 + 9 日志
-/// + 3 维护）。
-const HEADER_SYMBOL_COUNT: usize = 33;
+/// + 4 维护[导出 / **恢复** / 清库×2]）。
+const HEADER_SYMBOL_COUNT: usize = 34;
 
 /// 一条存量豁免。
 struct Exemption {

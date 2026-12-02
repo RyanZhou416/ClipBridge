@@ -115,6 +115,14 @@ pub(crate) struct Health {
 	pub queues: QueueDepths,
 	pub dropped: DroppedCounts,
 	pub cpu_slots: CpuSlots,
+	/// 网络执行体的自愈快照（§4.4.8）：重建尝试次数 / 最近原因 / 是否已放弃。
+	///
+	/// `None` = 本 Core 关闭了网络（`disable_network`）。类型是
+	/// [`crate::net::NetHealth`]（网络侧定义的**跨线程可读**投影）：它只包含
+	/// 监督器用原子/短锁维护的事实，不包含 `cb-net-manager` 线程私有的会话计数
+	/// ——那些要跨执行体往返才能读到，§4.5.1 明确禁止。
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub net: Option<crate::net::NetHealth>,
 	/// 最近一次关闭报告（未关闭过则为 `null`）。
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub shutdown: Option<ShutdownReport>,
@@ -132,6 +140,7 @@ impl Health {
 			queues: QueueDepths::default(),
 			dropped: DroppedCounts::default(),
 			cpu_slots: CpuSlots::default(),
+			net: None,
 			shutdown: None,
 			tasks_alive: 0,
 		}
@@ -184,6 +193,39 @@ mod tests {
 		let json = serde_json::to_value(&health).unwrap();
 		assert_eq!(json["phase"], "DEGRADED");
 		assert_eq!(json["degraded_reason"], "cas reconcile failed");
+	}
+
+	/// F1：`health.net` 是网络自愈的可见投影——关闭网络时**整体省略**（不是伪造
+	/// 一个 0 次重建的对象），有网络时重建次数/原因/放弃标志都可见。
+	#[test]
+	fn net_recovery_snapshot_is_visible_only_when_network_is_enabled() {
+		let disabled = Health::new(Phase::Running, None);
+		let json = serde_json::to_value(&disabled).unwrap();
+		assert!(
+			json.get("net").is_none(),
+			"disable_network 的 Core 不该凭空出现 health.net"
+		);
+
+		let mut health = Health::new(Phase::Degraded, Some("net transport unusable".to_string()));
+		health.net = Some(crate::net::NetHealth {
+			alive: true,
+			restart_attempts: 3,
+			last_restart_reason: Some("endpoint accept stream ended".to_string()),
+			unrecoverable: false,
+			session_counts: None,
+		});
+		let json = serde_json::to_value(&health).unwrap();
+		assert_eq!(json["net"]["alive"], true);
+		assert_eq!(json["net"]["restart_attempts"], 3);
+		assert_eq!(
+			json["net"]["last_restart_reason"],
+			"endpoint accept stream ended"
+		);
+		assert_eq!(json["net"]["unrecoverable"], false);
+		assert!(
+			json["net"].get("session_counts").is_none(),
+			"从查询线程读不到的会话计数必须省略（不可得 ≠ 0）"
+		);
 	}
 
 	#[test]

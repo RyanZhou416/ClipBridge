@@ -85,6 +85,7 @@ mod tests {
 			account_uid: "uid".into(),
 			capabilities: vec!["file".into()],
 			client_nonce: Some("n1".into()),
+			device_name: Some("Dev A".into()),
 			data_ports: vec![5001, 5002, 5003],
 		};
 		let json = serde_json::to_vec(&hello).expect("serialize Hello");
@@ -98,6 +99,7 @@ mod tests {
 			reply_to: None,
 			server_device_id: "dev-b".into(),
 			protocol_version: PROTOCOL_VERSION,
+			device_name: None,
 			data_ports: vec![6001],
 		};
 		let json = serde_json::to_vec(&ack).expect("serialize HelloAck");
@@ -149,12 +151,70 @@ mod tests {
 			account_uid: "uid".into(),
 			capabilities: Vec::new(),
 			client_nonce: None,
+			device_name: None,
 			data_ports: Vec::new(),
 		};
 		let json = serde_json::to_string(&quiet).expect("serialize empty-port Hello");
 		assert!(
 			!json.contains("data_ports"),
 			"空端口列表必须从线格式中省略: {json}"
+		);
+	}
+
+	/// F4（体验债）：`Hello`/`HelloAck` 的 `device_name` 走控制流 JSON 无损往返；
+	/// 旧对端（无此字段）解出 `None`，本端没有名字时也不写进线格式。
+	#[test]
+	fn hello_device_name_roundtrip_and_legacy_default_is_none() {
+		let hello = CtrlMsg::Hello {
+			msg_id: None,
+			protocol_version: PROTOCOL_VERSION,
+			device_id: "dev-a".into(),
+			account_uid: "uid".into(),
+			capabilities: Vec::new(),
+			client_nonce: None,
+			device_name: Some("书房的笔记本".into()),
+			data_ports: Vec::new(),
+		};
+		let json = serde_json::to_string(&hello).expect("serialize Hello");
+		assert!(
+			json.contains("device_name"),
+			"有名字时必须写进线格式: {json}"
+		);
+		match serde_json::from_str::<CtrlMsg>(&json).expect("deserialize Hello") {
+			CtrlMsg::Hello { device_name, .. } => {
+				assert_eq!(device_name.as_deref(), Some("书房的笔记本"));
+			}
+			other => panic!("expected Hello, got {other:?}"),
+		}
+
+		// 旧对端（payload 里没有 device_name）：必须照常解码成 None，握手不失败。
+		// 直接删掉已序列化 JSON 中的该字段来模拟旧线格式 —— 不在本文件里再写一份
+		// 手写事件 JSON（G10：`"type"` 字面量只允许出现在 `api/events.rs`）。
+		let mut without_name = serde_json::to_value(&hello).expect("serialize Hello to value");
+		without_name
+			.as_object_mut()
+			.expect("Hello JSON is an object")
+			.remove("device_name");
+		match serde_json::from_value::<CtrlMsg>(without_name).expect("legacy Hello must decode") {
+			CtrlMsg::Hello { device_name, .. } => assert_eq!(
+				device_name, None,
+				"缺 device_name 的旧 payload 必须解出 None（不能解码失败）"
+			),
+			other => panic!("expected Hello, got {other:?}"),
+		}
+
+		// 本端没有名字（None）：线格式不出现该字段（与旧版逐字一致）。
+		let quiet = CtrlMsg::HelloAck {
+			reply_to: None,
+			server_device_id: "srv".into(),
+			protocol_version: PROTOCOL_VERSION,
+			device_name: None,
+			data_ports: Vec::new(),
+		};
+		let json = serde_json::to_string(&quiet).expect("serialize quiet HelloAck");
+		assert!(
+			!json.contains("device_name"),
+			"None 必须从线格式中省略: {json}"
 		);
 	}
 

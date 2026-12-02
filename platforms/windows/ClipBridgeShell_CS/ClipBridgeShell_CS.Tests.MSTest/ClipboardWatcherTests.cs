@@ -663,6 +663,12 @@ public class ClipboardWatcherTests
         {
             return Task.FromResult(new BackupInfo());
         }
+
+        public Task<RestoreBackupInfo> RestoreBackupAsync(string backupDir, CancellationToken ct = default)
+        {
+            // 测试替身不做真实恢复（会 rename data_dir）：返回空结果即可。
+            return Task.FromResult(new RestoreBackupInfo());
+        }
     }
 
     private sealed class CapturingLoggerFactory : ILoggerFactory

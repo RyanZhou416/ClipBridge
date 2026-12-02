@@ -56,6 +56,8 @@ $required = @(
     'cb_logs_write', 'cb_logs_query_latest', 'cb_logs_stats',
     # 统计
     'cb_query_cache_stats',
+    # 备份 / 恢复（F3：导出与 pre-init 覆盖式恢复必须同时存在，否则备份无法使用）
+    'cb_export_backup', 'cb_restore_backup',
     # ABI 探针（4.2.1 冻结口径）
     'cb_get_ffi_version'
 )

@@ -7,6 +7,8 @@ use super::*;
 
 use crate::store::schema::changes;
 
+use rusqlite::types::Value;
+
 impl Store {
 	/// 向数据库插入元数据和历史信息。
 	///
@@ -374,6 +376,81 @@ impl Store {
 		bucket_ms: i64,
 	) -> anyhow::Result<Vec<ActivityBucket>> {
 		query_activity_buckets(&self.conn, start_ts_ms, end_ts_ms, bucket_ms)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// F2：`cb_list_history` 的过滤字段（kind / device_id / from_ms / to_ms）
+// ---------------------------------------------------------------------------
+
+/// `history` 分页的过滤条件，作用在 **`items` 侧**的三列上：
+/// `i.kind` / `i.owner_device_id` / `i.created_ts_ms`。
+///
+/// 四个字段都可省略：`HistoryFilter::default()` 等于“不过滤”，行为与 F2 之前
+/// 逐行一致。时间范围是**闭区间** `from_ms..=to_ms`：`created_ts_ms` 恰好等于
+/// `from_ms` 或 `to_ms` 的行都算命中；`from_ms == to_ms` 是合法的单点区间，
+/// `from_ms > to_ms` 不是（[`HistoryFilter::validate`] 拒绝，绝不当成“查不到”）。
+///
+/// 过滤谓词**必须**进 SQL，理由见 [`HistoryFilter::push_sql`]。
+#[derive(Debug, Clone, Default)]
+pub struct HistoryFilter<'a> {
+	/// 只保留该 `kind`（`items.kind`）。
+	pub kind: Option<ItemKind>,
+	/// 只保留该来源设备（`items.owner_device_id`，入库时取 `meta.source_device_id`）。
+	pub device_id: Option<&'a str>,
+	/// `items.created_ts_ms >= from_ms`（闭区间下界）。
+	pub from_ms: Option<i64>,
+	/// `items.created_ts_ms <= to_ms`（闭区间上界）。
+	pub to_ms: Option<i64>,
+}
+
+impl HistoryFilter<'_> {
+	/// 过滤条件**自身**是否成立：目前只有 `from_ms <= to_ms`。
+	///
+	/// 空区间是**参数错误**而不是“查不到任何行”——静默返回空页会让调用方以为
+	/// 这段时间本来就没有历史。
+	pub fn validate(&self) -> anyhow::Result<()> {
+		if let (Some(from), Some(to)) = (self.from_ms, self.to_ms) {
+			anyhow::ensure!(
+				from <= to,
+				"from_ms 必须 <= to_ms（闭区间 from_ms..=to_ms）：from_ms={from}, to_ms={to}"
+			);
+		}
+		Ok(())
+	}
+
+	/// 把过滤条件追加成 `AND ...` 谓词，并按出现顺序收集绑定值。
+	///
+	/// # 为什么必须进 SQL（不能先取页再筛）
+	///
+	/// 分页是 keyset（`history_id < ?` / `change_seq > ?` + `LIMIT limit+1`，无
+	/// OFFSET）：“下一页”由本页**实际返回**的行决定。先取 `limit` 行再在内存里
+	/// 筛，返回的会是短页甚至空页，而 `has_more` / `prev_seq` / `next_seq` 仍按
+	/// 未筛的行数算——外壳据此翻页会跳过整段匹配行。
+	///
+	/// # 谓词落在 `items` 侧
+	///
+	/// `items` 已被保留策略/TTL 硬删的历史行（LEFT JOIN 落空 → 三列全 NULL）
+	/// 不匹配任何过滤条件，因此**不会**出现在 `deleted` 里：它们的 kind / 来源
+	/// 设备 / 创建时间已经无从判定，强行归类只会是伪造。不带过滤字段时这些行
+	/// 照旧以 `deleted` 报出。
+	pub(super) fn push_sql(&self, sql: &mut String, values: &mut Vec<Value>) {
+		if let Some(kind) = self.kind.as_ref() {
+			sql.push_str(" AND i.kind = ?");
+			values.push(Value::Text(Store::kind_to_str(kind).to_owned()));
+		}
+		if let Some(device_id) = self.device_id {
+			sql.push_str(" AND i.owner_device_id = ?");
+			values.push(Value::Text(device_id.to_owned()));
+		}
+		if let Some(from) = self.from_ms {
+			sql.push_str(" AND i.created_ts_ms >= ?");
+			values.push(Value::Integer(from));
+		}
+		if let Some(to) = self.to_ms {
+			sql.push_str(" AND i.created_ts_ms <= ?");
+			values.push(Value::Integer(to));
+		}
 	}
 }
 

@@ -68,12 +68,14 @@ fn handshake_messages_are_allowed_before_auth() {
 			account_uid: "uid".into(),
 			capabilities: Vec::new(),
 			client_nonce: None,
+			device_name: None,
 			data_ports: Vec::new(),
 		},
 		CtrlMsg::HelloAck {
 			reply_to: None,
 			server_device_id: "srv".into(),
 			protocol_version: PROTOCOL_VERSION,
+			device_name: None,
 			data_ports: Vec::new(),
 		},
 		CtrlMsg::OpaqueStart {
@@ -203,4 +205,47 @@ fn hello_device_id_rejects_empty_and_malformed_ids() {
 	// 边界：恰好 128 字节的合法 id 仍然放行（上限是 `<` 还是 `<=` 的回归点）。
 	let max_len_id = "a".repeat(128);
 	assert_eq!(hello_device_id_problem(local, &max_len_id), None);
+}
+
+/// F4（体验债）：`Hello.device_name` 是**纯展示**字段 —— 非法名字只会被丢弃
+/// （`None`），绝不能让握手失败；但也不能把控制字符/超长内容放进事件与 UI。
+#[test]
+fn hello_device_name_is_discarded_not_fatal() {
+	use super::sanitize_hello_device_name;
+
+	// 正常名字：原样保留（含非 ASCII：设备名是用户自己的语言）。
+	assert_eq!(
+		sanitize_hello_device_name(Some("书房 MacBook")),
+		Some("书房 MacBook".to_string())
+	);
+	// 首尾空白被裁掉，不整条丢弃。
+	assert_eq!(
+		sanitize_hello_device_name(Some("  Living Room PC  ")),
+		Some("Living Room PC".to_string())
+	);
+
+	// 非法/无意义：一律 None（不拒绝握手、不截断、不猜）。
+	for raw in [
+		None,
+		Some(""),
+		Some("   "),
+		Some("\u{7}bell"),
+		Some("line\nbreak"),
+		Some("\u{1b}[31mred"),
+	] {
+		assert_eq!(
+			sanitize_hello_device_name(raw),
+			None,
+			"非法 device_name 必须整条丢弃: {raw:?}"
+		);
+	}
+
+	// 上限边界：64 字节放行、65 字节丢弃（与 MAX_HELLO_DEVICE_NAME_BYTES 对齐）。
+	let max_len = "a".repeat(crate::proto::limits::MAX_HELLO_DEVICE_NAME_BYTES);
+	assert_eq!(
+		sanitize_hello_device_name(Some(&max_len)),
+		Some(max_len.clone())
+	);
+	let too_long = "a".repeat(crate::proto::limits::MAX_HELLO_DEVICE_NAME_BYTES + 1);
+	assert_eq!(sanitize_hello_device_name(Some(&too_long)), None);
 }

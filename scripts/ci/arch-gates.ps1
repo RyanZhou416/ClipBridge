@@ -18,7 +18,7 @@
                  无 Mutex<Store>、文件/目录预算、事件类型字面量、三平台头文件一致。
 
     G6（独立脚本）`scripts/verify-headers.ps1`
-                 三份头文件逐字一致 + 声明集 == 导出集 + 33 符号。
+                 三份头文件逐字一致 + 声明集 == 导出集 + 34 符号。
 
     只跑检查，不改代码。发现业务代码违规时**不要在这里修**：把 文件:行 清单
     报给对应 owner（§4.11.4 的“存量违规用豁免清单 + 到期日，不放宽规则”）。
@@ -75,7 +75,7 @@ function Invoke-Gate {
 
 Push-Location $root
 try {
-    # G6：三份头文件逐字一致 + 声明集 == 导出集 + 33 符号（不依赖 Rust 工具链）。
+    # G6：三份头文件逐字一致 + 声明集 == 导出集 + 34 符号（不依赖 Rust 工具链）。
     Invoke-Gate 'headers' 'pwsh' @('-NoProfile', '-File', (Join-Path $root 'scripts/verify-headers.ps1'))
 
     if (-not $SkipRust) {

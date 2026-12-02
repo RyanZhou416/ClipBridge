@@ -8,7 +8,7 @@
 
 use super::*;
 
-use crate::store::schema::changes;
+use rusqlite::types::Value;
 
 use std::collections::HashMap;
 
@@ -182,15 +182,30 @@ impl StoreReader {
 	/// 变更日志按 `CHANGE_LOG_TTL_MS`（默认 7 天）裁剪（见 `runtime/budget.rs`）：
 	/// 消费者落后超过窗口时，低于水位的历史删除记录已经不存在，只能重新全量拉取。
 	/// 这是**有界窗口**而不是“永远看不见”。
+	///
+	/// # 过滤（F2）
+	///
+	/// `filter` 的谓词进 **SQL**（`items.kind` / `i.owner_device_id` /
+	/// `i.created_ts_ms`），不改变游标语义：过滤下 `LIMIT limit+1`、`has_more`、
+	/// `prev_seq`、`next_seq` 仍是“匹配行的连续一段/该方向还有没有匹配行”。
+	/// 增量方向的 `next_seq` 只推进到本页**最后一条匹配变更**，被过滤掉的变更会在
+	/// 下一次调用里被重新扫过（幂等、绝不漏行）。
 	pub fn list_history_page(
 		&self,
 		account_uid: &str,
 		after_seq: Option<i64>,
 		before_seq: Option<i64>,
 		limit: usize,
+		filter: &HistoryFilter<'_>,
 	) -> anyhow::Result<HistoryPage> {
 		let limit = limit.clamp(1, 500);
-		self.with_conn(|conn| query_history_page(conn, account_uid, after_seq, before_seq, limit))
+		// 过滤条件自身不成立（`from_ms > to_ms`）在这里就失败：与“查不到行”区分开，
+		// 绝不用空页冒充参数错误。FFI 入口另有一道同样的判定，以便映射成
+		// `INVALID_MESSAGE`（§4.8.6 A 表）。
+		filter.validate()?;
+		self.with_conn(|conn| {
+			query_history_page(conn, account_uid, after_seq, before_seq, limit, filter)
+		})
 	}
 
 	pub fn list_present_cache_rows(&self) -> anyhow::Result<Vec<(i64, i64)>> {
@@ -364,19 +379,28 @@ fn meta_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Option<ItemMeta>> {
 /// 仍是 keyset（`history_id < ?`）+ `LIMIT limit+1`，没有 OFFSET，分页期间有新
 /// 写入也不会跳行/重复。`history_id` 是 AUTOINCREMENT 主键（>= 1），故该上界
 /// 等价于“没有上界”。
+///
+/// 过滤谓词由 [`HistoryFilter::push_sql`] 追加到 `WHERE`：过滤**不下推成内存
+/// 筛选**，否则 `LIMIT limit+1` 与 `has_more` / `prev_seq` 会一起失真。
 fn history_rows(
 	conn: &Connection,
 	account_uid: &str,
 	before_seq: Option<i64>,
 	fetch: i64,
+	filter: &HistoryFilter<'_>,
 ) -> anyhow::Result<Vec<BrowseRow>> {
 	let before = before_seq.unwrap_or(i64::MAX);
-	let sql = format!(
+	let mut sql = format!(
 		"SELECT {META_COLUMNS}, h.history_id, h.item_id, h.is_deleted\n{BROWSE_FROM}\n\
-         WHERE h.account_uid=?1 AND h.history_id < ?2 ORDER BY h.history_id DESC LIMIT ?3"
+         WHERE h.account_uid=? AND h.history_id < ?"
 	);
+	let mut values = vec![Value::Text(account_uid.to_owned()), Value::Integer(before)];
+	filter.push_sql(&mut sql, &mut values);
+	sql.push_str(" ORDER BY h.history_id DESC LIMIT ?");
+	values.push(Value::Integer(fetch));
+
 	let mut stmt = conn.prepare(&sql)?;
-	let mapped = stmt.query_map(params![account_uid, before, fetch], |r| {
+	let mapped = stmt.query_map(rusqlite::params_from_iter(values), |r| {
 		Ok((
 			r.get::<_, i64>(10)?,
 			r.get::<_, String>(11)?,
@@ -403,23 +427,35 @@ type ChangeRow = (i64, String, i64, Option<i64>, Option<ItemMeta>);
 /// 走 `idx_history_changes_account_seq(account_uid, change_seq)`；`history` 侧由唯一
 /// 索引 `idx_history_account_item(account_uid, item_id)` 支撑，至多命中一行；
 /// `items` / `content_cache` 都是主键点查。
+///
+/// 过滤谓词同样进 `WHERE`（见 [`HistoryFilter::push_sql`]）：过滤掉的变更只是
+/// 不出现在本页，`next_seq` 因此只推进到本页最后一条匹配变更，下一次调用会重扫
+/// 它们（幂等，不漏行）。
 fn change_rows(
 	conn: &Connection,
 	account_uid: &str,
 	after_seq: i64,
 	fetch: i64,
+	filter: &HistoryFilter<'_>,
 ) -> anyhow::Result<Vec<ChangeRow>> {
-	let sql = format!(
+	let mut sql = format!(
 		"SELECT {META_COLUMNS}, c.change_seq, c.item_id, c.kind, h.is_deleted\n\
          FROM history_changes c\n\
          LEFT JOIN history h ON h.account_uid = c.account_uid AND h.item_id = c.item_id\n\
          LEFT JOIN items i ON i.item_id = c.item_id\n\
          LEFT JOIN content_cache cc ON i.sha256_hex = cc.sha256_hex\n\
-         WHERE c.account_uid=?1 AND c.change_seq > ?2\n\
-         ORDER BY c.change_seq ASC LIMIT ?3"
+         WHERE c.account_uid=? AND c.change_seq > ?"
 	);
+	let mut values = vec![
+		Value::Text(account_uid.to_owned()),
+		Value::Integer(after_seq),
+	];
+	filter.push_sql(&mut sql, &mut values);
+	sql.push_str(" ORDER BY c.change_seq ASC LIMIT ?");
+	values.push(Value::Integer(fetch));
+
 	let mut stmt = conn.prepare(&sql)?;
-	let mapped = stmt.query_map(params![account_uid, after_seq, fetch], |r| {
+	let mapped = stmt.query_map(rusqlite::params_from_iter(values), |r| {
 		Ok((
 			r.get::<_, i64>(10)?,
 			r.get::<_, String>(11)?,
@@ -435,12 +471,21 @@ fn change_rows(
 	Ok(rows)
 }
 
+/// 双向 keyset 分页的共用实现（游标语义见 [`StoreReader::list_history_page`]）。
+///
+/// # 过滤（F2）
+///
+/// `filter` 的谓词全部在 SQL 里，所以本函数的 `LIMIT limit+1` / `has_more` /
+/// `prev_seq` 仍描述“匹配行的连续一段”。增量方向的 `next_seq` 取本页**最后一条
+/// 匹配变更**的 `change_seq`；被过滤掉的变更会在下一次调用里重扫（幂等），因此
+/// 过滤选择性越强水位推进越慢，但绝不会漏行。
 fn query_history_page(
 	conn: &Connection,
 	account_uid: &str,
 	after_seq: Option<i64>,
 	before_seq: Option<i64>,
 	limit: usize,
+	filter: &HistoryFilter<'_>,
 ) -> anyhow::Result<HistoryPage> {
 	// `after_seq = Some(0)` 是“首拉水位”（没有比 0 更新的行），与 `None` 同义；
 	// 先归一化再判互斥，这样 FFI 传 `after_seq: 0` + `before_seq: n` 不会被误判。
@@ -453,12 +498,12 @@ fn query_history_page(
 
 	if let Some(after) = after {
 		// CF2：增量方向扫 append-only 变更日志（`change_seq`），删除也能被发现。
-		let mut rows = change_rows(conn, account_uid, after, fetch)?;
+		let mut rows = change_rows(conn, account_uid, after, fetch, filter)?;
 		let has_more = rows.len() > limit;
 		rows.truncate(limit);
 		// `next_seq` 只前进到本页扫过的最大 `change_seq`；没有新变更时保持调用方水位。
 		let next_seq = rows.last().map_or(after, |row| row.0);
-		let (items, deleted) = assemble_change_page(rows);
+		let (items, deleted) = assemble::assemble_change_page(rows);
 		return Ok(HistoryPage {
 			items,
 			deleted,
@@ -476,7 +521,7 @@ fn query_history_page(
 	)?;
 
 	// 首拉/浏览：展示排序仍走 `history_id`（keyset：`<` + LIMIT limit+1，无 OFFSET）。
-	let mut rows = history_rows(conn, account_uid, before_seq, fetch)?;
+	let mut rows = history_rows(conn, account_uid, before_seq, fetch, filter)?;
 	let has_more = rows.len() > limit;
 	rows.truncate(limit);
 	// 倒序页的最后一行就是本页最小 id，正好是下一次的 `before_seq`；
@@ -486,7 +531,7 @@ fn query_history_page(
 	} else {
 		None
 	};
-	let (items, deleted) = assemble_history_page(rows);
+	let (items, deleted) = assemble::assemble_history_page(rows);
 	Ok(HistoryPage {
 		items,
 		deleted,
@@ -496,62 +541,13 @@ fn query_history_page(
 	})
 }
 
-/// 浏览/首拉方向的行投影（`history.is_deleted=1` → `deleted`）。
-///
-/// 单趟遍历，不再逐行查库（N+1 已消除）。`is_deleted=0` 但 meta 已被硬删除的行
-/// 同样归入 `deleted`：外壳据此移除幽灵条目，而不是留一条永远点不开的行。
-fn assemble_history_page(rows: Vec<BrowseRow>) -> (Vec<ItemMeta>, Vec<String>) {
-	let mut items = Vec::new();
-	let mut deleted = Vec::new();
-	for (_history_id, item_id, is_deleted, meta) in rows {
-		match (is_deleted, meta) {
-			(false, Some(meta)) => items.push(meta),
-			_ => deleted.push(item_id),
-		}
-	}
-	(items, deleted)
-}
-
-/// 增量方向的变更折叠：按 `change_seq` 顺序得出每个 `item_id` 的**当前终态**。
-///
-/// 同一 `item_id` 在一页里可能出现多次（insert → delete → 再次 insert，例如保留
-/// 策略硬删后同一 id 的元数据又被广播一次）。这里按变更顺序折叠、按首次出现保序：
-/// 终态可见 → `items`，终态不可见 → `deleted`，因此外壳把 `items` 当 upsert、
-/// `deleted` 当移除即可，不会同时出现在两个列表里。
-///
-/// `kind=insert` 只说明“当时插入过”，还要看 JOIN 带回来的当前可见性：
-/// `history.is_deleted` 为 `None`（已被硬删）或 `Some(1)`（已软删）都算不可见；
-/// 可见但 `meta` 为 `None`（`items`/`content_cache` 已被回收）也保守地报删除，
-/// 避免外壳残留幽灵条目。
-fn assemble_change_page(rows: Vec<ChangeRow>) -> (Vec<ItemMeta>, Vec<String>) {
-	// 一页最多 500 条：`order` 保序去重、`terminal` 记终态（两次 O(1) 查表）。
-	let mut order: Vec<String> = Vec::new();
-	let mut terminal: HashMap<String, (bool, Option<ItemMeta>)> = HashMap::new();
-	for (_seq, item_id, kind, history_is_deleted, meta) in rows {
-		if !terminal.contains_key(&item_id) {
-			order.push(item_id.clone());
-		}
-		// 目前只有 insert(0)/delete(1)；未知 kind 按“插入”处理（再看当前可见性），
-		// 这是更保守的一侧：宁可多给一条可见条目，也不要漏掉一条真实删除。
-		let visible =
-			kind != changes::HISTORY_CHANGE_DELETE && matches!(history_is_deleted, Some(0));
-		terminal.insert(item_id, (visible, meta));
-	}
-
-	let mut items = Vec::new();
-	let mut deleted = Vec::new();
-	for item_id in order {
-		match terminal.remove(&item_id) {
-			// 终态可见且 meta 还在 → upsert；终态不可见/元数据已被回收 → 移除。
-			Some((true, Some(meta))) => items.push(meta),
-			_ => deleted.push(item_id),
-		}
-	}
-	(items, deleted)
-}
+mod assemble;
 
 #[cfg(test)]
 mod tests;
 
 #[cfg(test)]
 mod page_tests;
+
+#[cfg(test)]
+mod filter_tests;

@@ -42,11 +42,13 @@ impl SessionActor {
 			);
 			// 日志只入队（非阻塞），随后触发回调，不存在持锁重入问题
 			// C-1：只构造类型化事件；信封/序号由事件泵补。
+			// F4：`name` 是对端在 Hello/HelloAck 通告的展示名（已过白名单）；
+			// 没有名字时保持省略，外壳按"未知设备"兜底。
 			crate::session::events::emit(
 				&self.sink,
 				&CoreEvent::PeerOnline {
 					device_id: did.to_string(),
-					name: None,
+					name: self.peer_device_name(),
 					addr: None,
 				},
 			);

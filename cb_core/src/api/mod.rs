@@ -43,13 +43,14 @@ use self::core::maintenance::{
 pub(crate) use self::core::backup::export_test_hooks;
 pub(crate) use self::core::backup::{copy_tree, file_len, remove_path_if_exists};
 pub use self::core::backup::{
-	BackupCounts, BackupInfo, BackupManifest, BackupSizes, BACKUP_FORMAT,
+	restore_backup, BackupCounts, BackupInfo, BackupManifest, BackupSizes, RestoreInfo,
+	BACKUP_FORMAT,
 };
 pub use self::core::config::{CoreConfig, SecretString};
 pub use self::core::diagnostics::{PeerConnectionState, PeerStatus};
 pub use self::core::inner::{ContentFetchRequest, Inner};
 pub(crate) use self::core::maintenance::sweep_orphan_blobs_best_effort;
-pub use self::error::InitError;
+pub use self::error::{InitError, RestoreReject};
 pub(crate) use crate::model::ItemMeta;
 pub use crate::policy::{AppConfig, GlobalPolicy};
 
@@ -277,11 +278,21 @@ impl Core {
 	///
 	/// 只读只读池，不占写连接；SQL 用 keyset（不用 OFFSET，分页期间有新写入也
 	/// 不会跳行/重复）。
+	///
+	/// # 过滤（F2）
+	///
+	/// `filter` 对应 C ABI 的 `kind` / `device_id` / `from_ms` / `to_ms`，谓词在
+	/// SQL 里作用在 **`items`** 侧（`i.kind` / `i.owner_device_id` /
+	/// `i.created_ts_ms`），因此**不改变**游标语义：`has_more` / `prev_seq` /
+	/// `next_seq` 仍描述匹配行。时间范围是**闭区间** `from_ms..=to_ms`（含两端）；
+	/// `from_ms > to_ms` 是参数错误（返回 `Err`，FFI 侧映射 `INVALID_MESSAGE`），
+	/// 不是“查不到行”。四个字段全省略等于不过滤（行为与 F2 之前一致）。
 	pub fn list_history_page(
 		&self,
 		after_seq: Option<i64>,
 		before_seq: Option<i64>,
 		limit: usize,
+		filter: &crate::store::HistoryFilter<'_>,
 	) -> anyhow::Result<serde_json::Value> {
 		// B5/D3（§4.4.9）：查询入口一律先过关闭守卫，与 `api/queries.rs` 同款、
 		// 同一条错误文案。关闭后页面查询既不读只读池也不读内存投影——否则外壳
@@ -292,6 +303,7 @@ impl Core {
 			after_seq,
 			before_seq,
 			limit,
+			filter,
 		)?;
 		Ok(serde_json::json!({
 			"items": page.items,

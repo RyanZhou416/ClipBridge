@@ -1071,7 +1071,7 @@
     <value>Export backup</value>
   </data>
   <data name="Settings_ExportBackup_SettingsCard.Description" xml:space="preserve">
-    <value>Export the metadata database, logs, and optionally cached content to a new folder (one-way export; restore is not supported).</value>
+    <value>Export the metadata database, logs, and optionally cached content to a new folder (restore it again with "Restore from backup" below).</value>
   </data>
   <data name="Settings_ExportBackup_IncludeContent.Content" xml:space="preserve">
     <value>Include cached content (images/files; may be large)</value>
@@ -1090,5 +1090,44 @@
   </data>
   <data name="Settings_ExportBackupCoreNotReady" xml:space="preserve">
     <value>Core is not ready; cannot export a backup.</value>
+  </data>
+  <data name="Settings_RestoreBackup_SettingsCard.Header" xml:space="preserve">
+    <value>Restore from backup</value>
+  </data>
+  <data name="Settings_RestoreBackup_SettingsCard.Description" xml:space="preserve">
+    <value>Replace all local data with a folder exported by "Export backup". The core is stopped and restarted; if restore fails, your current data is left untouched.</value>
+  </data>
+  <data name="Settings_RestoreBackup_Button.Content" xml:space="preserve">
+    <value>Restore from backup</value>
+  </data>
+  <data name="Settings_RestoreBackupConfirm_Title" xml:space="preserve">
+    <value>Overwrite local data?</value>
+  </data>
+  <data name="Settings_RestoreBackupConfirm_Content" xml:space="preserve">
+    <value>All current metadata, logs and cached content will be replaced by the backup in:&#10;{0}&#10;&#10;The core will be stopped and restarted. If the restore fails, the current data is kept and nothing is lost.</value>
+  </data>
+  <data name="Settings_RestoreBackupConfirm_Primary" xml:space="preserve">
+    <value>Restore and restart</value>
+  </data>
+  <data name="Settings_RestoreBackupConfirm_Secondary" xml:space="preserve">
+    <value>Cancel</value>
+  </data>
+  <data name="Settings_RestoreBackupDone_Title" xml:space="preserve">
+    <value>Backup restored</value>
+  </data>
+  <data name="Settings_RestoreBackupDone_Content" xml:space="preserve">
+    <value>Restored into: {0}&#10;Metadata database: {1} bytes&#10;Logs database: {2} bytes&#10;Cached content: {3} bytes&#10;{4}</value>
+  </data>
+  <data name="Settings_RestoreBackupDone_Replaced" xml:space="preserve">
+    <value>The previous local data was replaced.</value>
+  </data>
+  <data name="Settings_RestoreBackupDone_Fresh" xml:space="preserve">
+    <value>Restored into an empty data folder.</value>
+  </data>
+  <data name="Settings_RestoreBackupFailed" xml:space="preserve">
+    <value>Failed to restore backup</value>
+  </data>
+  <data name="Settings_RestoreBackupFailed_Content" xml:space="preserve">
+    <value>{0}&#10;&#10;Your current data was kept; nothing was overwritten.</value>
   </data>
 </root>

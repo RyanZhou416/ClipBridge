@@ -275,6 +275,32 @@ fn hello_device_id_is_well_formed(value: &str) -> bool {
 			.all(|b| (0x20..=0x7E).contains(&b) && !matches!(b, b'/' | b'\\' | b':'))
 }
 
+/// F4（体验债）：`Hello`/`HelloAck` 里的 `device_name` 白名单（纯函数，便于单测）。
+///
+/// 这是**纯展示**字段（设备页显示对端名称、`PEER_ONLINE.name`），因此策略与
+/// `device_id` 不同：**非法就丢弃（`None`），不拒绝握手** —— 一个奇怪的名字
+/// 不该让两台正常设备连不上。但"丢弃"必须是完整的：
+///
+/// - `None`/空串/纯空白 → `None`（外壳按"未知设备"兜底）；
+/// - 超过 [`crate::proto::limits::MAX_HELLO_DEVICE_NAME_BYTES`] → `None`
+///   （**不截断**：截断会把恶意长名伪装成合法短名）；
+/// - 含控制字符（含 `\u{7}`、ANSI 转义、换行）→ `None`
+///   （这些会伪造日志行、污染 UI 文本）；
+/// - 首尾空白 → 去掉后为空则 `None`，非空则返回**去掉空白后的**副本。
+///
+/// 不做 `to_ascii`/大小写归一：设备名是用户自己的语言（中文/emoji 都是合法字节），
+/// 按 UTF-8 字符边界判断即可。
+pub(crate) fn sanitize_hello_device_name(raw: Option<&str>) -> Option<String> {
+	let trimmed = raw?.trim();
+	if trimmed.is_empty()
+		|| trimmed.len() > crate::proto::limits::MAX_HELLO_DEVICE_NAME_BYTES
+		|| trimmed.chars().any(char::is_control)
+	{
+		return None;
+	}
+	Some(trimmed.to_string())
+}
+
 /// 握手期间的对端设备 ID 暂存区。
 ///
 /// `Hello`/`HelloAck` 里的 `device_id` 在 OPAQUE + TOFU 完成前**不可信**：

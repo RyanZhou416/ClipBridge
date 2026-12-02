@@ -199,10 +199,11 @@ mod durability_worker_tests {
 		);
 	}
 
-	/// L3 回归：worker 配置**只能来自 init**，且必须在 NetManager 启动之前抢占。
+	/// L3 回归：worker 配置**只能来自 init**，且必须在网络执行体（F1 起是
+	/// `NetSupervisor`）启动之前抢占。
 	///
 	/// 判据与 `cb_core/tests/arch.rs` 的机械门禁同源（源码顺序）：接收路径不得调用
-	/// `ensure_durability_worker`（它只能拿到空配置）；否则 `NetManager` 先跑起来后，
+	/// `ensure_durability_worker`（它只能拿到空配置）；否则网络先跑起来后，
 	/// 一次入站 finalize 就能先抢到 claim，让本进程的 retention / WAL 维护永久失效。
 	#[test]
 	fn init_claims_durability_worker_before_network_and_finalize_cannot_race() {
@@ -213,11 +214,11 @@ mod durability_worker_tests {
 			.find("ensure_durability_worker(")
 			.expect("init 必须启动 durability worker");
 		let net = lifecycle
-			.find("NetManager::spawn(")
-			.expect("init 必须启动 NetManager");
+			.find("spawn_net_supervisor(")
+			.expect("init 必须启动网络监督器");
 		assert!(
 			worker < net,
-			"durability worker 必须先于 NetManager::spawn 抢占 claim（配置只能来自 init）"
+			"durability worker 必须先于网络执行体启动抢占 claim（配置只能来自 init）"
 		);
 		assert!(
 			lifecycle.contains("keep_rows: history_retention_rows"),

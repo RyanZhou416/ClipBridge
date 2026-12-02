@@ -1071,7 +1071,7 @@
     <value>导出备份</value>
   </data>
   <data name="Settings_ExportBackup_SettingsCard.Description" xml:space="preserve">
-    <value>将元数据库、日志和可选的缓存内容导出到一个新目录（单向导出，不支持恢复）。</value>
+    <value>将元数据库、日志和可选的缓存内容导出到一个新目录（可用下方“从备份恢复”再恢复回来）。</value>
   </data>
   <data name="Settings_ExportBackup_IncludeContent.Content" xml:space="preserve">
     <value>包含缓存内容（图片/文件，可能较大）</value>
@@ -1090,5 +1090,44 @@
   </data>
   <data name="Settings_ExportBackupCoreNotReady" xml:space="preserve">
     <value>核心未就绪，无法导出备份。</value>
+  </data>
+  <data name="Settings_RestoreBackup_SettingsCard.Header" xml:space="preserve">
+    <value>从备份恢复</value>
+  </data>
+  <data name="Settings_RestoreBackup_SettingsCard.Description" xml:space="preserve">
+    <value>用“导出备份”产出的目录覆盖全部本地数据。核心会先关闭再重启；恢复失败时当前数据保持原样。</value>
+  </data>
+  <data name="Settings_RestoreBackup_Button.Content" xml:space="preserve">
+    <value>从备份恢复</value>
+  </data>
+  <data name="Settings_RestoreBackupConfirm_Title" xml:space="preserve">
+    <value>覆盖本地数据？</value>
+  </data>
+  <data name="Settings_RestoreBackupConfirm_Content" xml:space="preserve">
+    <value>当前的全部元数据、日志与缓存内容将被以下备份替换：&#10;{0}&#10;&#10;核心会先关闭再重新启动。若恢复失败，当前数据保持不变，不会丢失。</value>
+  </data>
+  <data name="Settings_RestoreBackupConfirm_Primary" xml:space="preserve">
+    <value>恢复并重启</value>
+  </data>
+  <data name="Settings_RestoreBackupConfirm_Secondary" xml:space="preserve">
+    <value>取消</value>
+  </data>
+  <data name="Settings_RestoreBackupDone_Title" xml:space="preserve">
+    <value>备份已恢复</value>
+  </data>
+  <data name="Settings_RestoreBackupDone_Content" xml:space="preserve">
+    <value>已恢复到：{0}&#10;元数据库：{1} 字节&#10;日志库：{2} 字节&#10;缓存内容：{3} 字节&#10;{4}</value>
+  </data>
+  <data name="Settings_RestoreBackupDone_Replaced" xml:space="preserve">
+    <value>原先的本地数据已被替换。</value>
+  </data>
+  <data name="Settings_RestoreBackupDone_Fresh" xml:space="preserve">
+    <value>已恢复到一个空数据目录。</value>
+  </data>
+  <data name="Settings_RestoreBackupFailed" xml:space="preserve">
+    <value>恢复备份失败</value>
+  </data>
+  <data name="Settings_RestoreBackupFailed_Content" xml:space="preserve">
+    <value>{0}&#10;&#10;当前数据保持不变，没有被覆盖。</value>
   </data>
 </root>

@@ -32,6 +32,7 @@ impl SessionActor {
 		kind: SessionKind,
 		local_data_ports: Vec<u16>,
 		peer_data_ports: Arc<Mutex<Vec<u16>>>,
+		peer_name: Arc<Mutex<Option<String>>>,
 		load: Arc<TransferLoad>,
 		tasks: crate::runtime::CoreTasks,
 	) -> Result<()> {
@@ -118,6 +119,7 @@ impl SessionActor {
 			kind,
 			local_data_ports,
 			peer_data_ports,
+			peer_name,
 			load,
 			transfer_registry: TransferRegistry::new(),
 		};

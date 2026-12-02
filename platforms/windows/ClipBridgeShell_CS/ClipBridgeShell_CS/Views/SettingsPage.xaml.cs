@@ -486,6 +486,98 @@ public sealed partial class SettingsPage : Page
         }
     }
 
+    /// <summary>
+    /// 从备份覆盖式恢复（F3：`cb_restore_backup` 的 pre-init 入口）。
+    ///
+    /// <para>流程：选备份目录 → 明确提示“将覆盖当前数据并重启核心” → 由
+    /// <see cref="ICoreHostService.RestoreBackupAsync"/> 关闭 Core、执行原子替换、再重新
+    /// init → 成功/失败都有明确提示。恢复失败时原数据保持不变（Core 侧是先复制到
+    /// `*.restore-partial` 再 rename，失败零改动）。</para>
+    /// </summary>
+    private async void RestoreBackup_Click(object sender, RoutedEventArgs e)
+    {
+        var loc = Localizer.Get();
+        var coreHost = App.GetService<ICoreHostService>();
+
+        // 1) 选备份目录（必须在确认之前：用户可能只是误点）。
+        RestoreBackupButton.IsEnabled = false;
+        try
+        {
+            var picker = new FolderPicker();
+            var windowHandle = WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindow);
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, windowHandle);
+            picker.SuggestedStartLocation = PickerLocationId.DocumentsLibrary;
+            picker.FileTypeFilter.Add("*");
+
+            var folder = await picker.PickSingleFolderAsync();
+            if (folder is null)
+            {
+                return; // 用户取消
+            }
+
+            // 2) 覆盖式操作必须二次确认（默认按钮是“取消”，避免手滑确认）。
+            var confirm = new ContentDialog
+            {
+                Title = loc.GetLocalizedString("Settings_RestoreBackupConfirm_Title"),
+                Content = string.Format(
+                    loc.GetLocalizedString("Settings_RestoreBackupConfirm_Content"),
+                    folder.Path),
+                PrimaryButtonText = loc.GetLocalizedString("Settings_RestoreBackupConfirm_Primary"),
+                CloseButtonText = loc.GetLocalizedString("Settings_RestoreBackupConfirm_Secondary"),
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = this.Content.XamlRoot
+            };
+
+            if (await confirm.ShowAsync() != ContentDialogResult.Primary)
+            {
+                return;
+            }
+
+            // 3) 关 Core → 恢复 → 重新 init（实现内部串行，UI 只等待）。
+            RestoreBackupProgress.Visibility = Visibility.Visible;
+            RestoreBackupProgress.IsActive = true;
+
+            var info = await coreHost.RestoreBackupAsync(folder.Path);
+
+            var done = new ContentDialog
+            {
+                Title = loc.GetLocalizedString("Settings_RestoreBackupDone_Title"),
+                Content = string.Format(
+                    loc.GetLocalizedString("Settings_RestoreBackupDone_Content"),
+                    info.DataDir,
+                    info.CoreDbBytes,
+                    info.LogsDbBytes,
+                    info.ContentBytes,
+                    info.ReplacedExisting
+                        ? loc.GetLocalizedString("Settings_RestoreBackupDone_Replaced")
+                        : loc.GetLocalizedString("Settings_RestoreBackupDone_Fresh")),
+                PrimaryButtonText = "OK",
+                XamlRoot = this.Content.XamlRoot
+            };
+            await done.ShowAsync();
+        }
+        catch (Exception ex)
+        {
+            // 失败也要说清“原数据还在”：恢复函数的原子性是这条承诺的依据。
+            var err = new ContentDialog
+            {
+                Title = loc.GetLocalizedString("Settings_RestoreBackupFailed"),
+                Content = string.Format(
+                    loc.GetLocalizedString("Settings_RestoreBackupFailed_Content"),
+                    ex.Message),
+                PrimaryButtonText = "OK",
+                XamlRoot = this.Content.XamlRoot
+            };
+            await err.ShowAsync();
+        }
+        finally
+        {
+            RestoreBackupProgress.IsActive = false;
+            RestoreBackupProgress.Visibility = Visibility.Collapsed;
+            RestoreBackupButton.IsEnabled = true;
+        }
+    }
+
     private async void ClearLocalCert_Click(object sender, RoutedEventArgs e)
     {
         var loc = Localizer.Get();

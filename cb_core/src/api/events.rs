@@ -9,7 +9,10 @@
 //   [`EventEnvelope`] 的 `Serialize` 手工完成（type/payload 必须分开，见 §4.5.6）。
 // - `instance_id`/`seq` **只能由 sink 附加**（`api/sink.rs`）：每个 `cb_init`
 //   生成一个新 `instance_id`；`seq` 在实例内单调递增，外壳据此检测缺口。
-// - 通道分级（§4.4.5）：13 个关键事件不可丢；`TRANSFER_PROGRESS` 走可合并的进度通道。
+// - 通道分级（§4.4.5）：15 个关键事件不可丢；`TRANSFER_PROGRESS` 走可合并的进度通道。
+// - F1（网络自愈）：`NET_RECOVERING` / `NET_UNRECOVERABLE` 是新增的两条关键事件
+//   （端点死亡后重建 Transport 的逐次可见性 + 放弃条件），与 `CORE_PHASE` 的
+//   `Running ⇄ Degraded` 配套，见 `planes/net/supervisor/`。
 
 use serde::{Deserialize, Serialize};
 
@@ -61,7 +64,7 @@ pub enum EventScope {
 	Plane,
 }
 
-/// Core → 壳 的类型化事件（§4.5.6 的 13 个关键变体 + 1 个进度变体）。
+/// Core → 壳 的类型化事件（§4.5.6 的 15 个关键变体 + 1 个进度变体）。
 ///
 /// `type` 由 `#[serde(tag = "type", rename_all = "SCREAMING_SNAKE_CASE")]` 生成，
 /// 与文档里的 `CORE_PHASE` / `PEER_ONLINE` / … 逐字一致。
@@ -97,6 +100,18 @@ pub enum CoreEvent {
 	},
 	/// 关键：熔断（连续失败超阈值，已停止自动重连，等用户处置，§4.4.7）。
 	PeerRequiresAttention { device_id: String, reason: String },
+	/// 关键：网络执行体正在**重建**（端点死亡后的自愈；§4.4.8 / F1）。
+	///
+	/// - `attempt` 从 1 开始，是“第几次重建尝试”（不是总失败次数）；
+	/// - 每次退出 `TransportUnusable` 后、退避等待结束**即将重建前**发一条；
+	/// - 与 `CORE_PHASE{Degraded}` 的分工：`CORE_PHASE` 只在**阶段真的变化**时发，
+	///   本事件负责“第几次、为什么”的逐次可见性（避免每次重建都刷一条阶段事件）。
+	NetRecovering { attempt: u32, reason: String },
+	/// 关键：连续重建失败达上限，**已放弃**自动重建（§4.4.8 / F1）。
+	///
+	/// 发出后不再重试（`attempts` = 放弃时的连续失败次数），Core 保持 `Degraded`；
+	/// 网络命令面仍然可用（返回“网络不可用”而不是假装成功），等用户处置。
+	NetUnrecoverable { attempts: u32, reason: String },
 	/// 关键：新元数据到达/本地摄入成功（Lazy Fetch 只同步 meta）。
 	ItemMetaAdded {
 		meta: ItemMeta,
@@ -285,6 +300,14 @@ mod tests {
 				device_id: "peer-a".to_string(),
 				reason: "connect storm".to_string(),
 			},
+			CoreEvent::NetRecovering {
+				attempt: 2,
+				reason: "endpoint accept stream ended".to_string(),
+			},
+			CoreEvent::NetUnrecoverable {
+				attempts: 10,
+				reason: "transport init failed: address in use".to_string(),
+			},
 			CoreEvent::ItemMetaAdded {
 				meta: dummy_meta(),
 				origin: EventOrigin::Remote,
@@ -332,7 +355,7 @@ mod tests {
 		]
 	}
 
-	/// §4.5.6 的 13 关键 + 1 进度：类型名逐字、通道分类正确。
+	/// §4.5.6 的 15 关键 + 1 进度：类型名逐字、通道分类正确。
 	#[test]
 	fn core_event_covers_contract_variants_and_channels() {
 		let expected = [
@@ -341,6 +364,8 @@ mod tests {
 			"PEER_OFFLINE",
 			"PEER_CHANGED",
 			"PEER_REQUIRES_ATTENTION",
+			"NET_RECOVERING",
+			"NET_UNRECOVERABLE",
 			"ITEM_META_ADDED",
 			"ITEM_DELETED",
 			"INGEST_REJECTED",
@@ -352,7 +377,7 @@ mod tests {
 			"TRANSFER_PROGRESS",
 		];
 		let variants = all_variants();
-		assert_eq!(variants.len(), expected.len(), "14 个变体");
+		assert_eq!(variants.len(), expected.len(), "16 个变体");
 		for (index, event) in variants.iter().enumerate() {
 			let value = serde_json::to_value(event).expect("serialize event");
 			assert_eq!(
@@ -366,12 +391,57 @@ mod tests {
 			.filter(|event| event.channel() == EventChannel::Progress)
 			.count();
 		assert_eq!(progress, 1, "只有 TRANSFER_PROGRESS 走进度通道");
-		assert_eq!(variants.len() - progress, 13, "13 个关键事件");
+		assert_eq!(variants.len() - progress, 15, "15 个关键事件");
 		assert_eq!(
-			variants[13].progress_key(),
+			variants[15].progress_key(),
 			Some("tr-1"),
 			"进度按 transfer_id 合并"
 		);
+	}
+
+	/// F1：两条网络自愈事件是**关键**通道（不可丢），且字段形状与文档一致。
+	#[test]
+	fn network_self_heal_events_are_critical_and_typed() {
+		let recovering = envelope_value(
+			11,
+			CoreEvent::NetRecovering {
+				attempt: 3,
+				reason: "control endpoint (accept returned None)".to_string(),
+			},
+		);
+		assert_eq!(recovering["type"], "NET_RECOVERING");
+		assert_eq!(recovering["payload"]["attempt"], 3);
+		assert_eq!(
+			recovering["payload"]["reason"],
+			"control endpoint (accept returned None)"
+		);
+
+		let unrecoverable = envelope_value(
+			12,
+			CoreEvent::NetUnrecoverable {
+				attempts: 10,
+				reason: "transport init failed".to_string(),
+			},
+		);
+		assert_eq!(unrecoverable["type"], "NET_UNRECOVERABLE");
+		assert_eq!(unrecoverable["payload"]["attempts"], 10);
+		for event in [
+			CoreEvent::NetRecovering {
+				attempt: 1,
+				reason: "r".to_string(),
+			},
+			CoreEvent::NetUnrecoverable {
+				attempts: 1,
+				reason: "r".to_string(),
+			},
+		] {
+			assert_eq!(
+				event.channel(),
+				EventChannel::Critical,
+				"网络自愈事件不可丢：外壳要据此提示“正在恢复/需要处置”"
+			);
+			assert_eq!(event.progress_key(), None);
+		}
 	}
 
 	/// 信封固定 5 个字段，且 payload 是嵌套对象（不是平铺）。

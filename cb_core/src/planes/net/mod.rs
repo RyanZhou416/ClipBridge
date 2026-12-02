@@ -3,14 +3,17 @@
 // 网络执行体宿主（§4.4.2 / §4.3.1）。本模块是网络侧唯一的执行体宿主：
 // - 唯一拥有 QUIC endpoints（`Transport`）与 mDNS（`DiscoveryService`），二者都是
 //   `NetManager` 的私有字段，只在 `cb-net-manager` 线程里访问；
-// - 对外（crate 内）只暴露命令面 `NetCmd` 与健康快照 `NetHealth`
-//   （`NetManager::health`）；
+// - 对外（crate 内）只暴露命令面 `NetCmd`、跨重建稳定的 `NetHandle` 与健康快照
+//   `NetHealth`（`NetManager::health` / `NetHandle::health`）；
 // - `NetManager` 结构体**定义在本模块**：Rust 字段私有性以定义模块为界，定义在
-//   `planes::net` 才能让 `dial`/`maintenance`/`run` 等同级子模块的
-//   `impl NetManager` 直接读写字段。
+//   `planes::net` 才能让 `dial`/`maintenance`/`run`/`supervisor::plane` 等同级或
+//   下级子模块的 `impl NetManager` 直接读写字段。
+// - F1：`NetManager` 不再是“一次生命周期”的执行体——端点死亡后由
+//   [`supervisor::NetSupervisor`]（`supervisor/mod.rs`）重建整个平面（新 Transport
+//   + 新 mDNS + 新会话），命令面 [`NetHandle`] 跨重建稳定。
 //
-// 顶层 `crate::net` 是这两类符号（`NetCmd` / `NetManager`）的固定路径出口（见
-// `net.rs`），实现只在本模块。
+// 顶层 `crate::net` 是这些符号（`NetCmd` / `NetHandle` / `NetManager`）的固定路径
+// 出口（见 `net.rs`），实现只在本模块。
 //
 // 调参归属：本模块的 `limits.rs` 只保存**网络侧本地**并发/超时
 // （worker 数、入站会话上限、拨号超时等），属于 §4.4.6 的“本地并发预算”；
@@ -40,10 +43,13 @@ mod host;
 mod limits;
 mod maintenance;
 mod run;
+mod supervisor;
 
 pub use cmd::NetCmd;
-#[allow(unused_imports)] // 调用方：status().health（接线后删除）
 pub use host::NetHealth;
+pub use supervisor::NetHandle;
+pub(crate) use supervisor::NetSupervisorStatus;
+pub(crate) use supervisor::{spawn_net_supervisor, NetRestartPolicy, PlaneDeps};
 
 /// 入站数据连接：`(数据端点槽位, 已完成的 QUIC 连接)`。
 type AcceptedDataConnection = (usize, crate::transport::Connection);
@@ -72,8 +78,17 @@ pub struct NetManager {
 	// 退避记录: device_id -> (失败次数, 下次重试的最早时间戳)
 	backoff_map: HashMap<String, BackoffState>,
 	known_peers: HashMap<String, PeerCandidate>,
+	/// F4（体验债）：每个地址簿条目**最近一次被观测到**的本机时刻（Unix ms）。
+	///
+	/// 只在 `handle_discovery_event` 里写入（发现层是"它还活着"的唯一来源），
+	/// 供 `get_peers_info` 报真实的 `last_seen_ts_ms`——没有会话的 peer 不该拿
+	/// `now_ms()` 冒充"刚刚见过"。与 `known_peers` 同属一次平面的状态：
+	/// F1 重建时随新平面一起重置（旧地址快照本来就作废）。
+	known_peer_last_seen_ms: HashMap<String, i64>,
 	cas: crate::cas::Cas,
-	cmd_rx: mpsc::Receiver<NetCmd>,
+	// 注意：命令**接收端**不在 `NetManager` 里。它由监督器持有并跨重建复用
+	// （`run(&mut self, cmd_rx)`）——否则每次重建都会换一条 channel，Core 侧
+	// 持有的 `NetHandle` 会永久失效。
 	discovery_rx: mpsc::Receiver<DiscoveryEvent>,
 	/// 拨号任务结果回传通道。拨号在独立 `tokio::spawn` 中执行，
 	/// 主循环只在这里收取结果，绝不在 `connect` 上阻塞。
@@ -82,6 +97,8 @@ pub struct NetManager {
 	event_sink: Arc<dyn crate::api::CoreEventSink>,
 	/// §4.4.1 I5：网络执行体的异步任务归属（字段在这里创建；spawn 点分布在各执行体）。
 	tasks: crate::runtime::CoreTasks,
+	/// F1：跨重建共享的监督器状态（`NetManager::health` 用它补重建次数/原因）。
+	supervisor_status: Arc<NetSupervisorStatus>,
 
 	// --- C1（ADR-002 §4.3）：多数据端点 / 每 peer 数据连接池 ---
 	/// 每 peer 数据连接池（拨号侧/拉取发起侧使用；被 dial 的发送方由各自

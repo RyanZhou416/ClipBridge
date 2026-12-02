@@ -354,7 +354,8 @@ public partial class MainViewModel : ObservableRecipient
         INavigationService navigationService,
         ILocalSettingsService localSettings,
         Services.ClipboardApplyService? clipboardApply = null,
-        IClipboardService? clipboardService = null)
+        IClipboardService? clipboardService = null,
+        Services.InAppToastService? inAppToast = null)
     {
         _historyStore = historyStore;
         _coreHost = coreHost;
@@ -363,6 +364,14 @@ public partial class MainViewModel : ObservableRecipient
         _localSettings = localSettings;
         _clipboardApply = clipboardApply;
         _clipboardService = clipboardService;
+
+        // F4（体验债）：系统通知不可用时的降级出口 —— 复用首页已有的 Toast
+        // （`CopyStatusMessage` / `IsCopyStatusOpen`），不另造第二个提示控件。
+        // 本 VM 是单例，订阅与进程同寿，无需退订。
+        if (inAppToast != null)
+        {
+            inAppToast.Requested += ShowCopyStatus;
+        }
 
         // 统一解锁入口由 ClipboardService 发出：历史页删除锁定项等外部入口解锁后，
         // 首页也必须同步清空锁定态，否则 UI 继续显示锁定并拦截复制。

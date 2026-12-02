@@ -18,7 +18,6 @@ use crate::api::sink::{EventSeq, EventSinkProxy, EVENT_QUEUE_CAPACITY};
 use crate::api::{Core, CoreEventSink};
 use crate::cas::{Cas, FsyncPolicy};
 use crate::logs::LogStore;
-use crate::net::NetManager;
 use crate::planes::event::{EventPump, PeerRegistry};
 use crate::planes::log::{LogExecutor, SharedStore};
 use crate::planes::store::{StoreHandle, StoreHost};
@@ -169,7 +168,7 @@ impl Core {
 		// =====================================================================
 		//
 		// 依赖关系：store/cas 两组互不依赖（并发打开）；net 组拿到两者的句柄后
-		// 才启动（`NetManager::spawn` 需要 store/cas/log/事件 sink）。因此 net 组
+		// 才启动（网络监督器需要 store/cas/log/事件 sink）。因此 net 组
 		// 通过 channel 等待前两组的交接结果，三组仍**同时起跑、一起 join**：
 		// store 组交接句柄后，网络组立刻开始 bind socket / mDNS，与 CAS 组后续的
 		// reconcile / orphan sweep 重叠——这正是 §4.4.8 要求的并发窗口。
@@ -214,6 +213,14 @@ impl Core {
 		// §4.4.1 I5：Core 级任务归属（字段在这里创建；spawn 点分布在各执行体）。
 		let tasks = crate::runtime::CoreTasks::new();
 		let tasks_for_net = tasks.clone();
+		// F1：网络监督器要**跨重建复用**事件 sink 与生命周期权威——
+		// - `event_sink_for_net` 是类型化事件出口（`NET_RECOVERING` /
+		//   `NET_UNRECOVERABLE` / `CORE_PHASE`），重建时绝不新建序号源（`instance_id`
+		//   与 `seq` 必须连续，否则外壳会误判 Core 重建并清空本地投影）；
+		// - `lifecycle_for_net` 是阶段权威：监督器用它做 `Running ⇄ Degraded`
+		//   的 CAS 迁移，并在 `ShuttingDown` 后**拒绝再起新平面**。
+		let event_sink_for_net = event_sink.clone();
+		let lifecycle_for_net = Arc::clone(&lifecycle);
 
 		// §4.5.1：执行体基座（阻塞任务池 + CPU 槽位）。它不依赖 store/cas/net，
 		// 因此**在并发组之前**建立：这样「若已建」的 runtime 也被回滚覆盖；成功路径
@@ -245,7 +252,7 @@ impl Core {
 		};
 
 		// F12/P5：历史保留行数与 WAL 维护器只解析/构造一次。它们同时是**唯一**的
-		// durability worker 配置来源 —— worker 在 net 组里、`NetManager::spawn` 之前
+		// durability worker 配置来源 —— worker 在 net 组里、网络执行体启动之前
 		// 启动（见下方注释）：配置只能来自 init。
 		let history_retention_rows = resolve_history_retention(
 			std::env::var(crate::store::HISTORY_RETENTION_ENV)
@@ -346,15 +353,31 @@ impl Core {
 					return (None, None);
 				}
 				groups.step("net.spawn");
-				match NetManager::spawn(
-					cfg_net,
-					proxy_net_group,
-					store_handle,
-					cas,
-					log_net_group.clone(),
-					tasks_for_net.clone(),
+				// F1：网络执行体由 **NetSupervisor** 持有（`cb-net-manager` 线程）。
+				// 它先起第一个平面并回报就绪；端点死亡后自己按退避重建 Transport，
+				// 因此 `NetHandle` 在整个 Core 生命周期里只有一份（跨重建稳定）。
+				// 首启失败与后续重建失败走同一条路径（退避 + `NET_RECOVERING`），
+				// 这里只把**首启就绪结果**转成 `Degraded`。
+				match crate::net::spawn_net_supervisor(
+					crate::net::PlaneDeps {
+						config: cfg_net,
+						store: store_handle,
+						cas,
+						tasks: tasks_for_net.clone(),
+						event_sink: proxy_net_group,
+						log_sink: log_net_group.clone(),
+						// 这两项是**跨重建共享**的状态，不能跟着某个平面走：
+						// - `status`：监督器会用自己的那份覆盖（这里只是显式给全字段）；
+						// - `material`（证书 + rustls/QUIC 配置缓存）：从空开始，首次建
+						//   平面时懒加载，之后**跨重建复用**（保住 TLS 会话恢复缓存）。
+						status: Arc::new(crate::net::NetSupervisorStatus::default()),
+						material: Mutex::new(None),
+					},
+					crate::net::NetRestartPolicy::from_env(),
+					event_sink_for_net,
+					Arc::clone(&lifecycle_for_net),
 				) {
-					Ok((tx, ready)) => {
+					Ok((handle, ready)) => {
 						groups.step("net.ready");
 						match ready.wait(crate::runtime::budget::NET_READY_TIMEOUT) {
 							Ok(()) => {
@@ -363,15 +386,20 @@ impl Core {
 									"NetManager started successfully",
 									Some("网络管理器启动成功"),
 								);
-								(Some(tx), None)
+								(Some(handle), None)
 							}
 							Err(reason) => {
 								log_net_group.log_warn(
 									"Init",
-									&format!("Network degraded: {reason}"),
-									Some(&format!("网络降级：{reason}（其余执行体继续）")),
+									&format!(
+										"Network degraded: {reason} \
+										 (net supervisor will keep retrying with backoff)"
+									),
+									Some(&format!(
+										"网络降级：{reason}（网络监督器会按退避继续重建；其余执行体继续）"
+									)),
 								);
-								(Some(tx), Some(reason))
+								(Some(handle), Some(reason))
 							}
 						}
 					}
@@ -379,11 +407,13 @@ impl Core {
 						log_net_group.log_warn(
 							"Init",
 							&format!(
-								"NetManager failed to start: {e} (continuing without network)"
+								"NetSupervisor failed to start: {e} (continuing without network)"
 							),
-							Some(&format!("网络管理器启动失败: {e}（将在无网络模式下继续）")),
+							Some(&format!(
+								"网络监督器启动失败: {e}（将在无网络模式下继续）"
+							)),
 						);
-						(None, Some(format!("NetManager::spawn failed: {e}")))
+						(None, Some(format!("spawn_net_supervisor failed: {e}")))
 					}
 				}
 			},
@@ -524,7 +554,7 @@ impl Core {
 		let core = Self {
 			inner: Arc::new(inner),
 		};
-		// durability worker 已在 net 组里、`NetManager::spawn` 之前启动（配置只来自
+		// durability worker 已在 net 组里、网络执行体启动之前完成（配置只来自
 		// init）；这里不再二次启动，避免“先到先得”的空配置抢跑。
 		// 启动完成 → Running / Degraded（Degraded 是一等状态）。
 		progress.step("ready");

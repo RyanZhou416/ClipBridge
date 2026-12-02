@@ -24,6 +24,17 @@ pub enum CtrlMsg {
 		account_uid: String,
 		capabilities: Vec<String>,
 		client_nonce: Option<String>,
+		/// F4（体验债）：对端的**展示名**（设备页显示 / `PEER_ONLINE.name`）。
+		///
+		/// 语义：
+		/// - 纯展示字段，**不参与**任何授权/身份判定（身份只认 `device_id` + TOFU 指纹）；
+		/// - 可选：`#[serde(default)]` 让旧对端（无此字段）照常握手，解出 `None`；
+		/// - 对端可控：消费侧必须过
+		///   [`crate::proto::limits::MAX_HELLO_DEVICE_NAME_BYTES`] 与控制字符白名单，
+		///   非法即丢弃（见 `session::handshake::sanitize_hello_device_name`）；
+		/// - `skip_serializing_if`：本端没有名字时线格式与旧版逐字一致。
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		device_name: Option<String>,
 		/// C1（v6）：本端通告的连接 endpoint 列表（按希望被连接/使用的顺序）。
 		///
 		/// 元素语义：
@@ -49,6 +60,10 @@ pub enum CtrlMsg {
 		reply_to: Option<String>,
 		server_device_id: String,
 		protocol_version: u32,
+		/// F4（体验债）：服务端的展示名；语义与 `Hello.device_name` 完全相同
+		/// （纯展示、可选、对端可控，消费侧必须过白名单）。
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		device_name: Option<String>,
 		/// C1（v6）：服务端通告的 endpoint 列表；server 端会按接受顺序轮转，
 		/// 让并发 peer 的第 0 条连接落到自己不同的 endpoint 上。语义与
 		/// `Hello.data_ports` 相同（非 0 端口 + 0 控制连接哨兵；空 = 单连接）。

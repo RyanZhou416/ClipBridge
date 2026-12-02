@@ -55,6 +55,10 @@ public enum CoreEventType
     PeerOffline,
     PeerChanged,
     PeerRequiresAttention,
+    /// <summary>网络自愈：端点死亡后正在重建 Transport（F1）。</summary>
+    NetRecovering,
+    /// <summary>网络自愈：连续重建失败达上限，已放弃自动重建，等用户处置（F1）。</summary>
+    NetUnrecoverable,
     ItemMetaAdded,
     ItemDeleted,
     IngestRejected,
@@ -76,6 +80,10 @@ public static class CoreEventTypes
     public const string PeerOffline = "PEER_OFFLINE";
     public const string PeerChanged = "PEER_CHANGED";
     public const string PeerRequiresAttention = "PEER_REQUIRES_ATTENTION";
+    /// <summary>网络自愈：`{ attempt, reason }`（核心文档 4.5.6，F1）。</summary>
+    public const string NetRecovering = "NET_RECOVERING";
+    /// <summary>网络自愈：`{ attempts, reason }`（核心文档 4.5.6，F1）。</summary>
+    public const string NetUnrecoverable = "NET_UNRECOVERABLE";
     public const string ItemMetaAdded = "ITEM_META_ADDED";
     public const string ItemDeleted = "ITEM_DELETED";
     public const string IngestRejected = "INGEST_REJECTED";
@@ -105,6 +113,12 @@ public static class CoreEventTypes
                 return true;
             case PeerRequiresAttention:
                 parsed = CoreEventType.PeerRequiresAttention;
+                return true;
+            case NetRecovering:
+                parsed = CoreEventType.NetRecovering;
+                return true;
+            case NetUnrecoverable:
+                parsed = CoreEventType.NetUnrecoverable;
                 return true;
             case ItemMetaAdded:
                 parsed = CoreEventType.ItemMetaAdded;
@@ -209,6 +223,26 @@ public sealed class PeerRequiresAttentionEvent : CoreEvent
     public override CoreEventType Type => CoreEventType.PeerRequiresAttention;
 
     public required PeerRequiresAttentionPayload Payload
+    {
+        get; init;
+    }
+}
+
+public sealed class NetRecoveringEvent : CoreEvent
+{
+    public override CoreEventType Type => CoreEventType.NetRecovering;
+
+    public required NetRecoveringPayload Payload
+    {
+        get; init;
+    }
+}
+
+public sealed class NetUnrecoverableEvent : CoreEvent
+{
+    public override CoreEventType Type => CoreEventType.NetUnrecoverable;
+
+    public required NetUnrecoverablePayload Payload
     {
         get; init;
     }

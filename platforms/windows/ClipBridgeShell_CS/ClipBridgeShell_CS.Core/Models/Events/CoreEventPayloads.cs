@@ -84,6 +84,41 @@ public sealed class PeerRequiresAttentionPayload
     }
 }
 
+/// <summary>NET_RECOVERING { attempt, reason }（F1：端点死亡后正在重建 Transport）。</summary>
+public sealed class NetRecoveringPayload
+{
+    /// <summary>第几次重建尝试（从 1 起；不是总失败次数）。</summary>
+    [JsonPropertyName("attempt")]
+    public long Attempt
+    {
+        get; set;
+    }
+
+    /// <summary>端点死亡原因（Core 侧稳定文本，可直接展示/记日志）。</summary>
+    [JsonPropertyName("reason")]
+    public string? Reason
+    {
+        get; set;
+    }
+}
+
+/// <summary>NET_UNRECOVERABLE { attempts, reason }（F1：已放弃自动重建，Core 保持 Degraded）。</summary>
+public sealed class NetUnrecoverablePayload
+{
+    /// <summary>放弃时的连续失败次数（= 重建上限）。</summary>
+    [JsonPropertyName("attempts")]
+    public long Attempts
+    {
+        get; set;
+    }
+
+    [JsonPropertyName("reason")]
+    public string? Reason
+    {
+        get; set;
+    }
+}
+
 /// <summary>ITEM_META_ADDED { meta, origin, policy? }；origin = local | remote。</summary>
 public sealed class ItemMetaAddedPayload
 {

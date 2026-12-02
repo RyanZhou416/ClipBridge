@@ -1,5 +1,7 @@
 use super::common::*;
 
+use crate::store::HistoryFilter;
+
 #[test]
 fn list_history_orders_newest_first() {
 	let (core, _dirs) = mk_core("history", 1_000_000, 1_i64 << 60);
@@ -62,7 +64,9 @@ fn list_history_page_supports_bidirectional_keyset() {
 	}
 
 	// 1. 首拉：最新 2 条（倒序）+ prev_seq 供向后翻页；JSON 字段齐全。
-	let first = core.list_history_page(None, None, 2).unwrap();
+	let first = core
+		.list_history_page(None, None, 2, &HistoryFilter::default())
+		.unwrap();
 	for key in ["items", "deleted", "next_seq", "prev_seq", "has_more"] {
 		assert!(
 			first.get(key).is_some(),
@@ -82,7 +86,9 @@ fn list_history_page_supports_bidirectional_keyset() {
 	assert_eq!(prev, 4, "prev_seq = 本页最小 history_id");
 
 	// 2. 第 2 页：before_seq = 上一页 prev_seq → history_id 3/2，且不重复。
-	let second = core.list_history_page(None, Some(prev), 2).unwrap();
+	let second = core
+		.list_history_page(None, Some(prev), 2, &HistoryFilter::default())
+		.unwrap();
 	let second_ids = history_page_item_ids(&second);
 	assert_eq!(second_ids, vec![ingests[2].clone(), ingests[1].clone()]);
 	assert_eq!(
@@ -100,7 +106,12 @@ fn list_history_page_supports_bidirectional_keyset() {
 
 	// 3. 第 3 页：只剩 1 条 → has_more=false、prev_seq=null（没有更旧行）。
 	let third = core
-		.list_history_page(None, second["prev_seq"].as_i64(), 2)
+		.list_history_page(
+			None,
+			second["prev_seq"].as_i64(),
+			2,
+			&HistoryFilter::default(),
+		)
 		.unwrap();
 	assert_eq!(history_page_item_ids(&third), vec![ingests[0].clone()]);
 	assert_eq!(third["has_more"].as_bool(), Some(false));
@@ -110,7 +121,9 @@ fn list_history_page_supports_bidirectional_keyset() {
 	);
 
 	// 4. 增量方向：after_seq=3 只回新条目（升序），prev_seq=null。
-	let delta = core.list_history_page(Some(3), None, 10).unwrap();
+	let delta = core
+		.list_history_page(Some(3), None, 10, &HistoryFilter::default())
+		.unwrap();
 	assert_eq!(
 		history_page_item_ids(&delta),
 		vec![ingests[3].clone(), ingests[4].clone()],
@@ -120,7 +133,7 @@ fn list_history_page_supports_bidirectional_keyset() {
 
 	// 5. 双向混用：互斥 → Err（外壳传错必须显式失败，不能静默挑一个方向）。
 	let error = core
-		.list_history_page(Some(1), Some(2), 10)
+		.list_history_page(Some(1), Some(2), 10, &HistoryFilter::default())
 		.expect_err("after_seq 与 before_seq 同时给必须失败");
 	assert!(
 		format!("{error:#}").contains("互斥"),
@@ -149,7 +162,9 @@ fn list_history_page_incremental_sees_deletes_of_old_items() {
 	}
 
 	// 首拉：next_seq = MAX(change_seq)（4 条 insert），与 history_id 水位同值但**同源已换**。
-	let first = core.list_history_page(None, None, 10).unwrap();
+	let first = core
+		.list_history_page(None, None, 10, &HistoryFilter::default())
+		.unwrap();
 	let watermark = first["next_seq"].as_i64().expect("next_seq 必须是数字");
 	assert_eq!(watermark, 4, "首拉水位 = MAX(change_seq)");
 	assert_eq!(first["deleted"].as_array().expect("deleted 数组").len(), 0);
@@ -157,7 +172,9 @@ fn list_history_page_incremental_sees_deletes_of_old_items() {
 	// 删掉最旧的一条（history_id = 1 < 水位 4）：旧的 history_id 扫描不可能发现它。
 	core.delete_item_local(&ingests[0]).unwrap();
 
-	let delta = core.list_history_page(Some(watermark), None, 10).unwrap();
+	let delta = core
+		.list_history_page(Some(watermark), None, 10, &HistoryFilter::default())
+		.unwrap();
 	assert_eq!(
 		delta["deleted"].as_array().expect("deleted 数组"),
 		&vec![serde_json::json!(ingests[0])],
@@ -179,7 +196,7 @@ fn list_history_page_incremental_sees_deletes_of_old_items() {
 
 	// 追平之后：没有新变更 → 空结果、水位不前进（不会重复报同一条删除）。
 	let caught_up = core
-		.list_history_page(Some(watermark + 1), None, 10)
+		.list_history_page(Some(watermark + 1), None, 10, &HistoryFilter::default())
 		.unwrap();
 	assert!(
 		history_page_item_ids(&caught_up).is_empty(),
@@ -193,7 +210,9 @@ fn list_history_page_incremental_sees_deletes_of_old_items() {
 	assert_eq!(caught_up["next_seq"].as_i64(), Some(watermark + 1));
 
 	// 浏览方向不受影响：仍是 history_id keyset 倒序 + 软删项进 deleted。
-	let browsed = core.list_history_page(None, None, 10).unwrap();
+	let browsed = core
+		.list_history_page(None, None, 10, &HistoryFilter::default())
+		.unwrap();
 	assert_eq!(
 		browsed["deleted"].as_array().expect("deleted 数组").len(),
 		1,
@@ -266,7 +285,7 @@ fn page_queries_reject_after_shutdown() {
 	})
 	.expect("ingest");
 	// 关闭前两条查询都必须照常可用（守卫不得拦住正常路径）。
-	core.list_history_page(None, None, 10)
+	core.list_history_page(None, None, 10, &HistoryFilter::default())
 		.expect("list_history_page before shutdown");
 	core.list_peers_page(None)
 		.expect("list_peers_page before shutdown");
@@ -276,7 +295,8 @@ fn page_queries_reject_after_shutdown() {
 	let cases = [
 		(
 			"list_history_page",
-			core.list_history_page(None, None, 10).unwrap_err(),
+			core.list_history_page(None, None, 10, &HistoryFilter::default())
+				.unwrap_err(),
 		),
 		("list_peers_page", core.list_peers_page(None).unwrap_err()),
 	];
@@ -287,4 +307,154 @@ fn page_queries_reject_after_shutdown() {
 			"{name} 关闭后必须返回统一错误（实际: {message}）"
 		);
 	}
+}
+
+// ============================================================================
+// F2：`cb_list_history` 的四个过滤字段（kind / device_id / from_ms / to_ms）
+// ============================================================================
+
+/// F2（§4.5.4）：过滤在 API 层生效，且**不改变** keyset 游标语义
+/// （`has_more` / `prev_seq` 只由匹配行决定）；时间范围是**闭区间**。
+#[test]
+fn list_history_page_filters_by_kind_device_and_closed_time_range() {
+	let (core, _dirs) = mk_core("history-filters", 1_000_000, 1_i64 << 60);
+	let base = crate::util::now_ms();
+
+	// 4 条 text（ts = base..base+3）+ 2 条 image（ts = base+10/base+11）。
+	let mut texts = Vec::new();
+	for i in 0..4_i64 {
+		let meta = core
+			.ingest_local_copy_blocking(crate::clipboard::ClipboardSnapshot::Text {
+				text_utf8: format!("filter text {i}"),
+				ts_ms: base + i,
+			})
+			.unwrap();
+		texts.push(meta);
+	}
+	for i in 0..2_u8 {
+		core.ingest_local_copy_blocking(crate::clipboard::ClipboardSnapshot::Image {
+			bytes: vec![0x89, b'P', b'N', b'G', i],
+			mime: "image/png".to_string(),
+			ts_ms: base + 10 + i64::from(i),
+		})
+		.unwrap();
+	}
+
+	let text_filter = HistoryFilter {
+		kind: Some(crate::model::ItemKind::Text),
+		..HistoryFilter::default()
+	};
+
+	// 1. 过滤 + 连续翻页：倒序取 text，连续两页不重不漏。
+	let page1 = core.list_history_page(None, None, 2, &text_filter).unwrap();
+	assert_eq!(
+		history_page_item_ids(&page1),
+		vec![texts[3].item_id.clone(), texts[2].item_id.clone()],
+		"kind=text 过滤：image 行不占页（{page1}）"
+	);
+	assert_eq!(page1["has_more"].as_bool(), Some(true), "还有更旧的 text");
+	let prev = page1["prev_seq"].as_i64().expect("还有更旧行 → prev_seq");
+	let page2 = core
+		.list_history_page(None, Some(prev), 2, &text_filter)
+		.unwrap();
+	assert_eq!(
+		history_page_item_ids(&page2),
+		vec![texts[1].item_id.clone(), texts[0].item_id.clone()]
+	);
+	assert_eq!(
+		page2["has_more"].as_bool(),
+		Some(false),
+		"匹配行取完 → has_more=false（先取页再筛会误报 true）"
+	);
+	assert!(page2["prev_seq"].is_null());
+
+	// 2. 时间范围闭区间：from=texts[1]、to=texts[2] → 恰好命中这两条。
+	let ranged = core
+		.list_history_page(
+			None,
+			None,
+			10,
+			&HistoryFilter {
+				from_ms: Some(texts[1].created_ts_ms),
+				to_ms: Some(texts[2].created_ts_ms),
+				..HistoryFilter::default()
+			},
+		)
+		.unwrap();
+	assert_eq!(
+		history_page_item_ids(&ranged),
+		vec![texts[2].item_id.clone(), texts[1].item_id.clone()],
+		"from_ms..=to_ms 是闭区间（等于两端点都命中）；image 在范围外"
+	);
+
+	// 3. device_id 过滤：本机 ingest 的 owner 就是 cfg.device_id。
+	let own_device = core
+		.list_history_page(
+			None,
+			None,
+			10,
+			&HistoryFilter {
+				device_id: Some("dev-1"),
+				..HistoryFilter::default()
+			},
+		)
+		.unwrap();
+	assert_eq!(
+		own_device["items"].as_array().expect("items 数组").len(),
+		6,
+		"本机条目全部属于 cfg.device_id"
+	);
+	let other_device = core
+		.list_history_page(
+			None,
+			None,
+			10,
+			&HistoryFilter {
+				device_id: Some("dev-unknown"),
+				..HistoryFilter::default()
+			},
+		)
+		.unwrap();
+	assert!(
+		history_page_item_ids(&other_device).is_empty(),
+		"不存在的来源设备 → 空页（不是忽略该条件）"
+	);
+
+	// 4. 反向区间是参数错误（FFI 侧映射 INVALID_MESSAGE）。
+	let error = core
+		.list_history_page(
+			None,
+			None,
+			10,
+			&HistoryFilter {
+				from_ms: Some(base + 10),
+				to_ms: Some(base),
+				..HistoryFilter::default()
+			},
+		)
+		.expect_err("from_ms > to_ms 必须报错");
+	assert!(
+		format!("{error:#}").contains("from_ms"),
+		"错误必须点名 from_ms（实际: {error:#}）"
+	);
+
+	// 5. 不过滤 = 与 F2 之前完全一致（6 条全部返回，倒序）。
+	let unfiltered = core
+		.list_history_page(None, None, 10, &HistoryFilter::default())
+		.unwrap();
+	assert_eq!(
+		unfiltered["items"].as_array().expect("items 数组").len(),
+		6,
+		"不带过滤字段时返回全部条目（回归）"
+	);
+	assert_eq!(
+		unfiltered["deleted"]
+			.as_array()
+			.expect("deleted 数组")
+			.len(),
+		0,
+		"不过滤时没有删除行"
+	);
+
+	core.shutdown();
 }

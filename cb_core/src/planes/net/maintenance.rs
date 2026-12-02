@@ -40,13 +40,22 @@ impl NetManager {
 		let now = now_ms();
 		let account_uid = self.config.account_uid.clone();
 
-		// 1. 先在内存里收集 (device_id, state)：session 在前，再补 known_peers。
-		let mut base: Vec<(String, PeerConnectionState)> = Vec::new();
+		// 1. 先在内存里收集 (device_id, state, device_name, last_seen_ts_ms)：
+		//    session 在前，再补 known_peers。
+		//
+		// F4（体验债）字段来源 —— 只用**已有**状态，不另造时间戳/名称：
+		// - `device_name`：`SessionHandle::peer_device_name()`（对端在 Hello/HelloAck
+		//   通告的展示名，已在握手入口过白名单）。只有会话知道对端叫什么，地址簿
+		//   （known_peers）里没有名字，所以没有会话时就是 `None`（外壳显示"未知设备"）；
+		// - `last_seen_ts_ms`：有会话 = `now`（此刻正在跟它通信，这是真的"最后见到"，
+		//   不是伪造）；没有会话 = 最近一次 mDNS 发现该设备的**观测时刻**
+		//   （`known_peer_last_seen_ms`），两者都没有时为 0（= 从未见过）。
+		let mut base: Vec<(String, PeerConnectionState, Option<String>, i64)> = Vec::new();
 		for s in &self.sessions {
-			base.push((s.device_id(), s.public_state()));
+			base.push((s.device_id(), s.public_state(), s.peer_device_name(), now));
 		}
 		for did in self.known_peers.keys() {
-			if base.iter().any(|(id, _)| id == did) {
+			if base.iter().any(|(id, ..)| id == did) {
 				continue;
 			}
 
@@ -66,7 +75,9 @@ impl NetManager {
 				PeerConnectionState::Discovered
 			};
 
-			base.push((did.clone(), state));
+			// 地址簿里没有名字（发现层只播地址/能力），但"最后一次看到它"有真实时刻。
+			let last_seen = self.known_peer_last_seen_ms.get(did).copied().unwrap_or(0);
+			base.push((did.clone(), state, None, last_seen));
 		}
 
 		// 2. 一次性在 blocking 线程查询所有策略（不存在则默认都允许）。
@@ -78,7 +89,7 @@ impl NetManager {
 		// 因此这里容忍陈旧快照：最坏情况是 UI 上的开关状态最多滞后一个 checkpoint
 		// 周期，不会改变任何授权结果。
 		let reader = self.store_reader.clone();
-		let device_ids: Vec<String> = base.iter().map(|(id, _)| id.clone()).collect();
+		let device_ids: Vec<String> = base.iter().map(|(id, ..)| id.clone()).collect();
 		let rule_count = device_ids.len();
 		let rules = tokio::task::spawn_blocking(move || {
 			device_ids
@@ -95,13 +106,18 @@ impl NetManager {
 		base.into_iter()
 			.zip(rules)
 			.map(
-				|((device_id, state), (share_to_peer, accept_from_peer))| PeerStatus {
-					device_id,
-					device_name: None, // TODO: 从 HELLO 消息或事件中获取设备名称
-					state,
-					last_seen_ts_ms: now, // TODO: 从 session 或 known_peers 中获取真实时间
-					share_to_peer,
-					accept_from_peer,
+				|(
+					(device_id, state, device_name, last_seen_ts_ms),
+					(share_to_peer, accept_from_peer),
+				)| {
+					PeerStatus {
+						device_id,
+						device_name,
+						state,
+						last_seen_ts_ms,
+						share_to_peer,
+						accept_from_peer,
+					}
 				},
 			)
 			.collect()
@@ -215,6 +231,10 @@ impl NetManager {
 		if let DiscoveryEvent::CandidateFound(peer) = event {
 			self.known_peers
 				.insert(peer.device_id.clone(), peer.clone());
+			// F4：记下"我们真的在这一刻看到了它"——这是设备页
+			// `last_seen_ts_ms` 在没有会话时的唯一真实来源。
+			self.known_peer_last_seen_ms
+				.insert(peer.device_id.clone(), now_ms());
 
 			if self.config.device_id >= peer.device_id {
 				return;

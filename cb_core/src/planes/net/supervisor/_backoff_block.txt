@@ -1,0 +1,80 @@
+/// 重建退避/放弃策略（生产值来自 [`crate::runtime::budget`]，env 可覆盖起点与上限）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct NetRestartPolicy {
+	pub(crate) initial_delay: Duration,
+	pub(crate) max_delay: Duration,
+	pub(crate) jitter_percent: u32,
+	pub(crate) max_consecutive_failures: u32,
+	pub(crate) reset_after: Duration,
+}
+
+impl Default for NetRestartPolicy {
+	fn default() -> Self {
+		Self {
+			initial_delay: budget::NET_RESTART_INITIAL_DELAY,
+			max_delay: budget::NET_RESTART_MAX_DELAY,
+			jitter_percent: budget::NET_RESTART_JITTER_PERCENT,
+			max_consecutive_failures: budget::NET_RESTART_MAX_CONSECUTIVE_FAILURES,
+			reset_after: budget::NET_RESTART_RESET_AFTER,
+		}
+	}
+}
+
+impl NetRestartPolicy {
+	/// 从环境变量解析（未设置/非法值回落默认；`max < initial` 时把上限抬到起点）。
+	#[must_use]
+	pub(crate) fn from_env() -> Self {
+		let mut policy = Self::default();
+		policy.initial_delay = budget::net_restart_initial_delay();
+		policy.max_delay = budget::net_restart_max_delay().max(policy.initial_delay);
+		policy
+	}
+
+	/// 第 `attempt` 次重建前的退避基准（未加抖动）：`initial × 2^(attempt-1)`，夹到 `max`。
+	///
+	/// 起点被强制为正（`>= 1ms`）：退避为 0 会退化成“起来—立刻死—立刻重建”的忙等，
+	/// 而那正是本模块要防的失败模式。
+	#[must_use]
+	fn backoff_base(&self, attempt: u32) -> Duration {
+		let initial = self.initial_delay.max(Duration::from_millis(1));
+		let shift = attempt.saturating_sub(1).min(31);
+		let factor = 1u128 << shift;
+		let millis = initial.as_millis().saturating_mul(factor);
+		let capped = millis.min(self.max_delay.as_millis());
+		Duration::from_millis(u64::try_from(capped).unwrap_or(u64::MAX))
+	}
+
+	/// 第 `attempt` 次重建前的退避（含 ±`jitter_percent`% 抖动）。
+	///
+	/// `sample` 是抖动来源（生产用时钟，测试注入固定值以获得确定性）。同一次故障
+	/// 里的多台设备必须被打散，否则它们会在同一秒一起抢端口 / mDNS 名字。
+	#[must_use]
+	fn backoff_delay(&self, attempt: u32, sample: u64) -> Duration {
+		apply_jitter(self.backoff_base(attempt), self.jitter_percent, sample)
+	}
+
+	/// 生产抖动来源：`now_ms()`（G5 唯一时间来源）与重建次数混合。
+	fn jitter_sample(&self, attempt: u32) -> u64 {
+		let now = crate::util::now_ms().unsigned_abs();
+		now ^ (u64::from(attempt).wrapping_mul(0x9E37_79B9_7F4A_7C15))
+	}
+}
+
+/// 把基准退避加上抖动：`offset ∈ [-jitter, +jitter]` 百分比。
+fn apply_jitter(base: Duration, jitter_percent: u32, sample: u64) -> Duration {
+	// 上限 50%：再大就变成“随机等待”，失去“指数收敛”的意义（也防误配）。
+	let jitter = jitter_percent.min(50);
+	if jitter == 0 {
+		return base;
+	}
+	let span = u64::from(jitter) * 2 + 1;
+	let offset = (sample % span) as i64 - i64::from(jitter);
+	let base_ms = base.as_millis();
+	let delta = base_ms * u128::from(offset.unsigned_abs()) / 100;
+	let delta = Duration::from_millis(u64::try_from(delta).unwrap_or(u64::MAX));
+	if offset >= 0 {
+		base.saturating_add(delta)
+	} else {
+		base.saturating_sub(delta)
+	}
+}

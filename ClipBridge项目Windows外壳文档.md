@@ -768,6 +768,15 @@ QuickPasteWindow 建议拆为三块区域：
   * 检测不到/发送失败时，降级为应用内提示（InfoBar/状态条）
   * 不将通知作为关键流程的唯一通道（例如失败必须在 UI 可见）
 
+* **唯一在用的系统通知用例：网络自愈**（F4，见核心文档 4.5.6 的 `NET_*` 事件）
+
+  * `NET_UNRECOVERABLE`（连续重建失败达上限、已放弃自动重建）→ “网络不可用”，正文带原因，按钮/正文 `action=settings` 跳设置页；
+  * `CORE_PHASE` 从 `DEGRADED` 回到 `RUNNING` → “网络已恢复”；首次进入 `RUNNING`（启动完成）**不**发；
+  * 同一轮降级只发一条；`Show()` 返回 false 或抛异常（非打包模式下 `Register()` 失败是常态）→ 静默降级为首页已有的应用内 Toast，**绝不**把异常抛回事件泵；
+  * 通知激活（冷启动 `AppNotificationActivationHandler` 与已运行 `AppNotificationService.OnNotificationInvoked`）共用 `Helpers/NotificationActionRouter`：只认 `action=settings`，未知 action 静默忽略（不再弹 TODO 对话框）。
+
+* 备份恢复（F3）的入口在设置页“从备份恢复”：选目录 → 明确确认“将覆盖当前数据并重启核心” → 关 Core → `cb_restore_backup`（pre-init 原子替换）→ 重新 `cb_init`；失败时原数据保持不变（恢复本身是原子的）。
+
 ### 5.7.3 后台留存（Close-to-tray）状态机
 
 #### 用户可配置策略（Settings）

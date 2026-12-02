@@ -139,6 +139,39 @@ public static class CoreEventParser
                 };
                 return true;
 
+            // F1（网络自愈）：逐次可见的“第几次重建”与最终放弃条件。
+            // 两者都是**关键**通道事件，缺一不可：省略任何一条都会让外壳把
+            // “正在恢复”/“需要处置”当成 unknown event type 丢掉。
+            case CoreEventType.NetRecovering:
+                if (!TryPayload(envelope.Payload, out NetRecoveringPayload? recovering))
+                {
+                    return FailPayload(envelope, out error);
+                }
+
+                coreEvent = new NetRecoveringEvent
+                {
+                    InstanceId = envelope.InstanceId,
+                    Seq = envelope.Seq,
+                    TsMs = envelope.TsMs,
+                    Payload = recovering,
+                };
+                return true;
+
+            case CoreEventType.NetUnrecoverable:
+                if (!TryPayload(envelope.Payload, out NetUnrecoverablePayload? unrecoverable))
+                {
+                    return FailPayload(envelope, out error);
+                }
+
+                coreEvent = new NetUnrecoverableEvent
+                {
+                    InstanceId = envelope.InstanceId,
+                    Seq = envelope.Seq,
+                    TsMs = envelope.TsMs,
+                    Payload = unrecoverable,
+                };
+                return true;
+
             case CoreEventType.ItemMetaAdded:
                 if (!TryPayload(envelope.Payload, out ItemMetaAddedPayload? added))
                 {

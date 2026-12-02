@@ -266,23 +266,14 @@ public sealed class CoreHostService : ICoreHostService
             _logger?.LogInformation("Portable data root in use: {Root}", dataRoot.Root);
         }
 
-        string localFolder;
-        string cacheFolder;
+        // 不再在这里重复拼路径：统一用 BuildPaths 的结果，避免出现“诊断显示的路径”
+        // 与“真正传给 core 的路径”不一致（历史 bug 的来源之一）。
+        // 唯一解析入口：`ResolveCoreDataDirs`（`cb_init` 与 `cb_restore_backup` 共用，
+        // 两者必须拿到**同一对**目录，否则恢复会换掉一个 Core 根本不用的目录）。
+        var (localFolder, cacheFolder) = ResolveCoreDataDirs(paths);
 
-        if (RuntimeHelper.IsMSIX)
+        if (!RuntimeHelper.IsMSIX)
         {
-            localFolder = ApplicationData.Current.LocalFolder.Path;
-            cacheFolder = ApplicationData.Current.LocalCacheFolder.Path;
-        }
-        else
-        {
-            // 不再在这里重复拼路径：统一用 BuildPaths 的结果，避免出现“诊断显示的路径”
-            // 与“真正传给 core 的路径”不一致（历史 bug 的来源之一）。
-            localFolder = paths.DataDir;
-            cacheFolder = paths.CacheDir;
-            Directory.CreateDirectory(localFolder);
-            Directory.CreateDirectory(cacheFolder);
-
             // 一次性清理旧布局留下的空目录（core/、logs/、shell/）。
             TryRemoveEmptyLegacyDirs(paths.AppDataDir);
         }
@@ -1979,6 +1970,130 @@ public sealed class CoreHostService : ICoreHostService
 
             return info;
         });
+    }
+
+    /// <summary>
+    /// `cb_init` 与 `cb_restore_backup` **共用**的目标目录解析（唯一出处）。
+    ///
+    /// 恢复会把 <c>data_dir</c> 整个 rename 替换，因此两侧必须拿到同一对目录：
+    /// 否则恢复会换掉一个 Core 根本不使用的目录，用户看到“恢复成功”但数据没变。
+    /// MSIX 走应用容器的 LocalFolder/LocalCacheFolder（与 <c>cb_init</c> 当年的分支一致）。
+    /// </summary>
+    private static (string DataDir, string CacheDir) ResolveCoreDataDirs(CoreConfigBuilder.Paths paths)
+    {
+        if (RuntimeHelper.IsMSIX)
+        {
+            return (ApplicationData.Current.LocalFolder.Path, ApplicationData.Current.LocalCacheFolder.Path);
+        }
+
+        Directory.CreateDirectory(paths.DataDir);
+        Directory.CreateDirectory(paths.CacheDir);
+        return (paths.DataDir, paths.CacheDir);
+    }
+
+    /// <summary>
+    /// 从备份**覆盖式恢复**（F3 的 pre-init 入口 <c>cb_restore_backup</c>）。
+    ///
+    /// <para>编排（顺序不能变，每一步都是恢复契约的一部分）：</para>
+    /// <list type="number">
+    ///   <item>先关闭 Core（`cb_shutdown` + 句柄清零）：恢复会 rename 整个 `data_dir`，
+    ///         而运行中的 Core 正持有 `core.db`/`logs.db` 的连接与 WAL；</item>
+    ///   <item>在**没有句柄**的前提下调用 `cb_restore_backup`（与 `cb_init` 同级的静态入口），
+    ///         路径用 <see cref="ResolveCoreDataDirs"/>（与 `cb_init` 同一对目录），
+    ///         `overwrite = true`（用户已在 UI 里确认覆盖）；</item>
+    ///   <item>恢复成功后重新 `cb_init`：新的 `instance_id` 会让外壳整体丢弃旧投影
+    ///         （核心文档 4.8.1），因此不需要额外刷新页面。</item>
+    /// </list>
+    ///
+    /// <para>失败语义：<c>cb_restore_backup</c> 本身是原子的（先复制到
+    /// `<data>.restore-partial` 再 rename，失败会把旧目录换回来），所以**失败时原数据
+    /// 仍在**；本方法只负责把错误原样抛出（`CORE_BUSY` / `INVALID_MESSAGE` /
+    /// `INTERNAL_ERROR`），并在失败后把 Core 重新拉起来（尽量恢复可用性）。</para>
+    /// </summary>
+    public async Task<RestoreBackupInfo> RestoreBackupAsync(string backupDir, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(backupDir))
+        {
+            throw new ArgumentException("Backup directory must not be empty.", nameof(backupDir));
+        }
+
+        CaptureStateChangedContext();
+        await _lifecycleGate.WaitAsync(ct).ConfigureAwait(true);
+        try
+        {
+            // 1) 停 Core：恢复必须在“地板上没人站着”的时候换地板。
+            await ShutdownCoreAsync(ct).ConfigureAwait(true);
+
+            // 2) 恢复（无句柄、纯 FFI）+ 3) 重新 init。这两步都在线程池里跑，
+            //    UI 线程只 await（与 InitializeCoreAsync 的下沉口径一致）。
+            RestoreBackupInfo restore;
+            try
+            {
+                restore = await Task.Run(() => RestoreBackupCore(backupDir), ct).ConfigureAwait(true);
+            }
+            catch
+            {
+                // 恢复失败：cb_restore_backup 是原子的（失败零改动，原数据仍在），
+                // 这里把 Core 拉回可用状态再抛，避免用户停在“Core 已关闭”的死状态。
+                await InitializeCoreAsync(ct).ConfigureAwait(true);
+                throw;
+            }
+
+            // 恢复成功后无论如何都要把 Core 拉起来：用户点的是“恢复并重启”，
+            // 停在 NotLoaded 会让应用看起来彻底坏了。
+            await InitializeCoreAsync(ct).ConfigureAwait(true);
+
+            return restore;
+        }
+        finally
+        {
+            _lifecycleGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// 恢复的 FFI 部分（必须在线程池执行：目录 IO + SQLite 探测）。
+    /// </summary>
+    private RestoreBackupInfo RestoreBackupCore(string backupDir)
+    {
+        var dataRoot = _dataRootProvider.Current;
+        var paths = _cfgBuilder.BuildPaths(dataRoot);
+        var (dataDir, cacheDir) = ResolveCoreDataDirs(paths);
+
+        var request = new
+        {
+            backup_dir = backupDir,
+            data_dir = dataDir,
+            cache_dir = cacheDir,
+            overwrite = true
+        };
+        var requestJson = JsonSerializer.Serialize(request, _jsonOpts);
+
+        IntPtr ptr;
+        try
+        {
+            ptr = CoreInterop.cb_restore_backup(requestJson);
+        }
+        catch (Exception ex)
+        {
+            // DLL/符号缺失（旧 core 不会被这条路径碰到，但要给出可诊断的原因）。
+            throw new InvalidOperationException($"RestoreBackup failed to call core: {ex.Message}", ex);
+        }
+
+        var json = CoreInterop.PtrToStringAndFree(ptr);
+        if (!TryParseEnvelope<RestoreBackupInfo>(json, out var info, out var errCode, out var errMsg)
+            || info is null)
+        {
+            throw new InvalidOperationException(
+                $"RestoreBackup failed: {errCode ?? "UNKNOWN"} - {errMsg ?? "Unknown error"}");
+        }
+
+        _logger?.LogInformation(
+            "Backup restored into {DataDir} (replaced_existing={Replaced}, core_db={CoreDb} bytes)",
+            info.DataDir,
+            info.ReplacedExisting,
+            info.CoreDbBytes);
+        return info;
     }
 
     private static long WriteLogCore(ulong handle, int level, string component, string category, string messageEn,

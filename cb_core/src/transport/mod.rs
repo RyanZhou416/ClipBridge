@@ -11,5 +11,5 @@ mod socket;
 mod tls;
 pub(crate) mod tuning;
 
-pub use engine::Transport;
+pub use engine::{Transport, TransportMaterial};
 pub use quinn::{Connection, RecvStream, SendStream};

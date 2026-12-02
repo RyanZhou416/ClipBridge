@@ -209,6 +209,101 @@ fn wal_size_bytes(db_path: &Path) -> u64 {
 	fs::metadata(PathBuf::from(wal_path)).map_or(0, |meta| meta.len())
 }
 
+// ============================================================================
+// pre-init 恢复（F3 `cb_restore_backup`）的只读探测
+// ============================================================================
+//
+// 恢复发生在 `cb_init` **之前**（Core 未运行），不能走 `Store` 句柄：一件是“备份里
+// 的库能不能用”，另一件是“目标库是不是还有人占着”。两者都**只读/不动文件**，且必须
+// 用 rusqlite 连接（§4.3.2 禁止项 3：连接只许出现在 `store/` 与 `logs/`）。放在本文件
+// 是因为它们与 WAL 维护同属“文件级/PRAGMA 级”操作，都不经过写连接。
+
+/// `core.db` 当前的独占可用性（pre-init 恢复的前置条件）。
+pub(crate) enum DbAvailability {
+	/// 文件不存在，或存在但当前没有任何写者。
+	Free,
+	/// 文件正被另一个连接占用（`SQLITE_BUSY` / `SQLITE_LOCKED`）：原话附在消息里。
+	InUse(String),
+}
+
+/// 只读读取一个 SQLite 库的 `PRAGMA user_version`（备份完整性校验）。
+///
+/// 只读打开：校验阶段**不允许**改动备份目录（不建 `-wal`/`-shm`、不写 `user_version`），
+/// 否则“备份不完整就拒绝且不动任何目录”的承诺就不成立。
+pub(crate) fn read_user_version(db_path: &Path) -> anyhow::Result<i64> {
+	let conn = Connection::open_with_flags(
+		db_path,
+		rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+	)
+	.map_err(|error| {
+		anyhow::Error::new(error).context(format!(
+			"not an openable sqlite file: {}",
+			db_path.display()
+		))
+	})?;
+	conn.pragma_query_value(None, "user_version", |row| row.get(0))
+		.map_err(|error| {
+			anyhow::Error::new(error)
+				.context(format!("cannot read user_version: {}", db_path.display()))
+		})
+}
+
+/// 探测 `core.db` 是否正被占用：开一个写事务再立刻回滚。
+///
+/// 为什么用写事务而不是“打开文件”/“看有没有 -wal”：SQLite 的写锁是**跨连接、
+/// 跨进程**的，正在运行的 Core 持着写连接时 `BEGIN EXCLUSIVE` 会立刻拿到
+/// `SQLITE_BUSY`；而单纯的 `open()` 在 Windows/Linux 上都会成功，判不出占用。
+/// `busy_timeout=0` 是关键：探测必须立刻给结论，不能等写连接默认的 5 s 超时
+/// （那会把“Core 还在跑”变成一次卡顿而不是一条 `CORE_BUSY`）。
+///
+/// 探测本身**不写任何行**（`BEGIN` 后立即 `ROLLBACK`），也不删除/改名任何文件：
+/// 恢复入口“不强删”的承诺由这里保证。
+///
+/// **不是 SQLITE_BUSY 的失败一律算“没被用”**：目标库损坏（`SQLITE_NOTADB`）、
+/// 权限不足、打开失败……这些情况下不可能有一个健康运行的 Core 正持着它，而恢复
+/// 本来就是用来救这种目录的。真正的障碍会在随后的 `rename` 上暴露（Windows 上
+/// 被占用的文件连改名都会失败），不需要在这里提前判死。
+pub(crate) fn probe_exclusive(db_path: &Path) -> DbAvailability {
+	if !db_path.exists() {
+		return DbAvailability::Free;
+	}
+	let conn = match Connection::open_with_flags(
+		db_path,
+		rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+	) {
+		Ok(conn) => conn,
+		Err(error) => {
+			eprintln!(
+				"[restore] cannot open {} for a lock probe ({error}); treating it as free",
+				db_path.display()
+			);
+			return DbAvailability::Free;
+		}
+	};
+	if conn.busy_timeout(std::time::Duration::ZERO).is_err() {
+		return DbAvailability::Free;
+	}
+	match conn.execute_batch("BEGIN EXCLUSIVE; ROLLBACK;") {
+		Ok(()) => DbAvailability::Free,
+		Err(error) => {
+			let busy = matches!(
+				error.sqlite_error_code(),
+				Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+			);
+			if busy {
+				DbAvailability::InUse(format!("{error}"))
+			} else {
+				eprintln!(
+					"[restore] lock probe on {} failed with a non-busy error ({error}); \
+					 treating it as free",
+					db_path.display()
+				);
+				DbAvailability::Free
+			}
+		}
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;

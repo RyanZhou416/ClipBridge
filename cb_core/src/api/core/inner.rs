@@ -11,13 +11,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tokio::sync::mpsc;
-
 use crate::api::sink::EventSink;
 use crate::api::CoreEventSink;
 use crate::cas::Cas;
 use crate::logs::LogSink;
-use crate::net::NetCmd;
+use crate::net::{NetCmd, NetHandle};
 use crate::planes::event::{EventPump, PeerRegistry};
 use crate::planes::log::{LogExecutor, SharedStore};
 use crate::planes::store::{StoreHandle, StoreHost};
@@ -83,7 +81,7 @@ pub struct Inner {
 	/// （§4.5.1「查询只读内存快照，不跨执行体往返」）。
 	peer_registry: Arc<PeerRegistry>,
 	cas: Cas,
-	net: Option<mpsc::Sender<NetCmd>>,
+	net: Option<NetHandle>,
 	/// F12：每个账号保留的历史行数（`0` = 关闭按行数保留）。
 	history_retention_rows: i64,
 	/// §4.5.1：执行体基座（阻塞任务池 + CPU 槽位）。
@@ -142,7 +140,7 @@ pub(crate) struct InnerInit {
 	pub(crate) event_pump: EventPump,
 	pub(crate) peer_registry: Arc<PeerRegistry>,
 	pub(crate) cas: Cas,
-	pub(crate) net: Option<mpsc::Sender<NetCmd>>,
+	pub(crate) net: Option<NetHandle>,
 	pub(crate) history_retention_rows: i64,
 	pub(crate) runtime: CoreRuntime,
 	pub(crate) lifecycle: Arc<crate::runtime::Lifecycle>,
@@ -256,7 +254,7 @@ impl Inner {
 	}
 
 	/// `cb-net-manager` 命令队列的投递句柄（`None` = 本 Core 关闭了网络）。
-	pub(crate) fn net(&self) -> Option<&mpsc::Sender<NetCmd>> {
+	pub(crate) fn net(&self) -> Option<&NetHandle> {
 		self.net.as_ref()
 	}
 

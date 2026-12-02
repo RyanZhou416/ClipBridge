@@ -12,7 +12,7 @@ use crate::discovery::PeerCandidate;
 use crate::session::{SessionActor, SessionKind, SessionRole};
 use crate::util::now_ms;
 
-/// 拨号超时（详见 `perform_dial` 与 `NetManager::spawn` 的说明）。
+/// 拨号超时（详见 `perform_dial` 与 `NetSupervisor`（`planes/net/supervisor`）的说明）。
 ///
 /// quinn 的 `Endpoint::connect` 返回的 `Connecting` 没有应用层超时，实际由
 /// TransportConfig 的 idle timeout 兜底：本项目只给 server 配置了 10 s，

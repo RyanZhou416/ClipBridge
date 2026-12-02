@@ -18,7 +18,7 @@
 //! 其余按 §4.8.6 A 表归到 `INVALID_MESSAGE` / `INTERNAL_ERROR`。
 
 use crate::handle::HandleError;
-use cb_core::api::error::ErrorCode;
+use cb_core::api::error::{ErrorCode, RestoreReject};
 
 pub use crate::envelope::{err_json, ok_json};
 
@@ -35,6 +35,12 @@ pub enum FfiCode {
 	/// A1（`after_seq` 接线）之后 FFI 已经没有发出此码的入口（最后一个占位失败路径
 	/// 已删除）；保留变体是因为它属于 §4.7.1 的稳定码表，外壳的错误映射表仍需认识它。
 	ProtocolMismatch,
+	/// `ErrorCode::CoreBusy`：命令队列/入口已被占用，入口层直接拒绝（§4.7.2 可重试）。
+	///
+	/// 目前唯一的发出点：`cb_restore_backup` 探测到目标 `data_dir` 的 `core.db` 正被
+	/// 运行中的 Core 独占（F3）。恢复是 pre-init 操作，“Core 还在跑”属于**暂时**状态，
+	/// 关掉 Core 后重试就能成功，因此 `retryable = true`（§4.7.2 表里唯一允许的边界码）。
+	CoreBusy,
 	/// `ErrorCode::CoreShuttingDown`：空句柄 / 世代失效 / 已进入关闭流程。
 	CoreShuttingDown,
 	/// `ErrorCode::ItemNotFound`（CONTENT）：查询的条目不存在。
@@ -56,6 +62,7 @@ impl FfiCode {
 		match self {
 			Self::InvalidMessage => "INVALID_MESSAGE",
 			Self::ProtocolMismatch => "PROTOCOL_MISMATCH",
+			Self::CoreBusy => "CORE_BUSY",
 			Self::CoreShuttingDown => "CORE_SHUTTING_DOWN",
 			Self::ItemNotFound => "ITEM_NOT_FOUND",
 			Self::ContentTooLarge => "CONTENT_TOO_LARGE",
@@ -65,12 +72,12 @@ impl FfiCode {
 
 	/// `retryable` 由 §4.7.2 的表格决定，不允许随手填。
 	///
-	/// §4.7.2 里可重试的只有 `CORE_BUSY` / `STORE_BUSY` / `QUERY_TIMEOUT`；FFI 目前
-	/// 不产生这三种码（命令队列与查询截止时间各有自己的 deadline），因此
-	/// 边界上所有码都是 `false`。`CONTENT_TOO_LARGE` 属 POLICY（§4.7.2 B），
-	/// 明确不可自动重试——重发同样的内容只会再被拒一次。
+	/// §4.7.2 里可重试的只有 `CORE_BUSY` / `STORE_BUSY` / `QUERY_TIMEOUT`；边界上
+	/// 只有 `CORE_BUSY`（`cb_restore_backup` 的目标被占用）会真的发出来，其余两种
+	/// 不产生。`CONTENT_TOO_LARGE` 属 POLICY（§4.7.2 B），明确不可自动重试——重发
+	/// 同样的内容只会再被拒一次；参数类错误（`INVALID_MESSAGE`）重试也不会变成成功。
 	pub const fn retryable(self) -> bool {
-		false
+		matches!(self, Self::CoreBusy)
 	}
 
 	/// `ErrorCode`（§4.7.1）→ C ABI 码的**唯一**投影表。
@@ -182,6 +189,14 @@ fn classify(err: &(dyn std::error::Error + 'static)) -> Option<FfiCode> {
 		if err.is::<HandleError>() {
 			return Some(FfiCode::CoreShuttingDown);
 		}
+		// F3：`cb_restore_backup` 的拒绝原因是 `cb_core` 的稳定分类（不新增错误码），
+		// 在这里投影成 §4.7.1 的既有码。
+		if let Some(reject) = err.downcast_ref::<RestoreReject>() {
+			return Some(match reject {
+				RestoreReject::Incomplete(_) => FfiCode::InvalidMessage,
+				RestoreReject::Busy(_) => FfiCode::CoreBusy,
+			});
+		}
 		if let Some(ffi) = err.downcast_ref::<FfiError>() {
 			return Some(ffi.code());
 		}
@@ -198,19 +213,22 @@ mod tests {
 	use super::{error_code, ingest_error_to_ffi, FfiCode, FfiError};
 	use crate::handle::HandleError;
 	use anyhow::Context;
-	use cb_core::api::error::ErrorCode;
+	use cb_core::api::error::{ErrorCode, RestoreReject};
 
 	#[test]
 	fn ffi_code_matches_error_code_wire_names() {
 		assert_eq!(FfiCode::InvalidMessage.as_str(), "INVALID_MESSAGE");
 		assert_eq!(FfiCode::ProtocolMismatch.as_str(), "PROTOCOL_MISMATCH");
+		assert_eq!(FfiCode::CoreBusy.as_str(), "CORE_BUSY");
 		assert_eq!(FfiCode::CoreShuttingDown.as_str(), "CORE_SHUTTING_DOWN");
 		assert_eq!(FfiCode::ItemNotFound.as_str(), "ITEM_NOT_FOUND");
 		assert_eq!(FfiCode::ContentTooLarge.as_str(), "CONTENT_TOO_LARGE");
 		assert_eq!(FfiCode::InternalError.as_str(), "INTERNAL_ERROR");
 		assert!(!FfiCode::InvalidMessage.retryable());
-		// §4.7.2 B：POLICY 类（内容超硬上限）不可自动重试。
+		// §4.7.2：POLICY 类（内容超硬上限）不可自动重试。
 		assert!(!FfiCode::ContentTooLarge.retryable());
+		// §4.7.2：`CORE_BUSY` 是边界上唯一可重试的码（关掉 Core 再恢复就能成功）。
+		assert!(FfiCode::CoreBusy.retryable());
 	}
 
 	#[test]
@@ -271,6 +289,31 @@ mod tests {
 			error_code(&err, FfiCode::InternalError),
 			FfiCode::CoreShuttingDown
 		);
+	}
+
+	/// F3：恢复的两种拒绝原因必须投影成 §4.7.1 的既有码（不新增错误码），
+	/// 且 `Busy` 是**可重试**的（关掉 Core 后重试就能成功）。
+	#[test]
+	fn restore_rejection_maps_to_invalid_message_or_core_busy() {
+		let incomplete = anyhow::Error::new(RestoreReject::Incomplete(
+			"backup is incomplete: missing core.db".to_string(),
+		))
+		.context("while restoring");
+		assert_eq!(
+			error_code(&incomplete, FfiCode::InternalError),
+			FfiCode::InvalidMessage
+		);
+
+		let busy = anyhow::Error::new(RestoreReject::Busy("database is locked".to_string()))
+			.context("while restoring");
+		assert_eq!(error_code(&busy, FfiCode::InternalError), FfiCode::CoreBusy);
+
+		// 线格式与 §4.7.2 的 retryable 直接进 envelope。
+		let json: serde_json::Value =
+			serde_json::from_str(&crate::envelope::err_json(FfiCode::CoreBusy, "locked"))
+				.expect("err envelope must be valid json");
+		assert_eq!(json["error"]["code"], serde_json::json!("CORE_BUSY"));
+		assert_eq!(json["error"]["retryable"], serde_json::json!(true));
 	}
 
 	#[test]

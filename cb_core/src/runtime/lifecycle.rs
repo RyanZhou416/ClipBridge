@@ -191,6 +191,77 @@ impl Lifecycle {
 		}
 	}
 
+	/// **CAS 降级**：记录原因并尽力迁移到 `Degraded`，返回本次是否真的完成了阶段迁移。
+	///
+	/// 与 [`Lifecycle::degrade`] 的唯一差别是**不经过** [`Lifecycle::transition`]：
+	/// 后者在非法迁移上 `debug_assert!(false)`，而本方法会被**网络监督器线程**调用
+	/// ——它与关闭编排并发，“刚好处在关闭中”是完全正常的竞态，绝不能在 debug 构建
+	/// 里 panic。语义：
+	/// - `ShuttingDown` / `Stopped`：不写原因、不迁移，返回 `false`（关闭中不再降级）；
+	/// - 已 `Degraded`：只更新原因，返回 `false`（没有发生迁移）；
+	/// - `New` / `Running`：迁到 `Degraded` 并返回 `true`（调用方据此发 `CORE_PHASE`）。
+	pub(crate) fn try_degrade(&self, reason: impl Into<String>) -> bool {
+		let reason = reason.into();
+		loop {
+			let current = self.phase();
+			if current.is_stopping() {
+				return false;
+			}
+			if current == Phase::Degraded {
+				self.set_degraded_reason(reason);
+				return false;
+			}
+			if self
+				.state
+				.compare_exchange(
+					current.as_u8(),
+					PHASE_DEGRADED,
+					Ordering::AcqRel,
+					Ordering::Acquire,
+				)
+				.is_ok()
+			{
+				self.set_degraded_reason(reason);
+				return true;
+			}
+			// 阶段被别的线程改过（例如刚翻到 `ShuttingDown`）：重读后再判定，
+			// 下一轮的 `is_stopping()` 会把它收敛成 `false`。
+		}
+	}
+
+	/// **CAS 恢复**：`Degraded → Running`（同时清空降级原因）；返回是否真的迁移了。
+	///
+	/// 与 [`Lifecycle::try_degrade`] 同源：不经过 `transition()`，因此与关闭编排
+	/// 并发时只会静默失败（返回 `false`），不会触发 `debug_assert`。只有当前确实
+	/// 是 `Degraded` 才迁移；`New` / `Running` / 关闭中一律返回 `false`。
+	pub(crate) fn try_recover(&self) -> bool {
+		if self
+			.state
+			.compare_exchange(
+				PHASE_DEGRADED,
+				PHASE_RUNNING,
+				Ordering::AcqRel,
+				Ordering::Acquire,
+			)
+			.is_err()
+		{
+			return false;
+		}
+		*self
+			.degraded_reason
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+		true
+	}
+
+	/// 写降级原因（`None` = 清空）。调用方已保证阶段迁移的合法性。
+	fn set_degraded_reason(&self, reason: impl Into<Option<String>>) {
+		*self
+			.degraded_reason
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner) = reason.into();
+	}
+
 	/// 关闭阶段 1（Seal）：翻 `ShuttingDown`。
 	pub(crate) fn begin_shutdown(&self) -> Result<(), TransitionError> {
 		let current = self.phase();
@@ -318,6 +389,50 @@ mod tests {
 		let lc = Lifecycle::new();
 		lc.degrade("cas reconcile failed");
 		assert_eq!(lc.phase(), Phase::Degraded);
+	}
+
+	/// F1：监督器与关闭编排并发时走 CAS 版本——只报“有没有迁移”，绝不 panic。
+	#[test]
+	fn cas_degrade_and_recover_report_transitions_and_update_reason() {
+		let lc = Lifecycle::new();
+		lc.transition(Phase::Running).unwrap();
+		assert!(
+			lc.try_degrade("transport unusable: driver lost"),
+			"Running → Degraded 必须报告发生了迁移（调用方据此发 CORE_PHASE）"
+		);
+		assert_eq!(lc.phase(), Phase::Degraded);
+		assert_eq!(
+			lc.degraded_reason().as_deref(),
+			Some("transport unusable: driver lost")
+		);
+		assert!(
+			!lc.try_degrade("still unusable"),
+			"已 Degraded：只更新原因，不重复报告迁移（避免每次重建刷一条 CORE_PHASE）"
+		);
+		assert_eq!(lc.degraded_reason().as_deref(), Some("still unusable"));
+		assert!(lc.try_recover(), "Degraded → Running 必须报告迁移");
+		assert_eq!(lc.phase(), Phase::Running);
+		assert!(lc.degraded_reason().is_none(), "恢复必须清空降级原因");
+		assert!(!lc.try_recover(), "已在 Running：没有可恢复的降级");
+	}
+
+	/// 关闭中（阶段 1 之后）绝不能再被监督器翻回 `Running`/`Degraded`。
+	#[test]
+	fn cas_transitions_are_inert_once_shutdown_began() {
+		let lc = Lifecycle::new();
+		lc.transition(Phase::Running).unwrap();
+		lc.begin_shutdown().unwrap();
+		assert!(!lc.try_recover(), "关闭中不得恢复 Running");
+		assert!(!lc.try_degrade("late failure"), "关闭中不得再降级");
+		assert_eq!(lc.phase(), Phase::ShuttingDown);
+		assert!(
+			lc.degraded_reason().is_none(),
+			"关闭中不得写入降级原因（避免覆盖关闭前的诊断）"
+		);
+		lc.mark_stopped();
+		assert!(!lc.try_recover());
+		assert!(!lc.try_degrade("stopped"));
+		assert_eq!(lc.phase(), Phase::Stopped);
 	}
 
 	#[test]

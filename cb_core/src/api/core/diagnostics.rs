@@ -75,7 +75,12 @@ impl Inner {
 		health.queues.log_pending = Some(log_health.queued as usize);
 		health.dropped.log = log_health.dropped;
 
-		// cb-net-manager：启停 + 命令队列深度 + 降级原因。
+		// cb-net-manager（= 网络监督器）：启停 + 命令队列深度 + 降级原因 + 自愈快照。
+		//
+		// F1：`net` 现在是一个**跨重建稳定**的监督器句柄——重建期间它保持打开
+		// （`is_closed() == false`），只有监督器线程整个退出才会变 `CLOSED`。
+		// 因此 `health.net` 里的 `restart_attempts` / `last_restart_reason` /
+		// `unrecoverable` 就是“自愈进行到哪一步”的真实读数，读它不需要跨执行体往返。
 		match self.net() {
 			None => {
 				health.executor(
@@ -83,8 +88,8 @@ impl Inner {
 					ExecutorHealth::new(ExecutorState::Unknown).with_detail("disabled"),
 				);
 			}
-			Some(tx) => {
-				let closed = tx.is_closed();
+			Some(handle) => {
+				let closed = handle.is_closed();
 				let state = if closed {
 					ExecutorState::Closed
 				} else if self.lifecycle().phase() == crate::runtime::Phase::Degraded {
@@ -99,9 +104,8 @@ impl Inner {
 					}
 				}
 				health.executor("net", entry);
-				let total = tx.max_capacity();
-				let available = tx.capacity();
-				health.queues.net_cmd = Some(total.saturating_sub(available));
+				health.queues.net_cmd = Some(handle.queue_depth());
+				health.net = Some(handle.health());
 			}
 		}
 

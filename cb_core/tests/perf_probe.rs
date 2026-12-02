@@ -42,6 +42,7 @@ use cb_core::api::{AppConfig, Core, CoreConfig, CoreEventSink};
 use cb_core::clipboard::{make_ingest_plan, ClipboardSnapshot, LocalIngestDeps};
 use cb_core::model::{ItemContent, ItemKind, ItemMeta, ItemPreview};
 use cb_core::policy::SizeLimits;
+use cb_core::store::HistoryFilter;
 use cb_core::util::{now_ms, sha256_hex};
 use serde::Deserialize;
 
@@ -285,7 +286,7 @@ fn seed_history(core: &Core, start: usize, count: usize, base_ts: i64) {
 /// 走的是 `list_history_metas`（本来就是一条 JOIN），因此不受 H1 影响、留作对照。
 fn sample_history_page_rows(rows: &mut Vec<(String, Stats)>, core: &Core, seeded_rows: usize) {
 	let first = core
-		.list_history_page(None, None, 100)
+		.list_history_page(None, None, 100, &HistoryFilter::default())
 		.expect("page first pull");
 	// 100 行时首拉就是最旧一页（`prev_seq = null`）：给一个上界游标，让浏览 SQL 的
 	// `history_id < ?` 分支仍然被测量到，且仍是满页 100 行。
@@ -302,14 +303,17 @@ fn sample_history_page_rows(rows: &mut Vec<(String, Stats)>, core: &Core, seeded
 	rows.push((
 		format!("list_history_page first pull limit=100 @ {suffix}"),
 		sample_us(HISTORY_SAMPLES, 20, || {
-			std::hint::black_box(core.list_history_page(None, None, 100).expect("page"));
+			std::hint::black_box(
+				core.list_history_page(None, None, 100, &HistoryFilter::default())
+					.expect("page"),
+			);
 		}),
 	));
 	rows.push((
 		format!("list_history_page browse limit=100 @ {suffix}"),
 		sample_us(HISTORY_SAMPLES, 20, || {
 			std::hint::black_box(
-				core.list_history_page(None, browse_cursor, 100)
+				core.list_history_page(None, browse_cursor, 100, &HistoryFilter::default())
 					.expect("page"),
 			);
 		}),
@@ -318,7 +322,7 @@ fn sample_history_page_rows(rows: &mut Vec<(String, Stats)>, core: &Core, seeded
 		format!("list_history_page incremental limit=100 @ {suffix}"),
 		sample_us(HISTORY_SAMPLES, 20, || {
 			std::hint::black_box(
-				core.list_history_page(Some(after), None, 100)
+				core.list_history_page(Some(after), None, 100, &HistoryFilter::default())
 					.expect("page"),
 			);
 		}),

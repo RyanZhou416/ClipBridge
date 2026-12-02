@@ -22,6 +22,7 @@ impl SessionActor {
 				account_uid,
 				msg_id,
 				protocol_version,
+				device_name,
 				data_ports,
 				..
 			} => {
@@ -90,6 +91,8 @@ impl SessionActor {
 					}
 					// 只记录待验证 ID；OPAQUE + TOFU 通过前不发布到 SessionHandle。
 					self.peer_identity.note_pending(device_id.clone())?;
+					// F4：记录对端展示名（纯展示字段，非法即丢弃，绝不影响握手结果）。
+					self.set_peer_device_name(sanitize_hello_device_name(device_name.as_deref()));
 					// C1：记录对端通告的数据端口（空列表 = 对端只有控制连接）。
 					self.set_peer_data_ports(data_ports);
 					self.log_sink.log_info(
@@ -101,6 +104,8 @@ impl SessionActor {
 						reply_to: msg_id,
 						server_device_id: self.config.device_id.clone(),
 						protocol_version: PROTOCOL_VERSION,
+						// F4：把本端展示名回给对端（与 Hello 同一份白名单。
+						device_name: self.advertised_device_name(),
 						data_ports: self.local_data_ports.clone(),
 					})
 					.await?;
@@ -110,6 +115,7 @@ impl SessionActor {
 			CtrlMsg::HelloAck {
 				server_device_id,
 				protocol_version,
+				device_name,
 				data_ports,
 				..
 			} => {
@@ -143,6 +149,8 @@ impl SessionActor {
 					// F2：验证服务端自称的 ID 是否等于拨号目标；同时只放进
 					// pending，OPAQUE + TOFU 成功后才 commit。
 					self.peer_identity.note_pending(server_device_id.clone())?;
+					// F4：记录服务端展示名（纯展示字段，非法即丢弃）。
+					self.set_peer_device_name(sanitize_hello_device_name(device_name.as_deref()));
 					// C1：记录服务端通告的数据端口（空列表 = 服务端只有控制连接）。
 					self.set_peer_data_ports(data_ports);
 					self.start_opaque_login().await?;

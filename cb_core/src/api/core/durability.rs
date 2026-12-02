@@ -25,7 +25,7 @@ use super::maintenance::{
 
 /// 确保本 Core 恰好启动一个后台 durability worker。
 ///
-/// 唯一调用方是 `Core::try_init`（net 组，`NetManager::spawn` 之前）；
+/// 唯一调用方是 `Core::try_init`（net 组，网络执行体启动之前）；
 /// [`Cas::claim_durability_worker`] 用原子标记保证只有一个调用者真正启动线程
 /// （其余 clone 直接返回）。
 ///

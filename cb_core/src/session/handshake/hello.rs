@@ -7,6 +7,28 @@
 use super::*;
 
 impl SessionActor {
+	/// F4（体验债）：把对端通告的展示名写入与 `SessionHandle` 共享的槽位。
+	///
+	/// 调用方必须已经过 [`super::sanitize_hello_device_name`]：这里只做存储，不再校验。
+	/// `Hello`/`HelloAck` 在握手闸门里各只允许一次（重复消息会被状态机拒绝），
+	/// 因此这就是"先到先得"的单写入点。
+	pub(crate) fn set_peer_device_name(&mut self, name: Option<String>) {
+		let mut lock = self.peer_name.lock().unwrap();
+		*lock = name;
+	}
+
+	/// F4：当前已知的对端展示名（`PEER_ONLINE.name` 与
+	/// `NetManager::get_peers_info` 的 `device_name` 都从这里读）。
+	pub(crate) fn peer_device_name(&self) -> Option<String> {
+		self.peer_name.lock().unwrap().clone()
+	}
+
+	/// F4：本端要通告给对端的展示名（来自配置，同样过白名单 —— 配置里一个
+	/// 非法名字不该让本机每次握手都发出非法线格式）。
+	pub(crate) fn advertised_device_name(&self) -> Option<String> {
+		super::sanitize_hello_device_name(Some(self.config.device_name.as_str()))
+	}
+
 	/// 从 QUIC 连接的对端证书提取 SHA-256 指纹。
 	/// 缺失证书 / 空证书链都返回错误，调用方必须按握手失败处理。
 	pub(crate) fn peer_fingerprint(conn: &Connection) -> Result<String> {
@@ -102,6 +124,8 @@ impl SessionActor {
 						"data-endpoints-v1".into(),
 					],
 					client_nonce: Some(uuid::Uuid::new_v4().to_string()),
+					// F4：通告本端展示名（纯展示字段，非法配置丢弃为 None）。
+					device_name: self.advertised_device_name(),
 					// C1：通告本端可被连接的数据端口（空 = 只支持控制连接）。
 					data_ports: self.local_data_ports.clone(),
 				};

@@ -1,27 +1,30 @@
 // cb_core/src/planes/net/host.rs
 //
-// NetManager 执行体宿主 —— 唯一拥有 QUIC endpoints 与 mDNS。
-// 从 `cb_core/src/net/manager.rs` 整体迁入（纯移动，零行为变更），新增 health 快照。
+// NetManager 执行体宿主：NetworkManager 本体（唯一拥有 QUIC endpoints 与 mDNS）的
+// 对外碎片 —— 就绪信号、健康快照、accept loop 骨架、关闭与健康投影。
 //
-// `spawn` 额外返回 [`NetReady`] 就绪信号 —— Transport/mDNS
-// 初始化在 `cb-net-manager` 线程里完成，Core 必须能在有界时间内知道结果，
-// 才能按“网络失败只降级不崩”进入 `Degraded`。
+// F1 起“建 Transport + 绑端口 + 起 mDNS + 起 accept loop + 构造 NetManager”这段
+// **可重入初始化**整体搬到 `supervisor/plane.rs`（首启与重建共用同一份实现），
+// 本文件只剩与之无关的稳定片段。监督器见 `supervisor/mod.rs`。
 
-use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
-
-use tokio::sync::mpsc;
+use super::NetManager;
 
 /// 网络执行体初始化结果通道（§4.4.8）。
 ///
-/// `cb-net-manager` 线程在 Transport/mDNS 初始化完成后 send 一次：
-/// `Ok(())` 表示已就绪；`Err(reason)` 是可读失败原因（`Degraded` 的 health
-/// 会展示它）。线程在 send 前 panic/退出时 receiver 断开，同样按失败处理。
+/// `cb-net-manager` 线程在首个网络平面就绪（Transport 已绑定、mDNS 已注册、数据
+/// 端点已拉起）后 send 一次：`Ok(())` 表示已就绪；`Err(reason)` 是可读失败原因
+/// （`Degraded` 的 health 会展示它）。线程在 send 前 panic/退出时 receiver 断开，
+/// 同样按失败处理。
 pub(crate) struct NetReady {
 	rx: std::sync::mpsc::Receiver<Result<(), String>>,
 }
 
 impl NetReady {
+	/// 从 `ready` 信号通道构造（唯一来源：`spawn_net_supervisor`）。
+	pub(crate) fn from_receiver(rx: std::sync::mpsc::Receiver<Result<(), String>>) -> Self {
+		Self { rx }
+	}
+
 	/// 有界等待就绪信号；超时/断开都算失败（绝不死等，§4.4.9 同理）。
 	pub(crate) fn wait(self, timeout: std::time::Duration) -> Result<(), String> {
 		match self.rx.recv_timeout(timeout) {
@@ -38,37 +41,44 @@ impl NetReady {
 	}
 }
 
-use super::data_link::DataPool;
-use super::limits::{
-	resolve_max_control_sessions, worker_threads_from_env, MAX_CONTROL_SESSIONS_ENV,
-	MAX_INBOUND_CONTROL_SESSIONS,
-};
-use super::run::NetRunExit;
-use super::NetCmd;
-use super::NetManager;
-
-use crate::discovery::DiscoveryService;
-use crate::logs::LogSink;
-use crate::planes::store::StoreHandle;
-use crate::transport::Transport;
-
-/// 网络执行体健康快照（§4.4.8）。
+/// `cb-net-manager` 线程私有的会话/拨号计数（只有 NetManager 自己读得到）。
 ///
-/// 纯内存快照：读时不阻塞、无副作用；`alive=false` 表示宿主线程已退出。
-/// 目前未接线：调用方 = 的 `get_status().health`。
-#[allow(dead_code)] // 调用方：status().health
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct NetHealth {
-	pub alive: bool,
-	pub sessions_total: usize,
-	pub sessions_online: usize,
-	pub inbound_control_sessions: usize,
-	pub inbound_data_sessions: usize,
+/// 这些数字要求“和 NetManager 的内存状态同源”，因此**不能**从查询线程投影
+/// （§4.5.1 禁止查询跨执行体往返）：[`NetHealth::session_counts`] 在
+/// `get_status().health.net` 里恒为 `None`（不可得 ≠ 0）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+pub struct NetSessionCounts {
+	pub total: usize,
+	pub online: usize,
+	pub inbound_control: usize,
+	pub inbound_data: usize,
 	pub pending_dials: usize,
 	pub backoff_peers: usize,
 }
 
-/// 端点 accept 循环的共享骨架（控制面 / 数据面各一台，见 `spawn`）。
+/// 网络执行体健康快照（§4.4.8 / F1：`get_status().health.net`）。
+///
+/// 只放**任意线程都能读**的事实（监督器原子 + 短锁），因此它是“自愈可见性”的
+/// 唯一投影：重建了几次、为什么、是不是已经放弃、监督器还在不在。会话计数只有
+/// NetManager 自己知道，见 [`NetSessionCounts`]。
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct NetHealth {
+	/// 监督器线程仍存活（`false` = 已退出/已放弃后关闭；网络再也不会回来）。
+	pub alive: bool,
+	/// 累计重建尝试次数（`NET_RECOVERING.attempt` 的最大值；`0` = 从未重建）。
+	pub restart_attempts: u32,
+	/// 最近一次重建/放弃的原因（`None` = 从未重建）。
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub last_restart_reason: Option<String>,
+	/// 是否已放弃自动重建（连续失败达上限 → 发过 `NET_UNRECOVERABLE`）。
+	pub unrecoverable: bool,
+	/// 会话/拨号计数：只有 `cb-net-manager` 线程内的 NetManager 填得出来；
+	/// 从 `get_status()` 投影时恒为 `None`。
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub session_counts: Option<NetSessionCounts>,
+}
+
+/// 端点 accept 循环的共享骨架（控制面 / 数据面各一台，见 `supervisor::plane`）。
 ///
 /// **N3**：`Transport::accept()` 内部 await 完整 QUIC 握手；把 `transport.accept()`
 /// 直接放进主循环 `select!` 时，别的分支先就绪会**丢弃**这个 future —— 已拿到的
@@ -79,9 +89,9 @@ pub struct NetHealth {
 /// （quinn driver 丢失，此后 `accept()` 会**立刻**永远返回 `None`）。只有后者
 /// （`is_unusable()`）才退出；否则循环会在 `None` 上空转（控制面 100% CPU /
 /// 数据面 busy-loop）。
-async fn drive_accept_loop<T, Make, Fut, Unusable>(
+pub(super) async fn drive_accept_loop<T, Make, Fut, Unusable>(
 	mut next: Make,
-	out: mpsc::Sender<T>,
+	out: tokio::sync::mpsc::Sender<T>,
 	is_unusable: Unusable,
 ) where
 	T: Send + 'static,
@@ -108,260 +118,6 @@ async fn drive_accept_loop<T, Make, Fut, Unusable>(
 }
 
 impl NetManager {
-	pub(crate) fn spawn(
-		config: crate::api::CoreConfig,
-		event_sink: Arc<dyn crate::api::CoreEventSink>,
-		store: StoreHandle,
-		cas: crate::cas::Cas,
-		log_sink: LogSink,
-		tasks: crate::runtime::CoreTasks,
-	) -> anyhow::Result<(mpsc::Sender<NetCmd>, NetReady)> {
-		let (cmd_tx, cmd_rx) = mpsc::channel(32);
-		let (dial_tx, dial_rx) = mpsc::channel(32);
-		let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
-
-		std::thread::Builder::new()
-			.name("cb-net-manager".to_string())
-			.spawn(move || {
-				// 1. 创建专用的 Runtime
-				//
-				// 必须是多线程运行时：`new_current_thread()` 会把 accept 循环、mDNS
-				// 发现、全部会话 actor、接收器与上传器挤在同一个 OS 线程上，任何一个
-				// 对等设备的同步阻塞都会让所有对等设备一起卡住（超过 6 s 心跳
-				// 超时即全体掉线）。多线程运行时让不同会话的任务真正并行推进。
-				//
-				// worker_threads 取值：min(available_parallelism, 8)，且不低于 2；
-				// 取不到并行度时回退 2。
-				//
-				// 上限从 4 提到 8 的依据（release 构建、32 逻辑核、回环、纯 QUIC 基线）：
-				// - 4 条并发连接：4 workers = 402 MiB/s → 8 workers = 478 MiB/s（+19%）；
-				// - 4 个 endpoint：401 MiB/s → 534 MiB/s（+33%）；
-				// - 单连接：195 MiB/s → 210 MiB/s（+7%）；
-				// - 16 workers 相对 8 workers 无进一步收益，因此封顶 8（不取 16）。
-				// 上限仍与 min(available_parallelism, …) 结合：手机 / 低核设备并行度低，
-				// 会自然夹到更小的值；下限 2 保证“一个 worker 被慢任务占住时，
-				// 仍有另一个 worker 推进 accept / 发现 / 心跳”。
-				//
-				// 可用 CB_QUIC_WORKERS 显式覆盖（见该常量注释）：单机多 Core 实验
-				// 需要把每个 Core 的线程预算固定在与 CPU 容量相比明显不饱和的
-				// 水平，避免把线程创建/调度争抢混进传输路径的测量；默认值保持不变。
-				let worker_threads = worker_threads_from_env();
-				let rt = tokio::runtime::Builder::new_multi_thread()
-					.worker_threads(worker_threads)
-					.enable_all()
-					.build()
-					.expect("Failed to build NetManager runtime");
-
-				rt.block_on(async move {
-					let ready_tx = ready_tx;
-					// 2. 在 Runtime 内部进行初始化 (Transport 需要绑定 Socket)
-					match Transport::new(
-						0,
-						&config.data_dir,
-						&config.device_id,
-						&config.account_uid,
-					) {
-						Ok(transport) => {
-							let transport = Arc::new(transport);
-							let port = transport.local_port().unwrap_or(0);
-							let is_ipv4 = transport.is_ipv4();
-
-							// 记录 Transport 初始化成功
-							log_sink.log_info(
-								"Network",
-								&format!(
-									"Transport initialized, local port: {port}, IPv4: {is_ipv4}"
-								),
-								Some(&format!(
-									"传输层已初始化，本地端口: {port}，IPv4: {is_ipv4}"
-								)),
-							);
-
-							// 3. 启动 Discovery
-							let (disc_tx, disc_rx) = mpsc::channel(32);
-							match DiscoveryService::spawn(&config, port, disc_tx) {
-								Ok(discovery) => {
-									// 记录 Discovery 启动成功
-									log_sink.log_info(
-                                        "Network",
-									&format!("mDNS discovery service started, listening on port: {port}"),
-                                    Some(&format!("mDNS 发现服务已启动，监听端口: {port}")),
-                                    );
-
-									// 3a. 控制端点 accept loop（N1 + N3）。
-									//
-									// - accept/握手在独立任务里驱动：主循环不会被别的分支
-									//   取消，半开连接不会被吞（N3）；
-									// - 端点死亡时 loop 退出、channel 关闭，主循环据此
-									//   fail-fast，而不是在 `None` 上空转（N1）。
-									let (control_accept_tx, control_accept_rx) = mpsc::channel(32);
-									{
-										let accept_transport = transport.clone();
-										let state_transport = transport.clone();
-										tasks.spawn(async move {
-											drive_accept_loop(
-												move || {
-													let transport = accept_transport.clone();
-													async move { transport.accept().await }
-												},
-												control_accept_tx,
-												move || state_transport.is_unusable(),
-											)
-											.await;
-										});
-									}
-
-									// 3b. C1：为每个数据 endpoint 启动独立的 accept loop。
-									//
-									// 每个 loop 只认领一个 Endpoint 的入站连接（quinn 每个
-									// Endpoint 本来就有独立的 socket/接收循环，正是 ADR-002
-									// §5.3 收益的来源）。连接在这里只完成 QUIC 握手，随后交给
-									// 主循环 spawn 正常的 SessionActor（TLS/OPAQUE/TOFU 与控制
-									// 会话完全相同）。
-									let (data_accept_tx, data_accept_rx) = mpsc::channel(32);
-									for slot in 0..transport.data_endpoint_count() {
-										let accept_transport = transport.clone();
-										let state_transport = transport.clone();
-										let tx = data_accept_tx.clone();
-										tasks.spawn(async move {
-											drive_accept_loop(
-												move || {
-													let transport = accept_transport.clone();
-													async move {
-														transport
-															.accept_data(slot)
-															.await
-															.map(|conn| (slot, conn))
-													}
-												},
-												tx,
-												move || state_transport.is_unusable(),
-											)
-											.await;
-										});
-									}
-									drop(data_accept_tx);
-
-									let local_data_ports = transport.data_ports().to_vec();
-									log_sink.log_info(
-										"Network",
-										&format!(
-											"C1 data endpoints ready: count={}, ports={:?}",
-											transport.data_endpoint_count(),
-											local_data_ports
-										),
-										Some(&format!(
-											"C1 数据端点已就绪: 数量={}，端口={:?}",
-											transport.data_endpoint_count(),
-											local_data_ports
-										)),
-									);
-
-									let max_inbound_control_sessions = {
-										let raw = std::env::var(MAX_CONTROL_SESSIONS_ENV).ok();
-										let max = resolve_max_control_sessions(
-											raw.as_deref(),
-											MAX_INBOUND_CONTROL_SESSIONS,
-										);
-										if let Some(raw) = raw.as_deref() {
-											log_sink.log_info(
-												"Network",
-												&format!(
-													"Inbound control session limit resolved: max={max}, \
-													 {MAX_CONTROL_SESSIONS_ENV}={raw:?}"
-												),
-												Some(&format!(
-													"入站控制会话上限: max={max}，{MAX_CONTROL_SESSIONS_ENV}={raw:?}"
-												)),
-											);
-										}
-										max
-									};
-
-									// 只读池由命令面句柄派生（全进程只有一份）。
-									let store_reader = store.reader();
-									// 主循环退出后 `log_sink` 已被移进 manager：单独留一份
-									// 用来记录执行体退出（fail-fast 的可见信号）。
-									let exit_log_sink = log_sink.clone();
-									let manager = Self {
-										config,
-										transport,
-										discovery,
-										store,
-										store_reader,
-										log_sink,
-										cas,
-										sessions: Vec::new(),
-										inbound_control_sessions: Vec::new(),
-										max_inbound_control_sessions,
-										pending_dials: HashSet::new(),
-										backoff_map: HashMap::new(),
-										known_peers: HashMap::new(),
-										cmd_rx,
-										discovery_rx: disc_rx,
-										dial_tx,
-										dial_rx,
-										event_sink,
-										tasks,
-										data_pool: Arc::new(DataPool::default()),
-										data_sessions: Vec::new(),
-										control_accept_rx,
-										data_accept_rx,
-										local_data_ports,
-										next_data_port_rotation: 0,
-									};
-									// 就绪信号必须在进入主循环前发出（此时
-									// Transport 已绑定、mDNS 已注册、数据端点已拉起）。
-									let _ = ready_tx.send(Ok(()));
-									// 4. 运行主循环
-									let exit = manager.run().await;
-									if let NetRunExit::TransportUnusable { detail } = exit {
-										// fail-fast 的**可见降级**信号：主循环已记 error（含原因），
-										// 这里再记一条执行体退出；本线程退出后 `cmd_rx` 被 drop，
-										// Core 侧 `health.executors["net"]` 会变成 CLOSED
-										// （见 api/core/diagnostics.rs），不会静默消失。
-										exit_log_sink.log_warn(
-											"Network",
-											&format!(
-												"Network manager exited after transport failure: {detail}; \
-												 executor health now reports CLOSED (networking degraded)"
-											),
-											Some(&format!(
-												"网络管理器因传输故障退出：{detail}；健康面将显示 net=CLOSED（网络已降级）"
-											)),
-										);
-									}
-								}
-								Err(e) => {
-									log_sink.log_error(
-										"Network",
-										&format!("mDNS discovery service failed to start: {e}"),
-										Some(&format!("mDNS 发现服务启动失败: {e}")),
-										Some(&e.to_string()),
-									);
-									// mDNS 失败 = 网络降级（不崩）；Core 侧据此进入 Degraded。
-									let _ = ready_tx
-										.send(Err(format!("mDNS discovery failed to start: {e}")));
-								}
-							}
-						}
-						Err(e) => {
-							log_sink.log_error(
-								"Network",
-								&format!("Transport initialization failed: {e}"),
-								Some(&format!("传输层初始化失败: {e}")),
-								Some(&e.to_string()),
-							);
-							// 网络不可用 = 降级（不崩）；Core 侧进入 Degraded。
-							let _ = ready_tx.send(Err(format!("transport init failed: {e}")));
-						}
-					}
-				});
-			})?;
-
-		Ok((cmd_tx, NetReady { rx: ready_rx }))
-	}
-
 	pub(super) async fn shutdown(&self) {
 		self.discovery.shutdown().await;
 		// 先关控制会话与数据会话（它们持有 Connection），再关 Transport 的
@@ -378,19 +134,27 @@ impl NetManager {
 		self.transport.shutdown();
 	}
 
-	/// 执行体健康快照（§4.4.8）：只读当前内存状态，不触达 store/CAS。
+	/// 执行体健康快照（§4.4.8）。
 	///
-	/// 目前未接线：调用方 = 的 `get_status().health`。
-	#[allow(dead_code)] // 调用方：status().health
+	/// `cb-net-manager` 线程内的完整视角：会话/拨号计数在这里是真实读数，
+	/// 重建信息来自跨重建共享的监督器状态。对外的
+	/// `get_status().health.net` 用的是 [`crate::net::NetHandle::health`]
+	/// （同一份重建信息 + `session_counts: None`）。
+	#[allow(dead_code)] // 调用方：NetManager 线程内的诊断（对外投影走 NetHandle::health）
 	pub(crate) fn health(&self) -> NetHealth {
 		NetHealth {
 			alive: true,
-			sessions_total: self.sessions.len(),
-			sessions_online: self.sessions.iter().filter(|s| s.is_online()).count(),
-			inbound_control_sessions: self.inbound_control_sessions.len(),
-			inbound_data_sessions: self.data_sessions.len(),
-			pending_dials: self.pending_dials.len(),
-			backoff_peers: self.backoff_map.len(),
+			restart_attempts: self.supervisor_status.attempts(),
+			last_restart_reason: self.supervisor_status.last_reason(),
+			unrecoverable: self.supervisor_status.unrecoverable(),
+			session_counts: Some(NetSessionCounts {
+				total: self.sessions.len(),
+				online: self.sessions.iter().filter(|s| s.is_online()).count(),
+				inbound_control: self.inbound_control_sessions.len(),
+				inbound_data: self.data_sessions.len(),
+				pending_dials: self.pending_dials.len(),
+				backoff_peers: self.backoff_map.len(),
+			}),
 		}
 	}
 }
@@ -403,7 +167,7 @@ mod net_ready_tests {
 
 	fn ready_pair() -> (std::sync::mpsc::Sender<Result<(), String>>, NetReady) {
 		let (tx, rx) = mpsc::channel();
-		(tx, NetReady { rx })
+		(tx, NetReady::from_receiver(rx))
 	}
 
 	#[test]

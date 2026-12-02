@@ -35,7 +35,9 @@ use super::tuning::{
 struct EndpointLiveness {
 	/// `shutdown()` 后置位（主动关闭）。
 	closed: AtomicBool,
-	/// 端点死亡后置位，**单调**：一旦置位不再清除（本轮不重建 Transport）。
+	/// 端点死亡后置位，**单调**：一旦置位不再清除（同一个 `Transport` 实例永远
+	/// 不能被复用）。恢复靠**重建整个 `Transport`**（`planes::net::supervisor`），
+	/// 不是给这个实例“复位”。
 	dead: AtomicBool,
 	/// 第一个死亡原因（可读，供退出日志；`None` = 尚未死亡）。
 	dead_reason: Mutex<Option<String>>,
@@ -87,42 +89,32 @@ impl EndpointLiveness {
 	}
 }
 
-pub struct Transport {
-	/// 控制/发现端点（端口 P，mDNS 广播的就是它）。
-	endpoint: Endpoint,
-	/// C1 额外数据端点（端口 P+1..，数量 = `CB_QUIC_DATA_ENDPOINTS - 1`）。
-	///
-	/// 每个 endpoint 拥有独立的 UDP socket 和 quinn 接收循环（ADR-002 §5.3：
-	/// 4 个独立 Endpoint 比同一 Endpoint 上的 4 条连接聚合高 58%，且零丢包）。
-	/// `Endpoint` 不可 Clone、不可共享，因此这里是一个 `Vec<Endpoint>`。
-	data_endpoints: Vec<Endpoint>,
-	/// 实际绑定成功的数据端口（与 `data_endpoints` 一一对应）。
-	///
-	/// 端口冲突时会跳过被占用的端口；通告给对端的是**这里**的真实端口，而不是
-	/// 计划中的 P+1..P+K。空列表 = 只有控制连接（`K=1` 或额外端口全部绑定失败）。
-	data_ports: Vec<u16>,
-	/// `shutdown()` 后置位，让各 endpoint 的 accept loop 知道"退出不是暂时失败"。
-	/// 端点死亡（quinn driver 丢失）记在同一个 [`EndpointLiveness`] 里（`dead`）。
-	liveness: EndpointLiveness,
-	pub local_cert_der: Vec<u8>,
+/// 传输层的**可复用材料**（证书 + rustls/QUIC 配置）。
+///
+/// F1：网络自愈靠**重建** `Transport`（quinn 端点无法复活），但 TLS **会话恢复
+/// 缓存挂在 rustls `ClientConfig.resumption` 上**：每次重建都新建一份
+/// `ClientConfig` 会把对端发来的 session ticket 全部丢掉，重建后每台设备都要重做
+/// 一次完整握手（rustls 文档也明确建议“让多份 `ClientConfig` 共享同一个
+/// `Resumption`”）。因此“证书 + TLS 配置 + QUIC 传输参数”只构造一次，每个平面只
+/// 重新 bind socket / 建 Endpoint。
+pub struct TransportMaterial {
+	/// 服务端 QUIC 配置（`Clone` 只复制内部的 `Arc`）。
+	server_config: ServerConfig,
+	/// 客户端 QUIC 配置：内部的 rustls `ClientConfig` 跨重建复用，保住会话恢复缓存。
+	client_config: quinn::ClientConfig,
+	/// 本端允许的 QUIC UDP payload（构造时读一次 env）。
+	udp_payload: u16,
+	/// 本端证书 DER（与 [`Transport::local_cert_der`] 同一份）。
+	local_cert_der: Vec<u8>,
 }
 
-impl Transport {
-	/// 创建 Transport 实例
+impl TransportMaterial {
+	/// 一次性构造：证书（读取或生成并持久化）+ rustls 服务端/客户端配置 + QUIC 参数。
 	///
-	/// # 参数
-	/// - `listen_port`: 监听端口（0 表示自动分配）
-	/// - `data_dir`: 数据目录，用于持久化证书和私钥
-	/// - `device_id`: 设备 ID，用于密钥派生
-	/// - `account_uid`: 账号 UID，用于密钥派生
-	pub fn new(
-		listen_port: u16,
-		data_dir: impl AsRef<Path>,
-		device_id: &str,
-		account_uid: &str,
-	) -> Result<Self> {
+	/// 失败即“网络暂时不可用”：调用方（监督器）按一次失败计入退避并重试。
+	pub fn load(data_dir: impl AsRef<Path>, device_id: &str, account_uid: &str) -> Result<Self> {
 		// 0. 本端 QUIC 允许的最大 UDP payload（默认 9000 / jumbo，见
-		//    quic_transport_config 的中文说明）。每次构造 Transport 读一次环境变量。
+		//    quic_transport_config 的中文说明）。每次构造材料读一次环境变量。
 		let udp_payload = udp_payload_from_env();
 		eprintln!(
 			"[Transport] QUIC UDP payload = {udp_payload} B（{QUIC_UDP_PAYLOAD_ENV}，\
@@ -133,30 +125,24 @@ impl Transport {
 		let (cert_chain, priv_key) =
 			cert::get_or_create_cert(data_dir, device_id, account_uid, "clipbridge")
 				.context("failed to get or create cert")?;
-
 		let local_cert_der = cert_chain[0].as_ref().to_vec();
 
 		// 2. rustls provider
 		let crypto = Arc::new(rustls::crypto::ring::default_provider());
 
 		// 3. Server TLS
-		let priv_key_server = priv_key.clone_key(); // PrivateKeyDer 不 Clone，要用 clone_key :contentReference[oaicite:3]{index=3}
+		let priv_key_server = priv_key.clone_key(); // PrivateKeyDer 不 Clone，要用 clone_key
 		let mut server_tls = TlsServerConfig::builder_with_provider(crypto.clone())
 			.with_protocol_versions(&[&rustls::version::TLS13])
 			.context("server: unsupported TLS versions")?
 			.with_client_cert_verifier(Arc::new(RequestClientCertVerifier::new(crypto.clone())))
 			.with_single_cert(cert_chain.clone(), priv_key_server)
 			.context("invalid server cert")?;
-
 		server_tls.alpn_protocols = vec![b"clipbridge-v1".to_vec()];
-
 		let quic_server = QuicServerConfig::try_from(server_tls)
 			.context("failed to build QuicServerConfig from rustls ServerConfig")?;
 		let mut server_config = ServerConfig::with_crypto(Arc::new(quic_server));
-
 		// 服务端：10s 空闲超时 + 2s keep-alive（见 quic_transport_config）。
-		// MTU/PMTU 也由同一个函数设置；客户端侧调用完全相同的函数，保证两端
-		// 的 max_udp_payload_size / min_mtu / discovery upper_bound 一致。
 		server_config.transport_config(Arc::new(quic_transport_config(udp_payload)));
 
 		// 3. Client TLS
@@ -167,29 +153,38 @@ impl Transport {
 			.with_custom_certificate_verifier(Arc::new(BlindVerifier::new(crypto.clone())))
 			.with_client_auth_cert(cert_chain, priv_key)
 			.context("invalid client cert")?;
-
 		client_tls.alpn_protocols = vec![b"clipbridge-v1".to_vec()];
-
 		let quic_client = QuicClientConfig::try_from(client_tls)
 			.context("failed to build QuicClientConfig from rustls ClientConfig")?;
-
-		// 【两端对称】客户端必须显式装 `TransportConfig`：不装就走 quinn 默认的空闲超时
-		// （约 30s），而服务端按 10s 判定对端死亡。两端不对称会让客户端在服务端早已
-		// 放弃之后还挂着一条"僵尸连接"：心跳/业务帧写进已死连接、错误要 ~30s 才暴露，
-		// 期间重连退避也被拖慢。这里复用与服务器完全相同的 10s 超时 + 2s keep-alive：
-		// 让两端几乎同时判定对端死亡，更快失败、更快重连，不会长期保留僵尸连接。
+		// 【两端对称】客户端必须显式装 `TransportConfig`：不装就走 quinn 默认的空闲
+		// 超时（约 30s），而服务端按 10s 判定对端死亡。两端不对称会让客户端在服务端
+		// 早已放弃之后还挂着一条“僵尸连接”。这里复用与服务端完全相同的 10s 超时 +
+		// 2s keep-alive：两端几乎同时判定对端死亡，更快失败、更快重连。
 		let mut client_config = quinn::ClientConfig::new(Arc::new(quic_client));
 		client_config.transport_config(Arc::new(quic_transport_config(udp_payload)));
 
-		// 4. Bind
-		//
-		// 不使用 `Endpoint::server(addr)`：它内部直接 bind，无法在交给 quinn 之前
-		// 设置 SO_RCVBUF/SO_SNDBUF。这里自己 bind（同一 socket 同时用于 accept 与
-		// connect，所以不存在单独的“客户端临时端口”第二条路径），设置缓冲后用
-		// `Endpoint::new` 交给 quinn（0.11.12 签名见 `bind_udp_socket`）。
+		Ok(Self {
+			server_config,
+			client_config,
+			udp_payload,
+			local_cert_der,
+		})
+	}
+
+	/// 在材料上绑定一个**平面**：新 UDP socket + 新端点（控制 + C1 数据端点）。
+	///
+	/// 不使用 `Endpoint::server(addr)`：它内部直接 bind，无法在交给 quinn 之前设置
+	/// SO_RCVBUF/SO_SNDBUF。这里自己 bind（同一 socket 同时用于 accept 与 connect，
+	/// 所以不存在单独的“客户端临时端口”第二条路径），设置缓冲后用 `Endpoint::new`
+	/// 交给 quinn（0.11.12 签名见 `bind_udp_socket`）。
+	pub fn bind(&self, listen_port: u16) -> Result<Transport> {
+		let udp_payload = self.udp_payload;
+		let server_config = self.server_config.clone();
+		let client_config = self.client_config.clone();
+		let runtime: Arc<dyn Runtime> = Arc::new(TokioRuntime);
+
 		let addr = SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), listen_port);
 		let socket = bind_udp_socket(addr)?;
-		let runtime: Arc<dyn Runtime> = Arc::new(TokioRuntime);
 		let mut endpoint = Endpoint::new(
 			quic_endpoint_config(udp_payload),
 			Some(server_config.clone()),
@@ -198,17 +193,15 @@ impl Transport {
 		)
 		.context("failed to create QUIC endpoint with pre-configured UDP socket")?;
 		endpoint.set_default_client_config(client_config.clone());
-
 		let control_port = endpoint.local_addr()?.port();
 
 		// 5. C1：额外数据端点（端口 P+1..）。
 		//
 		// 端口规则见 [`crate::transport::ports`]：
 		// - 要求的总数来自 `CB_QUIC_DATA_ENDPOINTS`（默认 2，夹到 1..=4）；
-		// - K=1 时 `needed == 0`，不 bind 任何额外端口、不通告任何端口，
-		//   行为与引入 C1 之前完全一致；
-		// - 每个端口先 bind 到临时 `UdpSocket`（设置 8 MiB 缓冲），成功后再交给
-		//   独立的 `Endpoint`；被占用的端口跳过，通告的是实际绑定成功的端口。
+		// - K=1 时 `needed == 0`，不 bind 任何额外端口、不通告任何端口；
+		// - 每个端口先 bind 到临时 `UdpSocket`（8 MiB 缓冲），成功后再交给独立的
+		//   `Endpoint`；被占用的端口跳过，通告的是实际绑定成功的端口。
 		let data_endpoint_total = data_endpoint_count_from_env();
 		let needed = data_endpoint_total.saturating_sub(1);
 		let mut data_endpoints: Vec<Endpoint> = Vec::with_capacity(needed);
@@ -229,8 +222,8 @@ impl Transport {
 				}
 			});
 
-			// bound_ports 与 bound_sockets 一一对应（allocate_data_ports 对每个
-			// 候选只询问一次；闭包成功时按同样顺序 push）。
+			// bound_ports 与 bound_sockets 一一对应（allocate_data_ports 对每个候选
+			// 只询问一次；闭包成功时按同样顺序 push）。
 			for (port, socket) in bound_ports.iter().copied().zip(bound_sockets) {
 				match Endpoint::new(
 					quic_endpoint_config(udp_payload),
@@ -264,13 +257,51 @@ impl Transport {
 			data_endpoints.len()
 		);
 
-		Ok(Self {
+		Ok(Transport {
 			endpoint,
 			data_endpoints,
 			data_ports,
 			liveness: EndpointLiveness::default(),
-			local_cert_der,
+			local_cert_der: self.local_cert_der.clone(),
 		})
+	}
+}
+
+pub struct Transport {
+	/// 控制/发现端点（端口 P，mDNS 广播的就是它）。
+	endpoint: Endpoint,
+	/// C1 额外数据端点（端口 P+1..，数量 = `CB_QUIC_DATA_ENDPOINTS - 1`）。
+	///
+	/// 每个 endpoint 拥有独立的 UDP socket 和 quinn 接收循环（ADR-002 §5.3：
+	/// 4 个独立 Endpoint 比同一 Endpoint 上的 4 条连接聚合高 58%，且零丢包）。
+	/// `Endpoint` 不可 Clone、不可共享，因此这里是一个 `Vec<Endpoint>`。
+	data_endpoints: Vec<Endpoint>,
+	/// 实际绑定成功的数据端口（与 `data_endpoints` 一一对应）。
+	///
+	/// 端口冲突时会跳过被占用的端口；通告给对端的是**这里**的真实端口，而不是
+	/// 计划中的 P+1..P+K。空列表 = 只有控制连接（`K=1` 或额外端口全部绑定失败）。
+	data_ports: Vec<u16>,
+	/// `shutdown()` 后置位，让各 endpoint 的 accept loop 知道"退出不是暂时失败"。
+	/// 端点死亡（quinn driver 丢失）记在同一个 [`EndpointLiveness`] 里（`dead`）。
+	liveness: EndpointLiveness,
+	pub local_cert_der: Vec<u8>,
+}
+
+impl Transport {
+	/// 创建 Transport 实例（一次性：建材料 + 绑端口）。
+	///
+	/// # 参数
+	/// - `listen_port`: 监听端口（0 表示自动分配）
+	/// - `data_dir`: 数据目录，用于持久化证书和私钥
+	/// - `device_id`: 设备 ID，用于密钥派生
+	/// - `account_uid`: 账号 UID，用于密钥派生
+	pub fn new(
+		listen_port: u16,
+		data_dir: impl AsRef<Path>,
+		device_id: &str,
+		account_uid: &str,
+	) -> Result<Self> {
+		TransportMaterial::load(data_dir, device_id, account_uid)?.bind(listen_port)
 	}
 
 	/// 实际绑定成功的数据端口（不含控制端口）。
@@ -511,6 +542,30 @@ mod tests {
 		);
 
 		drop(transport);
+		let _ = std::fs::remove_dir_all(&dir);
+	}
+
+	/// F1：**同一份材料可以反复 bind**（每次重建 = 新平面），证书不变。
+	///
+	/// 这就是“重建 Transport 不必让每台设备重做完整 TLS 握手”的机制：rustls
+	/// `ClientConfig`（含会话恢复缓存的 ticket store）挂在 `TransportMaterial` 上，
+	/// 跨重建复用；每个平面只重新 socket/Endpoint。
+	#[tokio::test]
+	async fn reusable_material_binds_several_planes_with_the_same_certificate() {
+		let dir = temp_data_dir("material_reuse");
+		let material =
+			super::TransportMaterial::load(&dir, "dev-mat", "acct-mat").expect("material");
+		let first = material.bind(0).expect("first plane");
+		let second = material.bind(0).expect("second plane");
+		assert_eq!(
+			first.local_cert_der, second.local_cert_der,
+			"重建必须复用同一份证书材料（TOFU 指纹不能变）"
+		);
+		assert!(first.local_port().is_ok() && second.local_port().is_ok());
+		assert!(!first.is_unusable() && !second.is_unusable());
+		first.shutdown();
+		second.shutdown();
+		drop((first, second));
 		let _ = std::fs::remove_dir_all(&dir);
 	}
 }

@@ -279,6 +279,19 @@ async fn test_handshake_success() {
 		"Client 侧的 PEER_ONLINE 必须报告对端（服务端）的设备ID；实际事件={cli_evt}"
 	);
 
+	// F4（体验债）：PEER_ONLINE.name 必须是对端在 Hello/HelloAck 通告的展示名
+	// （配置里的 device_name，本夹具与 device_id 同名）。设备页显示的就是它。
+	assert_eq!(
+		srv_evt.get("name").and_then(serde_json::Value::as_str),
+		Some("cli_ok"),
+		"Server 侧 PEER_ONLINE 必须带上客户端通告的 device_name；实际事件={srv_evt}"
+	);
+	assert_eq!(
+		cli_evt.get("name").and_then(serde_json::Value::as_str),
+		Some("srv_ok"),
+		"Client 侧 PEER_ONLINE 必须带上服务端通告的 device_name；实际事件={cli_evt}"
+	);
+
 	// 验证状态句柄
 	assert!(srv_handle.is_online());
 	assert!(cli_handle.is_online());

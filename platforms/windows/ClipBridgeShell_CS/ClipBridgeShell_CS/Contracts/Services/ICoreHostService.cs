@@ -140,4 +140,22 @@ public interface ICoreHostService
     /// <returns>导出结果的路径、各数据库尺寸与行数。</returns>
     /// <exception cref="InvalidOperationException">核心未就绪或核心返回错误 envelope。</exception>
     Task<BackupInfo> ExportBackupAsync(string destDir, bool includeContent);
+
+    /// <summary>
+    /// 从备份**覆盖式恢复**（F3：`cb_restore_backup` 的 pre-init 入口）。
+    ///
+    /// <para>编排由实现负责：先关闭 Core（恢复会 rename 整个 data_dir，运行中的
+    /// Core 不能持有 core.db/logs.db），再在**没有句柄**时调用恢复入口，最后重新
+    /// <c>cb_init</c>（新 instance_id 会让外壳整体丢弃旧投影）。</para>
+    ///
+    /// <para>恢复失败时原数据保持不变（Core 侧是“先复制到 *.restore-partial、
+    /// 再 rename 原子替换、失败回滚”），实现会把 Core 重新拉起后再抛出。</para>
+    /// </summary>
+    /// <param name="backupDir">`cb_export_backup` 产出的备份目录。</param>
+    /// <param name="ct">取消令牌（只作用于尚未开始的工作）。</param>
+    /// <returns>恢复结果（目标目录、各库字节数、是否替换了已有数据）。</returns>
+    /// <exception cref="InvalidOperationException">
+    /// 恢复被拒绝（`CORE_BUSY` / `INVALID_MESSAGE` / `INTERNAL_ERROR`），消息里带错误码。
+    /// </exception>
+    Task<RestoreBackupInfo> RestoreBackupAsync(string backupDir, CancellationToken ct = default);
 }

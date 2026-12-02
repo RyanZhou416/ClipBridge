@@ -14,7 +14,7 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 use tokio::time::interval;
 
 use super::broadcast::try_send_ctrl_to_session;
@@ -38,16 +38,19 @@ mod data_link_job;
 
 /// 网络主循环的退出原因。
 ///
-/// B4（N1/N2）：端点死亡是**不可恢复**的（本轮不实现 Transport 重建），必须
-/// fail-fast 退出并把原因交给宿主记日志——绝不允许主循环在 `accept() == None`
-/// 上 100% CPU 空转，也绝不静默消失。
+/// B4（N1/N2）：端点死亡是**不可恢复**的（quinn 的 `EndpointDriver` 丢失后
+/// `accept()` 恒返回 `Ready(None)`，端点无法复活），必须 fail-fast 退出并把原因
+/// 交给宿主——绝不允许主循环在 `accept() == None` 上 100% CPU 空转，也绝不静默
+/// 消失。F1 起宿主是「网络监督器」：它拿到本原因后会**重建整个平面**（新
+/// Transport + 新 mDNS + 新会话），而不是让网络永久退出。
 pub(super) enum NetRunExit {
 	/// 收到 `NetCmd::Shutdown`（或命令面关闭）：正常关闭，没有故障。
 	Shutdown,
-	/// Transport 端点不可用（quinn driver 丢失）：本次网络执行体以**降级**退出。
+	/// Transport 端点不可用（quinn driver 丢失）：本次网络平面以**降级**退出，
+	/// 监督器随后走重建循环（退避 + 可见事件 + 有界重试）。
 	///
-	/// `detail` 是可读原因（进 error 日志；线程退出后命令 channel 关闭，Core 侧
-	/// `health.executors["net"]` 会显示 `CLOSED`）。
+	/// `detail` 是可读原因（进 error 日志；重建期间命令 channel 保持打开，重建
+	/// 成功后命令继续被新平面消费）。
 	TransportUnusable { detail: String },
 }
 
@@ -83,8 +86,8 @@ struct DataLinkJob {
 impl NetManager {
 	/// 端点死亡 → 记录**可见降级**信号并返回 fail-fast 退出原因。
 	///
-	/// 这是主循环唯一的“故障退出”出口：日志 + 退出原因（宿主随后记执行体退出；
-	/// 线程结束时命令 channel 关闭，健康面 `net` 执行体变 `CLOSED`）。
+	/// 这是主循环唯一的“故障退出”出口：日志 + 退出原因（监督器随后按退避重建
+	/// Transport，并发 `NET_RECOVERING`；重建期间命令 channel 保持打开）。
 	fn exit_transport_unusable(&self, observed: &str) -> NetRunExit {
 		let detail = self.transport.dead_reason().unwrap_or_else(|| {
 			if self.transport.is_shutdown() {
@@ -94,12 +97,12 @@ impl NetManager {
 			}
 		});
 		let message_en = format!(
-			"Network manager exiting: transport endpoint unusable ({observed}; {detail}). \
-			 Networking is now degraded; no transport rebuild in this build."
+			"Network plane exiting: transport endpoint unusable ({observed}; {detail}). \
+			 The net supervisor will rebuild the transport with backoff."
 		);
 		let message_zh_cn = format!(
-			"网络执行体退出：传输端点不可用（{observed}；{detail}）。网络已降级；\
-			 本版本不重建 Transport。"
+			"网络平面退出：传输端点不可用（{observed}；{detail}）。\
+			 网络监督器将按退避重建传输层。"
 		);
 		self.log_sink
 			.log_error("Network", &message_en, Some(&message_zh_cn), Some(&detail));
@@ -107,13 +110,19 @@ impl NetManager {
 		NetRunExit::TransportUnusable { detail }
 	}
 
-	pub(super) async fn run(mut self) -> NetRunExit {
+	/// 主循环：直到收到关闭命令（[`NetRunExit::Shutdown`]）或端点不可用
+	/// （[`NetRunExit::TransportUnusable`]）。
+	///
+	/// `cmd_rx` 由监督器持有并跨重建复用：重建换的是平面（Transport/mDNS/会话），
+	/// 不是命令面，因此 `Core` 侧的 `NetHandle` 在重建期间依然有效（该退避就把命令
+	/// 留在队列里，新平面起来后继续消费）。
+	pub(super) async fn run(&mut self, cmd_rx: &mut mpsc::Receiver<NetCmd>) -> NetRunExit {
 		// 每秒检查一次，用于快速响应重连
 		let mut cleanup_ticker = interval(Duration::from_secs(1));
 		loop {
 			tokio::select! {
 				// 1. 上层命令
-				cmd = self.cmd_rx.recv() => {
+				cmd = cmd_rx.recv() => {
 					match cmd {
 						Some(NetCmd::BroadcastMeta(meta)) => self.broadcast_meta(&meta),
 						Some(NetCmd::GetPeers(reply_tx)) => {

@@ -197,6 +197,13 @@ public partial class App : Application
 
         // Services
         services.AddSingleton<IAppNotificationService, AppNotificationService>();
+        // F4（体验债）：系统通知的真实用例 —— 网络自愈（NET_UNRECOVERABLE / 恢复）。
+        // InAppToastService 是它的降级出口（非打包模式下 Register() 失败是常态）。
+        services.AddSingleton<InAppToastService>();
+        services.AddSingleton<NetworkNotificationService>(sp => new NetworkNotificationService(
+            sp.GetRequiredService<EventPumpService>(),
+            sp.GetRequiredService<IAppNotificationService>(),
+            sp.GetRequiredService<InAppToastService>()));
         // 数据根目录解析结果（便携/默认）与凭据存储。只有 ResolveDataRootInfo().Mode == Portable
         // 时凭据才走 DPAPI 文件（<dataRoot>\credentials.bin）；默认模式仍用 PasswordVault。
         // 注意：这里不能在 DI 解析时读取 IDataRootProvider.Current —— 便携数据根解析会探测
@@ -310,7 +317,8 @@ public partial class App : Application
             var localSettings = sp.GetRequiredService<ILocalSettingsService>();
             var clipboardApply = sp.GetRequiredService<ClipboardApplyService>();
             var clipboardService = sp.GetRequiredService<IClipboardService>();
-            return new MainViewModel(historyStore, pump, coreHost, peerStore, transferStore, navigationService, localSettings, clipboardApply, clipboardService);
+            var inAppToast = sp.GetRequiredService<InAppToastService>();
+            return new MainViewModel(historyStore, pump, coreHost, peerStore, transferStore, navigationService, localSettings, clipboardApply, clipboardService, inAppToast);
         });
         services.AddTransient<MainPage>();
         services.AddTransient<ShellPage>();
@@ -780,6 +788,18 @@ public partial class App : Application
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[App] Notification init failed: {ex.Message}");
+        }
+
+        // F4：把网络自愈事件接到通知上。必须在 Initialize() 之后（否则前几条会走降级
+        // 路径），但即使 Initialize 失败也要订阅：Show() 返回 false 时会静默降级到
+        // 应用内 Toast，而不是一条都不发。
+        try
+        {
+            App.GetService<NetworkNotificationService>().Start();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[App] Network notification wiring failed: {ex.Message}");
         }
     }
 

@@ -48,3 +48,11 @@ pub const MAX_TRANSFER_HEADER_BYTES: usize = 64 * 1024;
 /// `source_device_id`（`store::MAX_ITEM_META_ID_BYTES`，同为 128）对齐：
 /// 两个字段都标识"这台设备是谁"，上限不一致只会让一半的非法 id 从另一条路进来。
 pub const MAX_HELLO_DEVICE_ID_BYTES: usize = 128;
+
+/// `Hello` / `HelloAck` 里 `device_name` 的字节上限。
+///
+/// 这是**展示用**字段（设备页显示对端名称），对端可控且会被写进事件
+/// （`PEER_ONLINE.name`）与外壳 UI：上限必须独立给出，不能依赖"对端会自觉"。
+/// 超限/含控制字符的名称整条丢弃（`None`），绝不做截断 —— 截断会把一个恶意
+/// 长名伪装成合法短名，而"没有名字"在外壳侧已经是有明确兜底的正常状态。
+pub const MAX_HELLO_DEVICE_NAME_BYTES: usize = 64;

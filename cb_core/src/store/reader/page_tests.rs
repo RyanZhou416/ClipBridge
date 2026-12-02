@@ -24,7 +24,9 @@ fn history_page_is_incremental_and_reports_soft_deletes() {
 
 	// 首拉：最新一页（倒序返回）+ next_seq = MAX(change_seq)（5 条 insert + 1 条 delete）；
 	// 软删项进 deleted。
-	let latest = reader.list_history_page("acct", None, None, 10).unwrap();
+	let latest = reader
+		.list_history_page("acct", None, None, 10, &HistoryFilter::default())
+		.unwrap();
 	assert_eq!(latest.items.len(), 4, "软删项不得出现在 items");
 	assert_eq!(latest.deleted, vec!["item-02".to_string()]);
 	assert_eq!(latest.next_seq, 6, "首拉水位是 change_seq（含删除变更）");
@@ -39,12 +41,16 @@ fn history_page_is_incremental_and_reports_soft_deletes() {
 		vec!["item-04", "item-03", "item-01", "item-00"],
 		"首拉必须倒序（最新在前）"
 	);
-	let as_zero = reader.list_history_page("acct", Some(0), None, 10).unwrap();
+	let as_zero = reader
+		.list_history_page("acct", Some(0), None, 10, &HistoryFilter::default())
+		.unwrap();
 	assert_eq!(as_zero.next_seq, latest.next_seq, "Some(0) 等同 None");
 
 	// 增量：after_seq=3 扫 change_seq 4..=6 → insert item-03 / insert item-04 /
 	// delete item-02（升序）。
-	let delta = reader.list_history_page("acct", Some(3), None, 10).unwrap();
+	let delta = reader
+		.list_history_page("acct", Some(3), None, 10, &HistoryFilter::default())
+		.unwrap();
 	assert_eq!(
 		delta
 			.items
@@ -58,7 +64,9 @@ fn history_page_is_incremental_and_reports_soft_deletes() {
 	assert_eq!(delta.prev_seq, None, "增量方向不返回浏览游标");
 
 	// 分页：after_seq=1、limit=2 → 2 条变更 + has_more=true（还有第 3 条）。
-	let page = reader.list_history_page("acct", Some(1), None, 2).unwrap();
+	let page = reader
+		.list_history_page("acct", Some(1), None, 2, &HistoryFilter::default())
+		.unwrap();
 	assert_eq!(page.items.len() + page.deleted.len(), 2);
 	assert_eq!(page.next_seq, 3, "水位等于本页扫到的最大 change_seq");
 	assert!(page.has_more);
@@ -81,7 +89,9 @@ fn history_page_browses_backwards_via_prev_seq_without_overlap() {
 	let reader = StoreReader::open(dir.path());
 
 	// 第 1 页：最新 3 行（history_id 7/6/5），倒序。
-	let page1 = reader.list_history_page("acct", None, None, 3).unwrap();
+	let page1 = reader
+		.list_history_page("acct", None, None, 3, &HistoryFilter::default())
+		.unwrap();
 	assert_eq!(
 		page1
 			.items
@@ -100,7 +110,7 @@ fn history_page_browses_backwards_via_prev_seq_without_overlap() {
 
 	// 第 2 页：before_seq = 上一页 prev_seq(5) → history_id 4/3/2。
 	let page2 = reader
-		.list_history_page("acct", None, page1.prev_seq, 3)
+		.list_history_page("acct", None, page1.prev_seq, 3, &HistoryFilter::default())
 		.unwrap();
 	assert_eq!(
 		page2
@@ -122,7 +132,7 @@ fn history_page_browses_backwards_via_prev_seq_without_overlap() {
 
 	// 第 3 页：before_seq = 2 → 只剩 history_id 1，没有更旧行。
 	let page3 = reader
-		.list_history_page("acct", None, page2.prev_seq, 3)
+		.list_history_page("acct", None, page2.prev_seq, 3, &HistoryFilter::default())
 		.unwrap();
 	assert_eq!(
 		page3
@@ -147,9 +157,11 @@ fn history_page_browses_backwards_via_prev_seq_without_overlap() {
 	assert_eq!(seen.len(), 7, "双向翻页不得重复（实际 {seen:?}）");
 
 	// `after_seq = Some(0)` 是首拉水位（等同 `None`）：与 `before_seq` 同给不算互斥。
-	let before_only = reader.list_history_page("acct", None, Some(3), 2).unwrap();
+	let before_only = reader
+		.list_history_page("acct", None, Some(3), 2, &HistoryFilter::default())
+		.unwrap();
 	let with_zero = reader
-		.list_history_page("acct", Some(0), Some(3), 2)
+		.list_history_page("acct", Some(0), Some(3), 2, &HistoryFilter::default())
 		.unwrap();
 	assert_eq!(
 		with_zero
@@ -178,7 +190,9 @@ fn history_page_before_the_oldest_returns_an_empty_page() {
 	}
 	let reader = StoreReader::open(dir.path());
 
-	let page = reader.list_history_page("acct", None, Some(1), 10).unwrap();
+	let page = reader
+		.list_history_page("acct", None, Some(1), 10, &HistoryFilter::default())
+		.unwrap();
 	assert!(page.items.is_empty(), "最旧行之前没有条目");
 	assert_eq!(page.deleted, Vec::<String>::new());
 	assert!(!page.has_more);
@@ -194,7 +208,7 @@ fn history_page_rejects_before_and_after_together() {
 	let reader = StoreReader::open(dir.path());
 
 	let error = reader
-		.list_history_page("acct", Some(3), Some(7), 10)
+		.list_history_page("acct", Some(3), Some(7), 10, &HistoryFilter::default())
 		.expect_err("after_seq 与 before_seq 同时给必须失败");
 	assert!(
 		format!("{error:#}").contains("互斥"),
@@ -223,14 +237,14 @@ fn incremental_reports_newly_inserted_items_in_change_order() {
 	let dir = tempfile::tempdir().unwrap();
 	let reader = five_item_reader(dir.path());
 	let watermark = reader
-		.list_history_page("acct", None, None, 10)
+		.list_history_page("acct", None, None, 10, &HistoryFilter::default())
 		.unwrap()
 		.next_seq;
 	assert_eq!(watermark, 5, "5 条 insert 的 MAX(change_seq)");
 
 	// 追平后没有任何变更。
 	let caught_up = reader
-		.list_history_page("acct", Some(watermark), None, 10)
+		.list_history_page("acct", Some(watermark), None, 10, &HistoryFilter::default())
 		.unwrap();
 	assert!(caught_up.items.is_empty() && caught_up.deleted.is_empty());
 	assert_eq!(caught_up.next_seq, watermark, "无新变更时水位不前进");
@@ -244,7 +258,7 @@ fn incremental_reports_newly_inserted_items_in_change_order() {
 		store.insert_meta_and_history("acct", &meta, i).unwrap();
 	}
 	let delta = reader
-		.list_history_page("acct", Some(watermark), None, 10)
+		.list_history_page("acct", Some(watermark), None, 10, &HistoryFilter::default())
 		.unwrap();
 	assert_eq!(
 		delta
@@ -271,7 +285,7 @@ fn incremental_reports_soft_delete_of_old_item_below_watermark() {
 	let dir = tempfile::tempdir().unwrap();
 	let reader = five_item_reader(dir.path());
 	let watermark = reader
-		.list_history_page("acct", None, None, 10)
+		.list_history_page("acct", None, None, 10, &HistoryFilter::default())
 		.unwrap()
 		.next_seq;
 	assert_eq!(watermark, 5);
@@ -281,7 +295,7 @@ fn incremental_reports_soft_delete_of_old_item_below_watermark() {
 	assert!(store.soft_delete_item("acct", "item-00", 6).unwrap());
 
 	let delta = reader
-		.list_history_page("acct", Some(watermark), None, 10)
+		.list_history_page("acct", Some(watermark), None, 10, &HistoryFilter::default())
 		.unwrap();
 	assert_eq!(
 		delta.deleted,
@@ -302,7 +316,7 @@ fn incremental_reports_retention_hard_delete_of_gone_items() {
 	let dir = tempfile::tempdir().unwrap();
 	let reader = five_item_reader(dir.path());
 	let watermark = reader
-		.list_history_page("acct", None, None, 10)
+		.list_history_page("acct", None, None, 10, &HistoryFilter::default())
 		.unwrap()
 		.next_seq;
 
@@ -314,7 +328,7 @@ fn incremental_reports_retention_hard_delete_of_gone_items() {
 	);
 
 	let delta = reader
-		.list_history_page("acct", Some(watermark), None, 10)
+		.list_history_page("acct", Some(watermark), None, 10, &HistoryFilter::default())
 		.unwrap();
 	let mut deleted = delta.deleted.clone();
 	deleted.sort_unstable();
@@ -332,7 +346,9 @@ fn incremental_reports_retention_hard_delete_of_gone_items() {
 
 	// 反向证据：浏览/首拉方向完全看不到这三行（它们确实不在 history 里了），
 	// 也就拿不到“它们被删了”的信息 —— 只有增量方向有。
-	let browsed = reader.list_history_page("acct", None, None, 10).unwrap();
+	let browsed = reader
+		.list_history_page("acct", None, None, 10, &HistoryFilter::default())
+		.unwrap();
 	assert_eq!(browsed.items.len(), 2);
 	assert!(browsed.deleted.is_empty(), "硬删行不再出现在浏览方向");
 }
@@ -353,7 +369,9 @@ fn incremental_folds_changes_for_one_item_into_current_state() {
 	assert!(store.soft_delete_item("acct", "item-a", 3).unwrap());
 	let reader = StoreReader::open(dir.path());
 
-	let page = reader.list_history_page("acct", Some(0), None, 10).unwrap();
+	let page = reader
+		.list_history_page("acct", Some(0), None, 10, &HistoryFilter::default())
+		.unwrap();
 	assert_eq!(
 		page.items
 			.iter()
@@ -378,7 +396,9 @@ fn incremental_folds_changes_for_one_item_into_current_state() {
 		.insert_remote_item("acct", &test_item_meta("item-a", "sha-a"), 5)
 		.unwrap());
 
-	let replay = reader.list_history_page("acct", Some(3), None, 10).unwrap();
+	let replay = reader
+		.list_history_page("acct", Some(3), None, 10, &HistoryFilter::default())
+		.unwrap();
 	assert_eq!(
 		replay
 			.items
@@ -409,7 +429,9 @@ fn first_pull_reports_change_seq_watermark_not_history_id() {
 	assert!(store.soft_delete_item("acct", "item-00", 4).unwrap());
 	let reader = StoreReader::open(dir.path());
 
-	let first = reader.list_history_page("acct", None, None, 10).unwrap();
+	let first = reader
+		.list_history_page("acct", None, None, 10, &HistoryFilter::default())
+		.unwrap();
 	assert_eq!(
 		first.next_seq, 4,
 		"3 条 insert + 1 条 delete → MAX(change_seq)=4"
@@ -421,13 +443,21 @@ fn first_pull_reports_change_seq_watermark_not_history_id() {
 
 	// 用首拉水位做增量：立刻追平，且不再重复报旧删除。
 	let delta = reader
-		.list_history_page("acct", Some(first.next_seq), None, 10)
+		.list_history_page(
+			"acct",
+			Some(first.next_seq),
+			None,
+			10,
+			&HistoryFilter::default(),
+		)
 		.unwrap();
 	assert!(delta.items.is_empty() && delta.deleted.is_empty());
 	assert_eq!(delta.next_seq, first.next_seq);
 
 	// 浏览页同样报 `MAX(change_seq)`，不会把水位推回 history_id 空间。
-	let browse = reader.list_history_page("acct", None, Some(3), 10).unwrap();
+	let browse = reader
+		.list_history_page("acct", None, Some(3), 10, &HistoryFilter::default())
+		.unwrap();
 	assert_eq!(browse.next_seq, 4, "浏览页的水位也是 change_seq");
 }
 
@@ -441,7 +471,9 @@ fn first_pull_reports_change_seq_watermark_not_history_id() {
 /// 删），所以只能临时关掉外键来复现。批量 SQL 用 LEFT JOIN + `deleted` 兜底：这种
 /// “半行”既不能让分页报 NULL 类型错误，也不能被静默少一行（真实世界里它可能来自
 /// 外部工具改库或旧库迁移，属于防御性覆盖）。
-fn hard_delete_items_row(store: &Store, item_id: &str) {
+///
+/// `pub(super)`：`filter_tests`（F2 的过滤用例）也要造同一个漂移态。
+pub(super) fn hard_delete_items_row(store: &Store, item_id: &str) {
 	store
 		.conn
 		.pragma_update(None, "foreign_keys", false)
@@ -470,7 +502,9 @@ fn first_pull_reports_history_row_whose_meta_was_hard_deleted() {
 	hard_delete_items_row(&store, "item-01");
 	let reader = StoreReader::open(dir.path());
 
-	let page = reader.list_history_page("acct", None, None, 10).unwrap();
+	let page = reader
+		.list_history_page("acct", None, None, 10, &HistoryFilter::default())
+		.unwrap();
 	assert_eq!(
 		page.items
 			.iter()
@@ -506,7 +540,9 @@ fn page_mixes_soft_deleted_hard_deleted_and_live_rows() {
 	let reader = StoreReader::open(dir.path());
 
 	// 首拉（history_id 倒序）：3=硬删、2=正常、1=软删。
-	let page = reader.list_history_page("acct", None, None, 10).unwrap();
+	let page = reader
+		.list_history_page("acct", None, None, 10, &HistoryFilter::default())
+		.unwrap();
 	assert_eq!(
 		page.items
 			.iter()
@@ -522,7 +558,9 @@ fn page_mixes_soft_deleted_hard_deleted_and_live_rows() {
 	);
 
 	// 增量（change_seq 升序折叠）：after_seq=1 → 变更 2/3/4（insert 01/02 + delete 00）。
-	let delta = reader.list_history_page("acct", Some(1), None, 10).unwrap();
+	let delta = reader
+		.list_history_page("acct", Some(1), None, 10, &HistoryFilter::default())
+		.unwrap();
 	assert_eq!(
 		delta
 			.items

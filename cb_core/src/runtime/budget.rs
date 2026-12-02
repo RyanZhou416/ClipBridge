@@ -101,6 +101,47 @@ pub(crate) const SHUTDOWN_STOP_PUMP_DEADLINE: Duration = Duration::from_secs(2);
 pub(crate) const NET_READY_TIMEOUT: Duration = Duration::from_secs(2);
 
 // ---------------------------------------------------------------------------
+// 网络自愈（F1 / `NetSupervisor`）：重建退避与放弃条件
+// ---------------------------------------------------------------------------
+//
+// 端点死亡后 quinn 的端点无法复活，只能**重建整个 Transport**；重建也可能失败
+// （端口被占 / mDNS 起不来 / 驱动又丢），因此必须有界：指数退避 + 抖动 + 连续
+// 失败上限。数值归属本文件（§4.4.1 I9），`planes/net/supervisor/` 只读不写字面量。
+
+/// 端点死亡后**第一次**重建前的等待（指数退避起点）。
+///
+/// 1s 足够让瞬时故障（端口释放、mDNS 反注册）落地，又不会让用户感到“网络消失了
+/// 一分钟”。
+pub(crate) const NET_RESTART_INITIAL_DELAY: Duration = Duration::from_secs(1);
+
+/// 退避上限：每次 ×2 直到它（1s → 2s → 4s → … → 60s）。再长不会提升成功率。
+pub(crate) const NET_RESTART_MAX_DELAY: Duration = Duration::from_secs(60);
+
+/// 退避抖动幅度（百分比，±）：同一场故障里的多台设备必须被打散，否则会在同一秒
+/// 一起抢端口 / mDNS 名字。
+pub(crate) const NET_RESTART_JITTER_PERCENT: u32 = 20;
+
+/// 连续失败多少次后**放弃**自动重建（发 `NET_UNRECOVERABLE`，保持 `Degraded`）。
+///
+/// 10 次按退避表约 5 分钟：够覆盖可自愈的瞬时故障，又不会让真坏环境无限重试。
+pub(crate) const NET_RESTART_MAX_CONSECUTIVE_FAILURES: u32 = 10;
+
+/// 一次平面连续运行多久之后，退避与失败计数才**重置**为初始值。
+///
+/// 只有跑满 60s 才算“真的恢复了”；“起来—立刻死”的循环必须继续放大退避。
+pub(crate) const NET_RESTART_RESET_AFTER: Duration = Duration::from_secs(60);
+
+/// 退避等待的关停轮询步长：等待期间必须能在有限步内看见 `shutting_down`，
+/// 否则关闭会被一个 60s 的退避拖住。
+pub(crate) const NET_RESTART_SHUTDOWN_POLL: Duration = Duration::from_millis(25);
+
+/// 覆盖 [`NET_RESTART_INITIAL_DELAY`] 的环境变量（毫秒）；非法/`0` 回落默认。
+pub(crate) const NET_RESTART_INITIAL_DELAY_ENV: &str = "CB_NET_RESTART_INITIAL_MS";
+
+/// 覆盖 [`NET_RESTART_MAX_DELAY`] 的环境变量（毫秒）；非法/`0` 回落默认。
+pub(crate) const NET_RESTART_MAX_DELAY_ENV: &str = "CB_NET_RESTART_MAX_MS";
+
+// ---------------------------------------------------------------------------
 // cb-store 命令面（§4.4.2 背压）：调用方 deadline + 投递轮询步长
 // ---------------------------------------------------------------------------
 
@@ -384,6 +425,31 @@ mod tests {
 		assert!(!DURABILITY_SWEEP_INTERVAL.is_zero());
 		assert!(!WAL_CHECKPOINT_INTERVAL.is_zero());
 		assert!(!NET_READY_TIMEOUT.is_zero());
+	}
+
+	/// F1：网络自愈的退避/放弃值必须自洽（起止有序、上限有界、轮询远小于关闭预算）。
+	#[test]
+	fn net_restart_budget_is_ordered_and_bounded() {
+		assert_eq!(NET_RESTART_INITIAL_DELAY, Duration::from_secs(1));
+		assert_eq!(NET_RESTART_MAX_DELAY, Duration::from_secs(60));
+		// 常量关系用 const 断言：编译期就红（也避免 clippy::assertions_on_constants）。
+		// 比较 `as_millis()` 而不是 `Duration` 本身：`PartialOrd<Duration>` 不是 const fn。
+		const {
+			assert!(
+				NET_RESTART_INITIAL_DELAY.as_millis() < NET_RESTART_MAX_DELAY.as_millis(),
+				"退避必须能增长"
+			);
+			assert!(
+				NET_RESTART_RESET_AFTER.as_millis() >= NET_RESTART_MAX_DELAY.as_millis(),
+				"“稳定运行”的判定不能短于退避上限，否则重置门槛形同虚设"
+			);
+			assert!(NET_RESTART_JITTER_PERCENT > 0 && NET_RESTART_JITTER_PERCENT < 100);
+			assert!(NET_RESTART_MAX_CONSECUTIVE_FAILURES >= 2);
+			assert!(
+				NET_RESTART_SHUTDOWN_POLL.as_millis() * 8 < SHUTDOWN_DRAIN_NET_WAIT.as_millis(),
+				"关停轮询必须远小于阶段 4 的等待预算，否则退避会拖住关闭"
+			);
+		}
 	}
 
 	/// CF1：变更日志 TTL 默认 7 天、env 可覆盖且可显式关闭；任何非法值都回落默认

@@ -80,3 +80,49 @@ impl std::fmt::Display for InitError {
 }
 
 impl std::error::Error for InitError {}
+
+/// `restore_backup`（F3：pre-init 覆盖式灾难恢复）的**稳定拒绝原因**。
+///
+/// 为什么不是新增 `ErrorCode` 变体：§4.7.1 是 C ABI 的稳定码表，恢复的失败原因
+/// 完全落在既有两类里，FFI 侧只需按 §4.8.6 A 投影：
+/// - [`Self::Incomplete`] → `INVALID_MESSAGE`（备份缺文件 / `user_version` 不受支持 /
+///   目标已有数据但没有显式 `overwrite`，这三件都是**调用方参数或输入**的问题）；
+/// - [`Self::Busy`] → `CORE_BUSY`（目标 `data_dir` 正被运行的 Core 占用，§4.7.2 可重试）。
+///
+/// 语义约定：**这条错误的出现不改变目标目录的任何字节**（探测与校验都在动盘之前），
+/// 除了 [`Self::Busy`] 探测本身可能留下一个会被 SQLite 立刻回收的 `-wal`/`-shm`。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RestoreReject {
+	/// 备份不完整/版本不受支持，或目标目录已有数据但未显式声明 `overwrite`。
+	Incomplete(String),
+	/// 目标 `data_dir` 正被占用（Core 仍在运行）。
+	Busy(String),
+}
+
+impl RestoreReject {
+	/// 备份/参数层面拒绝（→ `INVALID_MESSAGE`）。
+	pub(crate) fn incomplete(message: impl Into<String>) -> Self {
+		Self::Incomplete(message.into())
+	}
+
+	/// 目标被占用（→ `CORE_BUSY`）。
+	pub(crate) fn busy(message: impl Into<String>) -> Self {
+		Self::Busy(message.into())
+	}
+
+	/// 拒绝原因（不含错误码名，直接进 `error.message`）。
+	#[must_use]
+	pub fn message(&self) -> &str {
+		match self {
+			Self::Incomplete(message) | Self::Busy(message) => message,
+		}
+	}
+}
+
+impl std::fmt::Display for RestoreReject {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.write_str(self.message())
+	}
+}
+
+impl std::error::Error for RestoreReject {}

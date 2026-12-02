@@ -22,6 +22,10 @@ use serde::Serialize;
 use super::budget;
 use super::lifecycle::Phase;
 
+mod net;
+
+pub(crate) use net::drain_net_and_core_tasks;
+
 /// 环境变量：覆盖 Quiet 静默窗口（毫秒）。`0` 表示不做静默窗口（仅测试用）。
 pub(crate) const SHUTDOWN_QUIET_ENV: &str = "CB_SHUTDOWN_QUIET_MS";
 
@@ -279,46 +283,6 @@ fn run_one(action: ShutdownAction) -> PhaseOutcome {
 	}
 }
 
-/// §4.4.9 阶段 4（Drain net）的收口：等网络执行体退出 + **显式关闭**
-/// Core 任务 tracker（Inner.tasks）。
-///
-/// 顺序：先等网络执行体退出，再 `tasks.close()` + 有界等待 `tasks_alive == 0`。
-/// 两次等待各自有预算（[`budget::SHUTDOWN_DRAIN_NET_WAIT`] /
-/// [`budget::SHUTDOWN_DRAIN_CORE_TASKS_WAIT`]），且**和严格小于阶段 deadline**——
-/// 否则单阶段耗时是两次等待之和，直接越过 deadline。超时只返回可读错误
-/// （引擎记录 Failed/超时），**绝不 panic、不死等**。
-pub(crate) fn drain_net_and_core_tasks(
-	net: Option<tokio::sync::mpsc::Sender<crate::net::NetCmd>>,
-	tasks: &super::CoreTasks,
-) -> Result<(), String> {
-	let mut failure = None;
-	if let Some(tx) = net {
-		let wait = budget::SHUTDOWN_DRAIN_NET_WAIT;
-		let end = Instant::now() + wait;
-		while !tx.is_closed() {
-			if Instant::now() >= end {
-				failure = Some(format!(
-					"network manager (cb-net-manager) did not exit within {} ms; \
-                     command receiver still open",
-					wait.as_millis()
-				));
-				break;
-			}
-			std::thread::sleep(Duration::from_millis(10));
-		}
-	}
-	let tasks_wait = budget::SHUTDOWN_DRAIN_CORE_TASKS_WAIT;
-	if !tasks.close_and_wait_bounded(tasks_wait) {
-		let detail = format!(
-			"core task tracker did not drain within {} ms; tasks_alive={}",
-			tasks_wait.as_millis(),
-			tasks.len()
-		);
-		let combined = failure.map_or_else(|| detail.clone(), |e| format!("{e}; {detail}"));
-		return Err(combined);
-	}
-	failure.map_or(Ok(()), Err)
-}
 /// G2：**确定性卡住**的关闭动作 —— 阻塞在永不发送的 channel 上，
 /// 与调度/负载无关，deadline 必然触发（不靠 sleep 或放大 margin）。
 ///
@@ -433,21 +397,6 @@ mod tests {
 		let report = run(vec![quiet_action(config)], &gate);
 		assert_eq!(report.phases[0].status, PhaseStatus::Ok);
 		assert!(started.elapsed() >= budget::SHUTDOWN_QUIET_MAX);
-	}
-
-	/// L4：DrainNet 单次等待按自己的预算收敛（不能用 `deadline-50ms` 这类写法），
-	/// 并保留指名诊断。
-	#[test]
-	fn drain_net_wait_is_bounded_within_phase_budget() {
-		let tasks = crate::runtime::CoreTasks::new();
-		let (tx, _rx) = tokio::sync::mpsc::channel::<crate::net::NetCmd>(1);
-		let started = Instant::now();
-		let error =
-			drain_net_and_core_tasks(Some(tx), &tasks).expect_err("receiver 仍开着必须报错");
-		assert!(error.contains("cb-net-manager"), "必须指名诊断: {error}");
-		let budget_ms = budget::SHUTDOWN_DRAIN_NET_WAIT.as_millis().to_string();
-		assert!(error.contains(&budget_ms), "诊断必须带预算: {error}");
-		assert!(started.elapsed() < budget::SHUTDOWN_DRAIN_NET_WAIT + Duration::from_millis(300));
 	}
 
 	#[test]

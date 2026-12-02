@@ -1,8 +1,8 @@
-//! 全部 `#[no_mangle] pub extern "C" fn cb_*` 定义，**只写一次**（§4.8.7 的 33 符号）。
+//! 全部 `#[no_mangle] pub extern "C" fn cb_*` 定义，**只写一次**（§4.8.7 的 34 符号）。
 //!
 //! 三个平台 cdylib（Windows / macOS / Android）都通过
 //! `pub use cb_core_ffi::exports::*;` 复用这份完整表面，因此不存在 feature flag 或
-//! 平台子集：33 个符号在三个平台上完全一致，且与 `platforms/*/include/clipbridge_core.h`
+//! 平台子集：34 个符号在三个平台上完全一致，且与 `platforms/*/include/clipbridge_core.h`
 //! 逐条对应（头文件是本文件的规范投影，改签名必须同时改头文件）。
 //!
 //! # 三类入口（§4.5.1 / §4.8.2）
@@ -13,7 +13,7 @@
 //! | 命令 | 校验参数 → 投递 → **立即返回**，业务结果走事件 | [`cb_ingest_local_copy`] [`cb_ensure_content_cached`] [`cb_cancel_transfer`] [`cb_delete_item_local`] [`cb_delete_item_global`] [`cb_set_peer_policy`] [`cb_clear_peer_fingerprint`] [`cb_clear_local_cert`] [`cb_clear_cache`] [`cb_run_gc`] |
 //! | 查询 | 有界同步（`QUERY_DEADLINE`，默认 2s），支持 `after_seq` 增量 | [`cb_list_history`] [`cb_get_item_meta`] [`cb_list_peers`] [`cb_get_status`] [`cb_query_cache_stats`] [`cb_query_net_stats`] [`cb_query_activity_stats`] |
 //! | 日志 | 唯一的 `int` 返回 + 出参风格（需同时回传行数 / 新 ID） | [`cb_logs_write`] 等 9 个 |
-//! | 维护 / 导出 | 备份、清库 | [`cb_export_backup`] [`cb_clear_core_db`] [`cb_clear_logs_db`] |
+//! | 维护 / 导出 | 备份、**pre-init 恢复**、清库 | [`cb_export_backup`] [`cb_restore_backup`] [`cb_clear_core_db`] [`cb_clear_logs_db`] |
 //!
 //! # 本地摄入（§4.5.1：命令入口 + 异步管道）
 //!
@@ -40,9 +40,10 @@
 //! 两个游标**不同源**（CF2）：`after_seq` 是 `change_seq` 变更序（扫 append-only 的
 //! `history_changes`，所以删除/保留策略淘汰也能被增量发现），`before_seq` 是
 //! `history_id` 展示序；数值可能重合但语义不同，不可混用。
-//! 三个方向都走**同一个** `Core::list_history_page(after_seq, before_seq, limit)`
+//! 三个方向都走**同一个** `Core::list_history_page(after_seq, before_seq, limit, filter)`
 //! （`cb_core` 侧 A4 交付），不存在“首拉一套、增量另一套”的分叉；原来的占位
-//! 失败路径（非 0 `after_seq` → `PROTOCOL_MISMATCH`）已删除。
+//! 失败路径（非 0 `after_seq` → `PROTOCOL_MISMATCH`）已删除。`filter` 是 F2 的四个
+//! 过滤字段（`kind` / `device_id` / `from_ms` / `to_ms`），谓词进 SQL，游标语义不变。
 //!
 //! `cb_list_peers` 的 `after_seq` 走 `Core::list_peers_page(after_seq)`（内存投影，
 //! 零往返），`None` / `Some(0)` 的首拉与增量同样共用一个入口。
@@ -62,9 +63,9 @@ use crate::envelope::{ffi_out_i64, ffi_out_json, ffi_result, ffi_status, ok_json
 use crate::errors::{ingest_error_to_ffi, FfiCode, FfiError};
 use crate::handle::{enter, register, shutdown, FfiSink};
 use crate::marshal::{
-	cstr_to_str, parse_cfg, parse_item_id, parse_snapshot, ActivityStatsQueryDto,
-	CacheStatsQueryDto, ClearFingerprintDto, EnsureContentDto, HistoryQueryDto, NetStatsQueryDto,
-	PeerPolicyDto, ShareMode,
+	cstr_to_str, parse_cfg, parse_item_id, parse_restore_cfg, parse_snapshot,
+	ActivityStatsQueryDto, CacheStatsQueryDto, ClearFingerprintDto, EnsureContentDto,
+	HistoryQueryDto, NetStatsQueryDto, PeerPolicyDto, ShareMode,
 };
 
 /// FFI ABI major（与头文件 `CB_FFI_ABI_MAJOR` 一致；不同即不兼容）。
@@ -409,10 +410,10 @@ pub extern "C" fn cb_run_gc(h: cb_handle, reason_json: *const c_char) -> *const 
 
 /// 查询：历史记录分页（`after_seq` 增量 / `before_seq` 回看，双向 keyset）。
 ///
-/// `query_json`：`{after_seq?:u64, before_seq?:u64, limit?:u32}`（`limit` 缺省 20，
-/// Core 侧夹在 `1..=500`；未知字段忽略，§4.5.3）。两个游标**互斥**，一次只能给一个
-/// 方向；`0` 与缺省同义（都表示“未指定”），所以 `after_seq:0 + before_seq:n` 不算
-/// 同时给，不会被误判互斥。
+/// `query_json`：`{after_seq?:u64, before_seq?:u64, limit?:u32, kind?, device_id?,
+/// from_ms?, to_ms?}`（`limit` 缺省 20，Core 侧夹在 `1..=500`；未知字段忽略，
+/// §4.5.3）。两个游标**互斥**，一次只能给一个方向；`0` 与缺省同义（都表示“未指定”），
+/// 所以 `after_seq:0 + before_seq:n` 不算同时给，不会被误判互斥。
 ///
 /// 三个方向（§4.5.4 / A4 契约 / CF2）：
 /// - `after_seq = Some(n)`（`n != 0`）：**增量**，扫 append-only 变更日志
@@ -450,6 +451,17 @@ pub extern "C" fn cb_run_gc(h: cb_handle, reason_json: *const c_char) -> *const 
 /// 消费者，其水位以下的删除记录已不存在，必须做一次全量对账（首拉 + 本地差集）。
 /// `clear_core_db` 是整库重置、不逐条记变更，外壳据 `instance_id` 变化做全量重建。
 ///
+/// **过滤字段（F2，全部可省略）**：`kind` / `device_id` / `from_ms` / `to_ms` 作用在
+/// **`items` 侧**（`items.kind` / `items.owner_device_id` / `items.created_ts_ms`），
+/// 谓词进 SQL，因此**不改变**三个方向的游标语义：`has_more` / `prev_seq` / `next_seq`
+/// 仍描述“匹配行”。时间范围是**闭区间** `from_ms..=to_ms`（含两端；`from_ms == to_ms`
+/// 是合法单点，`from_ms > to_ms` 不是）。非法取值返回 `INVALID_MESSAGE`（**不静默
+/// 忽略**）：未知 `kind`（合法值只有 `text` / `image` / `file_list`）、空 `device_id`、
+/// `from_ms > to_ms`、字段类型不对。过滤生效时增量方向的 `next_seq` 只推进到本页
+/// **最后一条匹配变更**（被过滤掉的变更下次重扫，幂等、不漏行）；`items` 行已被
+/// 保留策略/TTL 硬删的历史行无法参与 kind/设备/时间判定，**不会**出现在带过滤的
+/// `deleted` 里（不带过滤时照旧报出）。
+///
 /// 两个游标超出 `i64`（SQLite INTEGER）可表示范围时返回 `INVALID_MESSAGE`，不静默
 /// 截断成“等于 `i64::MAX`”那种会漏行的语义；两者同时给（都 `!= 0`）也返回
 /// `INVALID_MESSAGE`。
@@ -476,9 +488,13 @@ pub extern "C" fn cb_list_history(h: cb_handle, query_json: *const c_char) -> *c
 			));
 		}
 
+		// 过滤字段同样在入口 fail-closed（未知 kind / 空 device_id / from_ms > to_ms
+		// 都是 INVALID_MESSAGE）：静默忽略会让外壳以为“筛过了”，实际拿到全量。
+		let filter = dto.filter()?;
+		let limit = dto.limit;
 		let page = entry
 			.core()
-			.list_history_page(after_seq, before_seq, dto.limit)?;
+			.list_history_page(after_seq, before_seq, limit, &filter)?;
 		Ok(ok_json(page))
 	}));
 
@@ -883,7 +899,7 @@ pub extern "C" fn cb_logs_delete_by_ids(
 }
 
 // ============================================================================
-// 维护 / 导出（3 个符号）
+// 维护 / 导出（4 个符号）
 // ============================================================================
 
 /// `cb_export_backup` 请求 DTO。
@@ -898,10 +914,12 @@ struct ExportBackupDto {
 	include_content: bool,
 }
 
-/// 维护：单向导出本机数据为备份目录（没有恢复入口）。
+/// 维护：导出本机数据为备份目录（恢复入口是同级的 [`cb_restore_backup`]）。
 ///
 /// 成功：`{"ok":true,"data":{"dest":"...","core_db_bytes":...,"logs_db_bytes":...,
 /// "content_bytes":...,"items":...,"history":...,"created_at_ms":...}}`。
+/// 目标必须是空目录或不存在；语义与形状**未因恢复入口而改变**（`data` 仍是
+/// `BackupInfo`，见三份头文件）。
 #[no_mangle]
 pub extern "C" fn cb_export_backup(h: cb_handle, request_json: *const c_char) -> *const c_char {
 	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
@@ -947,6 +965,57 @@ pub extern "C" fn cb_clear_logs_db(h: cb_handle) -> *const c_char {
 			.core()
 			.with_log_store(|log_store| log_store.clear_logs_db())?;
 		Ok(ok_json(serde_json::json!({ "ok": true })))
+	}));
+
+	ffi_result(FfiCode::InternalError, run)
+}
+
+/// 维护：**pre-init** 覆盖式灾难恢复（F3：备份 → 目标目录的原子替换）。
+///
+/// **没有 `cb_handle`**：与 [`cb_init`] 同级的静态入口。恢复必须在 Core 未运行时
+/// （`cb_init` 之前 / `cb_shutdown` 之后）执行——它会把 `data_dir` 整个换掉，
+/// 运行中的执行体脚下的地板不能换。因此本入口不注册句柄、不启动 runtime、不发任何事件。
+///
+/// `cfg_json`：`{"backup_dir":"...","data_dir":"...","cache_dir":"...","overwrite":false}`
+/// - `backup_dir`：`cb_export_backup` 产出的目录。完整性要求 `core.db` 可打开且
+///   `user_version` 在支持范围内、`logs.db` 存在；`cache/` 内容镜像**可选**——
+///   `include_content=false` 的元数据-only 备份同样可恢复（“有元数据、无内容”是合法
+///   状态：恢复后 `content_cache.present` 由 `cb_init` 的启动对账改成 0，正文可按需
+///   从对端重拉）；
+/// - `data_dir` / `cache_dir`：目标目录（与 `cb_init` 的同名字段一致；真实布局里
+///   `cache_dir` 就在 `data_dir` 之下）；
+/// - `overwrite`：目标 `data_dir` 已有数据时必须显式 `true`，否则拒绝（缺省 `false`）。
+///
+/// 成功：`{"ok":true,"data":{"data_dir":"...","cache_dir":"...","core_db_bytes":N,
+/// "logs_db_bytes":N,"content_bytes":N,"replaced_existing":bool,"created_at_ms":N}}`。
+/// `content_bytes` 是实际合并进 `cache_dir` 的 CAS 字节数（元数据-only 恢复为 0）。
+///
+/// 失败（**都不动目标目录**，除非明确说明）：
+/// - `INVALID_MESSAGE`：`cfg_json` 语法/字段错、路径未过白名单（穿越/空白/根路径）、
+///   备份缺 `core.db`/`logs.db`（或 `core.db` 打不开、`user_version` 超出
+///   `1..=SCHEMA_VERSION`、`cache` 存在但不是目录）、目标已有数据但没给 `overwrite`；
+/// - `CORE_BUSY`（`retryable=true`，§4.7.2）：目标 `core.db` 正被运行的 Core 独占；
+///   只探测、不强删、不半途覆盖——关掉 Core 后重试即可；
+/// - `INTERNAL_ERROR`：路径/IO 层面的真实失败（例如目录不可写）。
+///
+/// 原子性：先复制到 `data_dir` 同级的 `*.restore-partial`，再 `rename` 原子替换，
+/// 发布失败会把旧目录 `rename` 回原位；不存在“半新半旧”的目录。内容缓存
+/// （`cache/{blobs,files,downloads}`）存在时**尽力合并**（CAS 按 sha256 寻址、幂等），
+/// 缺失由 `cb_init` 的启动对账改成 `present=0`，不影响持久数据的正确性。
+#[no_mangle]
+pub extern "C" fn cb_restore_backup(cfg_json: *const c_char) -> *const c_char {
+	let run = panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<String> {
+		let cfg_s = cstr_to_str(cfg_json)?;
+		// 路径白名单与 `cb_init` 共用同一个边界（`parse_cfg` 的同一层），见 `marshal`。
+		let cfg = parse_restore_cfg(cfg_s)?;
+
+		let info = cb_core::api::restore_backup(
+			&cfg.backup_dir,
+			&cfg.data_dir,
+			&cfg.cache_dir,
+			cfg.overwrite,
+		)?;
+		Ok(ok_json(info))
 	}));
 
 	ffi_result(FfiCode::InternalError, run)
@@ -1074,6 +1143,11 @@ mod tests {
 		CString::new(json).expect("cfg json has no NUL")
 	}
 
+	/// `CString` 包装（测试里每一次 `cb_*` 入参都要有稳定的生命周期）。
+	fn cstr(s: &str) -> CString {
+		CString::new(s).expect("test input has no NUL")
+	}
+
 	fn envelope(ptr: *const c_char) -> serde_json::Value {
 		assert!(!ptr.is_null(), "cb_* returned NULL");
 		let json = unsafe { CStr::from_ptr(ptr).to_string_lossy().into_owned() };
@@ -1170,6 +1244,41 @@ mod tests {
 		})
 		.to_string();
 		CString::new(json).expect("snapshot json has no NUL")
+	}
+
+	/// 同上，但 `ts_ms` 由调用方钉死（F2 的时间范围过滤需要可预期的
+	/// `items.created_ts_ms`，不能靠 `now_ms` 赌两次调用不在同一毫秒）。
+	fn text_snapshot_at(text: &str, ts_ms: i64) -> CString {
+		let json = serde_json::json!({
+			"type": "ClipboardSnapshot",
+			"ts_ms": ts_ms,
+			"kind": "text",
+			"share_mode": "local_only",
+			"text": { "utf8": text },
+		})
+		.to_string();
+		CString::new(json).expect("snapshot json has no NUL")
+	}
+
+	/// `cb_list_history(handle, query_json)` 的 JSON 形参包装。
+	fn list_history(handle: cb_handle, query: serde_json::Value) -> serde_json::Value {
+		let raw = CString::new(query.to_string()).expect("query json has no NUL");
+		envelope(cb_list_history(handle, raw.as_ptr()))
+	}
+
+	/// `data.items[]` 的 item_id（保持返回顺序）。
+	fn item_ids(page: &serde_json::Value) -> Vec<String> {
+		page["data"]["items"]
+			.as_array()
+			.unwrap_or_else(|| panic!("data.items 必须是数组: {page}"))
+			.iter()
+			.map(|item| {
+				item["item_id"]
+					.as_str()
+					.expect("items[].item_id")
+					.to_owned()
+			})
+			.collect()
 	}
 
 	/// B1（P0 回归）：`cb_init` 的 `instance_id`、`cb_get_status` 的同名字段与
@@ -1279,6 +1388,151 @@ mod tests {
 		let _ = std::fs::remove_dir_all(&root);
 	}
 
+	/// F2（§4.8.8）：`cb_list_history` 的四个过滤字段端到端生效（`kind` /
+	/// `device_id` / 闭区间 `from_ms..=to_ms`），非法取值一律 `INVALID_MESSAGE`
+	/// —— fail-closed，绝不静默忽略成“全量”。
+	#[test]
+	fn cb_list_history_applies_filters_and_rejects_invalid_values() {
+		let capture = EventCapture::default();
+		let (handle, _instance_id, root) = init_with_capture(&capture, "history-filters");
+		let base = cb_core::util::now_ms();
+
+		// 3 条 text，`created_ts_ms` 精确可控：base / base+1000 / base+2000。
+		let mut item_by_ts: Vec<(i64, String)> = Vec::new();
+		for (i, text) in ["filter a", "filter b", "filter c"].iter().enumerate() {
+			let ts = base + i64::try_from(i).expect("small index") * 1_000;
+			let snapshot = text_snapshot_at(text, ts);
+			let ack = envelope(cb_ingest_local_copy(handle, snapshot.as_ptr()));
+			assert_eq!(ack["ok"], serde_json::json!(true), "ingest {text}: {ack}");
+			// 摄入是异步管道：等结算事件再查询，否则可能读到空页（不能靠 sleep 赌）。
+			let event = capture.wait_for("ITEM_META_ADDED");
+			let item_id = event["payload"]["meta"]["item_id"]
+				.as_str()
+				.expect("ITEM_META_ADDED.meta.item_id")
+				.to_owned();
+			assert_eq!(
+				event["payload"]["meta"]["created_ts_ms"].as_i64(),
+				Some(ts),
+				"前提：created_ts_ms 必须等于快照的 ts_ms"
+			);
+			item_by_ts.push((ts, item_id));
+		}
+
+		// 1. 不过滤：三条全在，且返回结构不变（F2 的硬约束）。
+		let unfiltered = list_history(handle, serde_json::json!({ "limit": 10 }));
+		assert_eq!(unfiltered["ok"], serde_json::json!(true), "{unfiltered}");
+		assert_eq!(item_ids(&unfiltered).len(), 3);
+		for key in ["items", "deleted", "next_seq", "prev_seq", "has_more"] {
+			assert!(
+				unfiltered["data"].get(key).is_some(),
+				"data 缺字段 `{key}`：{unfiltered}"
+			);
+		}
+
+		// 2. kind 过滤：text 命中全部；image / file_list 命中空集（不是忽略条件）。
+		for (kind, expected) in [("text", 3), ("image", 0), ("file_list", 0)] {
+			let page = list_history(handle, serde_json::json!({ "kind": kind, "limit": 10 }));
+			assert_eq!(page["ok"], serde_json::json!(true), "kind={kind}: {page}");
+			assert_eq!(
+				item_ids(&page).len(),
+				expected,
+				"kind={kind} 的过滤结果不符合预期: {page}"
+			);
+		}
+
+		// 3. device_id 过滤：本机摄入的 owner 就是 cfg.device_id。
+		let own = list_history(
+			handle,
+			serde_json::json!({ "device_id": "dev-ffi", "limit": 10 }),
+		);
+		assert_eq!(item_ids(&own).len(), 3, "{own}");
+		let unknown = list_history(
+			handle,
+			serde_json::json!({ "device_id": "dev-unknown", "limit": 10 }),
+		);
+		assert!(item_ids(&unknown).is_empty(), "{unknown}");
+
+		// 4. 时间范围是**闭区间**：等于 from_ms / 等于 to_ms 都命中。
+		let first_ts = item_by_ts[0].0;
+		let second_ts = item_by_ts[1].0;
+		let point = list_history(
+			handle,
+			serde_json::json!({ "from_ms": second_ts, "to_ms": second_ts, "limit": 10 }),
+		);
+		assert_eq!(
+			item_ids(&point),
+			vec![item_by_ts[1].1.clone()],
+			"from_ms == to_ms 是单点闭区间: {point}"
+		);
+		let edge = list_history(
+			handle,
+			serde_json::json!({ "from_ms": first_ts, "to_ms": second_ts, "limit": 10 }),
+		);
+		assert_eq!(
+			item_ids(&edge),
+			vec![item_by_ts[1].1.clone(), item_by_ts[0].1.clone()],
+			"两端点都必须命中（倒序）: {edge}"
+		);
+		let empty = list_history(
+			handle,
+			serde_json::json!({ "from_ms": first_ts + 1, "to_ms": second_ts - 1, "limit": 10 }),
+		);
+		assert!(item_ids(&empty).is_empty(), "区间内没有行 → 空页: {empty}");
+		assert_eq!(empty["data"]["has_more"], serde_json::json!(false));
+
+		// 5. 过滤 + 分页：limit=2 时 has_more 只由匹配行决定，翻页不重不漏。
+		let page1 = list_history(handle, serde_json::json!({ "kind": "text", "limit": 2 }));
+		assert_eq!(item_ids(&page1).len(), 2, "{page1}");
+		assert_eq!(
+			page1["data"]["has_more"],
+			serde_json::json!(true),
+			"{page1}"
+		);
+		let prev_seq = page1["data"]["prev_seq"]
+			.as_i64()
+			.expect("has_more=true 时必须给 prev_seq");
+		let page2 = list_history(
+			handle,
+			serde_json::json!({ "kind": "text", "limit": 2, "before_seq": prev_seq }),
+		);
+		assert_eq!(item_ids(&page2).len(), 1, "{page2}");
+		assert_eq!(
+			page2["data"]["has_more"],
+			serde_json::json!(false),
+			"{page2}"
+		);
+		assert!(
+			page2["data"]["prev_seq"].is_null(),
+			"到最旧后 prev_seq 必须是 null: {page2}"
+		);
+
+		// 6. 非法取值 → INVALID_MESSAGE（fail-closed，与 cb_list_peers 一致）。
+		for (query, why) in [
+			(serde_json::json!({ "kind": "file" }), "未知 kind"),
+			(serde_json::json!({ "kind": "" }), "空 kind"),
+			(serde_json::json!({ "device_id": "" }), "空 device_id"),
+			(
+				serde_json::json!({ "from_ms": 200, "to_ms": 100 }),
+				"from_ms > to_ms",
+			),
+		] {
+			let rejected = list_history(handle, query);
+			assert_eq!(
+				rejected["ok"],
+				serde_json::json!(false),
+				"{why} 必须被拒绝: {rejected}"
+			);
+			assert_eq!(
+				rejected["error"]["code"],
+				serde_json::json!("INVALID_MESSAGE"),
+				"{why}: {rejected}"
+			);
+		}
+
+		assert_eq!(envelope(cb_shutdown(handle))["ok"], serde_json::json!(true));
+		let _ = std::fs::remove_dir_all(&root);
+	}
+
 	/// B1（安全开关 fail-closed）：未知的 `app_config.global_policy` 必须被拒绝，
 	/// 不能静默回落 `AllowAll`（一个笔误就能把“已禁用分享”翻成“全放行”）。
 	#[test]
@@ -1362,6 +1616,168 @@ mod tests {
 			.parse()
 			.expect("data.handle parses as u64");
 		assert_eq!(envelope(cb_shutdown(handle))["ok"], serde_json::json!(true));
+
+		let _ = std::fs::remove_dir_all(&root);
+	}
+
+	/// F3（端到端）：`cb_export_backup` → `cb_restore_backup` → `cb_init`，
+	/// 历史条数必须一致；恢复入口**不注册句柄**（返回值里没有 `handle`）。
+	#[test]
+	fn cb_restore_backup_round_trips_an_exported_backup() {
+		let capture = EventCapture::default();
+		let (handle, _instance_id, root) = init_with_capture(&capture, "restore-backup");
+
+		// 导出的是**同步快照**：先把那条数据等到落库，否则备份里没有它。
+		let snapshot = text_snapshot("restore me", "default");
+		let ack = envelope(cb_ingest_local_copy(handle, snapshot.as_ptr()));
+		assert_eq!(ack["ok"], serde_json::json!(true), "ingest: {ack}");
+		capture.wait_for("ITEM_META_ADDED");
+
+		let backup_dir = root.join("backup-for-restore");
+		let req = cstr(
+			&serde_json::json!({
+				"dest_dir": backup_dir.display().to_string(),
+				"include_content": true,
+			})
+			.to_string(),
+		);
+		let exported = envelope(cb_export_backup(handle, req.as_ptr()));
+		assert_eq!(
+			exported["ok"],
+			serde_json::json!(true),
+			"export: {exported}"
+		);
+		assert_eq!(envelope(cb_shutdown(handle))["ok"], serde_json::json!(true));
+
+		let target_data = root.join("restored-data");
+		let target_cache = root.join("restored-cache");
+		let restore_cfg = cstr(
+			&serde_json::json!({
+				"backup_dir": backup_dir.display().to_string(),
+				"data_dir": target_data.display().to_string(),
+				"cache_dir": target_cache.display().to_string(),
+			})
+			.to_string(),
+		);
+		let restored = envelope(cb_restore_backup(restore_cfg.as_ptr()));
+		assert_eq!(
+			restored["ok"],
+			serde_json::json!(true),
+			"restore: {restored}"
+		);
+		assert_eq!(
+			restored["data"]["replaced_existing"],
+			serde_json::json!(false),
+			"空目标不得报告替换: {restored}"
+		);
+		assert!(
+			restored["data"]["core_db_bytes"].as_u64().unwrap_or(0) > 0,
+			"core_db_bytes 必须如实报告: {restored}"
+		);
+		assert!(
+			restored["data"].get("handle").is_none(),
+			"恢复是静态入口：不得注册句柄（{restored}）"
+		);
+
+		// 恢复后的目录必须能真的 cb_init 起来，且历史里就是那一条。
+		let init_cfg = cfg_json(&target_data, &target_cache);
+		let user = &capture as *const EventCapture as *mut c_void;
+		let reinit = envelope(cb_init(init_cfg.as_ptr(), capture_event, user));
+		assert_eq!(reinit["ok"], serde_json::json!(true), "re-init: {reinit}");
+		let restored_handle: cb_handle = reinit["data"]["handle"]
+			.as_str()
+			.expect("data.handle must be a decimal string")
+			.parse()
+			.expect("data.handle must parse as u64");
+		let empty = cstr("{}");
+		let page = envelope(cb_list_history(restored_handle, empty.as_ptr()));
+		assert_eq!(page["ok"], serde_json::json!(true), "history: {page}");
+		assert_eq!(
+			page["data"]["items"].as_array().map(Vec::len),
+			Some(1),
+			"恢复后的历史条数必须与备份一致: {page}"
+		);
+		assert_eq!(
+			envelope(cb_shutdown(restored_handle))["ok"],
+			serde_json::json!(true)
+		);
+
+		let _ = std::fs::remove_dir_all(&root);
+	}
+
+	/// F3：恢复入口的错误码投影（§4.8.6 A）。`CORE_BUSY` 的**真实锁**场景在
+	/// `cb_core` 侧（`api/tests/export_backup.rs`）验证，这里锁住线格式与
+	/// “参数/备份问题的失败原因必须是 `INVALID_MESSAGE`”。
+	#[test]
+	fn cb_restore_backup_maps_rejections_to_invalid_message() {
+		let root = temp_root("restore-reject");
+		let data_dir = root.join("data");
+		let cache_dir = root.join("cache");
+
+		// NULL：参数错误（不是 panic）。
+		let v = envelope(cb_restore_backup(std::ptr::null()));
+		assert_eq!(v["error"]["code"], serde_json::json!("INVALID_MESSAGE"));
+
+		// 缺字段 / 类型错。
+		for bad in [
+			"{}",
+			r#"{"backup_dir":"b","data_dir":"d"}"#,
+			"[]",
+			"not json",
+		] {
+			let raw = cstr(bad);
+			let v = envelope(cb_restore_backup(raw.as_ptr()));
+			assert_eq!(
+				v["error"]["code"],
+				serde_json::json!("INVALID_MESSAGE"),
+				"cfg {bad} 必须是 INVALID_MESSAGE: {v}"
+			);
+		}
+
+		// 路径白名单：穿越 / 根路径 / 备份目录 == 目标。
+		for bad in [
+			serde_json::json!({"backup_dir":"../escape","data_dir":"d","cache_dir":"c"}),
+			serde_json::json!({"backup_dir":"/","data_dir":"d","cache_dir":"c"}),
+			serde_json::json!({"backup_dir":"same","data_dir":"same","cache_dir":"c"}),
+		] {
+			let raw = cstr(&bad.to_string());
+			let v = envelope(cb_restore_backup(raw.as_ptr()));
+			assert_eq!(
+				v["error"]["code"],
+				serde_json::json!("INVALID_MESSAGE"),
+				"cfg {bad} 必须是 INVALID_MESSAGE: {v}"
+			);
+		}
+
+		// 空白备份目录（存在但没有 core.db/logs.db/cache）：备份不完整 → INVALID_MESSAGE，
+		// 且目标目录不能被创建出来。
+		let empty_backup = root.join("empty-backup");
+		std::fs::create_dir_all(&empty_backup).expect("create empty backup dir");
+		let raw = cstr(
+			&serde_json::json!({
+				"backup_dir": empty_backup.display().to_string(),
+				"data_dir": data_dir.display().to_string(),
+				"cache_dir": cache_dir.display().to_string(),
+			})
+			.to_string(),
+		);
+		let v = envelope(cb_restore_backup(raw.as_ptr()));
+		assert_eq!(v["error"]["code"], serde_json::json!("INVALID_MESSAGE"));
+		assert_eq!(
+			v["error"]["retryable"],
+			serde_json::json!(false),
+			"参数/备份错误不得标可重试: {v}"
+		);
+		let message = v["error"]["message"].as_str().unwrap_or_default();
+		assert!(
+			message.contains("incomplete"),
+			"message 必须说清“备份不完整”: {message}"
+		);
+		assert!(
+			!data_dir.exists(),
+			"备份不完整时不得创建目标目录: {}",
+			data_dir.display()
+		);
 
 		let _ = std::fs::remove_dir_all(&root);
 	}

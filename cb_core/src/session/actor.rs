@@ -13,8 +13,8 @@ use crate::session::transfer::TransferRegistry;
 
 pub(crate) use super::handshake::{
 	ctrl_is_pre_auth_allowed, ctrl_msg_kind, ensure_handshake_step, finish_client_auth_ok,
-	handshake_timeout_from_env, pre_auth_deadline_decision, tofu_check_and_pin, PeerIdentity,
-	PreAuthDeadline,
+	handshake_timeout_from_env, pre_auth_deadline_decision, sanitize_hello_device_name,
+	tofu_check_and_pin, PeerIdentity, PreAuthDeadline,
 };
 pub(crate) use super::meta::{item_delete_owner_allowed, ItemDeleteDecision};
 pub(crate) use super::transfer::{
@@ -210,6 +210,9 @@ pub struct SessionActor {
 	pub(crate) local_data_ports: Vec<u16>,
 	/// C1：对端通告的数据端口（与 `SessionHandle::peer_data_ports` 共享）。
 	pub(crate) peer_data_ports: Arc<Mutex<Vec<u16>>>,
+	/// F4：对端 `Hello`/`HelloAck` 通告的展示名（已过白名单；与
+	/// `SessionHandle::peer_device_name` 共享，`PEER_ONLINE.name` 从这里读）。
+	pub(crate) peer_name: Arc<Mutex<Option<String>>>,
 	/// C1：本连接活跃传输数（与 `SessionHandle::load` 共享）。
 	pub(crate) load: Arc<TransferLoad>,
 	/// §4.4.10：传输生命周期注册表 —— `finish_transfer` 是传输结束的唯一收口。
@@ -290,6 +293,7 @@ impl SessionActor {
 		let state_ref = Arc::new(Mutex::new(SessionState::TransportReady));
 		let peer_id_ref = Arc::new(Mutex::new(None));
 		let peer_data_ports_ref = Arc::new(Mutex::new(Vec::new()));
+		let peer_name_ref = Arc::new(Mutex::new(None));
 		let load_ref = Arc::new(TransferLoad::default());
 		let remote_addr = conn.remote_address();
 
@@ -306,6 +310,7 @@ impl SessionActor {
 			kind,
 			remote_addr: Some(remote_addr),
 			peer_data_ports: peer_data_ports_ref.clone(),
+			peer_name: peer_name_ref.clone(),
 			load: load_ref.clone(),
 		};
 
@@ -368,6 +373,7 @@ impl SessionActor {
 				kind,
 				local_data_ports,
 				peer_data_ports_ref,
+				peer_name_ref,
 				load_ref,
 				tasks_for_actor,
 			)
@@ -445,6 +451,8 @@ impl SessionActor {
 			)),
 		);
 	}
+
+	// F4：展示名读写见 `handshake/hello.rs`（本文件到 §4.3.4 的 600 行预算）。
 
 	/// 发送一条控制消息。
 	///

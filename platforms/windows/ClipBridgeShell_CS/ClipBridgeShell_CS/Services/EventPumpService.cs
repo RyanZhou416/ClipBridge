@@ -295,6 +295,20 @@ public class EventPumpService
                     $"[EventPump] PEER_REQUIRES_ATTENTION {attention.Payload.DeviceId}: {attention.Payload.Reason}");
                 break;
 
+            case NetRecoveringEvent recovering:
+                // F1：网络平面正在重建（逐次可见）。本地投影无需改动：
+                // 用户可见提示由 NetworkNotificationService 订阅同一事件后发出。
+                System.Diagnostics.Debug.WriteLine(
+                    $"[EventPump] NET_RECOVERING attempt={recovering.Payload.Attempt}: {recovering.Payload.Reason}");
+                break;
+
+            case NetUnrecoverableEvent unrecoverable:
+                // F1：已放弃自动重建（Core 保持 Degraded）。同样只记录；
+                // 系统通知/应用内 Toast 由 NetworkNotificationService 负责。
+                System.Diagnostics.Debug.WriteLine(
+                    $"[EventPump] NET_UNRECOVERABLE attempts={unrecoverable.Payload.Attempts}: {unrecoverable.Payload.Reason}");
+                break;
+
             case ContentCachedEvent cached:
                 OnContentCached(cached.Payload);
                 break;

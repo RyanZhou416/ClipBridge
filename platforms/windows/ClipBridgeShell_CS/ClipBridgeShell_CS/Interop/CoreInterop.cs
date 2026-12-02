@@ -276,6 +276,13 @@ internal static class CoreInterop
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
     internal static extern IntPtr cb_export_backup(ulong h, [MarshalAs(UnmanagedType.LPUTF8Str)] string request_json);
 
+    // CB_API const char* cb_restore_backup(const char* cfg_json);
+    // **pre-init 入口：没有 cb_handle**（与 cb_init 同级）。必须在 Core 未运行时调用
+    // （cb_shutdown 之后 / cb_init 之前）：它会把 data_dir 整个 rename 替换掉。
+    // cfg_json: {"backup_dir":"...","data_dir":"...","cache_dir":"...","overwrite":true}
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern IntPtr cb_restore_backup([MarshalAs(UnmanagedType.LPUTF8Str)] string cfg_json);
+
     // 释放非 string 类型的指针 (如 logs 返回的 json 数组可能需要通用 free)
     // 如果头文件中 cb_free_string 是通用的 free，则使用 cb_free_string 即可。
     // 鉴于原 Native.cs 使用了 cb_free，这里保留一个别名以兼容 Log 模块。
@@ -477,6 +484,52 @@ public sealed class BackupInfo
 
     [JsonPropertyName("history")]
     public long History
+    {
+        get; set;
+    }
+
+    [JsonPropertyName("created_at_ms")]
+    public long CreatedAtMs
+    {
+        get; set;
+    }
+}
+
+/// <summary>
+/// <c>cb_restore_backup</c> 成功时的 data 负载（对应 Rust 的 <c>RestoreInfo</c>）。
+///
+/// 字段名与 Core 的 JSON 逐字一致；恢复是**覆盖式原子替换**，因此
+/// <see cref="ReplacedExisting"/> 表示"目标原来已有数据、这次被换掉了"。
+/// </summary>
+public sealed class RestoreBackupInfo
+{
+    [JsonPropertyName("data_dir")]
+    public string DataDir { get; set; } = string.Empty;
+
+    [JsonPropertyName("cache_dir")]
+    public string CacheDir { get; set; } = string.Empty;
+
+    [JsonPropertyName("core_db_bytes")]
+    public long CoreDbBytes
+    {
+        get; set;
+    }
+
+    [JsonPropertyName("logs_db_bytes")]
+    public long LogsDbBytes
+    {
+        get; set;
+    }
+
+    /// <summary>实际合并进 cache_dir 的 CAS 字节数（元数据-only 备份为 0）。</summary>
+    [JsonPropertyName("content_bytes")]
+    public long ContentBytes
+    {
+        get; set;
+    }
+
+    [JsonPropertyName("replaced_existing")]
+    public bool ReplacedExisting
     {
         get; set;
     }

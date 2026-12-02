@@ -2081,5 +2081,8 @@ public class LogsViewModelTests
 
         public Task<BackupInfo> ExportBackupAsync(string destDir, bool includeContent)
             => Task.FromResult(new BackupInfo());
+
+        public Task<RestoreBackupInfo> RestoreBackupAsync(string backupDir, CancellationToken ct = default)
+            => Task.FromResult(new RestoreBackupInfo());
     }
 }

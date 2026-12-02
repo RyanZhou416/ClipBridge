@@ -10,13 +10,13 @@
        （先比字节数，再比 SHA256，最后逐行定位第一个差异行——只报“不一致”不足以定位）。
     2. 头文件声明的函数集 == crates/cb_core_ffi/src/exports.rs 的导出集
        （头文件是导出表的投影，不是第二份定义）。
-    3. 符号数 == §4.8.7 规定的 33（4 生命周期 + 10 命令 + 7 查询 + 9 日志 + 3 维护）。
+    3. 符号数 == §4.8.7 规定的 34（4 生命周期 + 10 命令 + 7 查询 + 9 日志 + 4 维护）。
 
     只读仓库文件，不编译、不执行被检查的代码、不下载任何工具。
 
     大小写陷阱（t9/t44，踩过一次）：PowerShell 的 `Select-String` / `-match` **默认忽略
     大小写**，于是 `#define CB_HANDLE_INVALID ((cb_handle)0)` 里的 `cb_handle` 会被当成
-    函数声明（`CB_` vs `cb_`），把 33 个符号数成 34 个。本脚本因此一律用 .NET 正则
+    函数声明（`CB_` vs `cb_`），把 34 个符号数成 35 个。本脚本因此一律用 .NET 正则
     （`[regex]::Match` / `[regex]::Matches`，**默认大小写敏感**），不用 `Select-String`
     的文字匹配；`scripts/verify-ffi-surface.ps1` 的 `Select-String` 调用则显式带
     `-CaseSensitive`。新增脚本请照此办理。
@@ -25,7 +25,7 @@
     仓库根目录。默认由脚本位置推导。
 
 .PARAMETER ExpectedSymbols
-    期望的导出符号数，默认 33（§4.8.7）。
+    期望的导出符号数，默认 34（§4.8.7）。
 
 .EXAMPLE
     pwsh -NoProfile -File scripts/verify-headers.ps1
@@ -33,7 +33,7 @@
 [CmdletBinding()]
 param(
     [string]$RepoRoot = (Split-Path -Parent $PSScriptRoot),
-    [int]$ExpectedSymbols = 33
+    [int]$ExpectedSymbols = 34
 )
 
 Set-StrictMode -Version Latest

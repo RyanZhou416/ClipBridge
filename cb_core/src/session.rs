@@ -201,6 +201,11 @@ pub struct SessionHandle {
 	pub remote_addr: Option<SocketAddr>,
 	/// 对端在 Hello/HelloAck 中通告的数据端口（按对方给出的顺序）。
 	pub peer_data_ports: Arc<Mutex<Vec<u16>>>,
+	/// F4（体验债）：对端在 Hello/HelloAck 中通告的**展示名**（已过白名单）。
+	///
+	/// 纯展示字段：`NetManager::get_peers_info` 的 `device_name` 与
+	/// `PEER_ONLINE.name` 都从这里读；`None` = 对端没给或给的名字非法。
+	pub peer_name: Arc<Mutex<Option<String>>>,
 	/// 本连接当前活跃传输数（见 [`TransferLoad`]）。
 	pub load: Arc<TransferLoad>,
 }
@@ -226,6 +231,11 @@ impl SessionHandle {
 	/// 对端通告的数据端口快照。
 	pub fn peer_data_ports(&self) -> Vec<u16> {
 		self.peer_data_ports.lock().unwrap().clone()
+	}
+
+	/// F4：对端通告的展示名（已过白名单；`None` = 未知）。
+	pub fn peer_device_name(&self) -> Option<String> {
+		self.peer_name.lock().unwrap().clone()
 	}
 
 	/// 映射内部状态到外部 API 状态
@@ -299,6 +309,7 @@ impl SessionHandle {
 			kind: SessionKind::Data,
 			remote_addr: None,
 			peer_data_ports: Arc::new(Mutex::new(Vec::new())),
+			peer_name: Arc::new(Mutex::new(None)),
 			load: Arc::new(TransferLoad::default()),
 		}
 	}
