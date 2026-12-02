@@ -23,7 +23,7 @@
 ### 已被取代的旧口径（保留于 git 历史，不再作为依据）
 
 - `### 4.8.0 2026-04-25 冻结基线`：handle 以“指针地址整数”交付，已被 4.8.4 的**世代句柄**取代。
-- 原 4.4 的 `CoreSupervisor / CommandQueue(1024) / EventQueue(4096) / 6 步 shutdown`：**从未实现**（`cb_core/src/runtime.rs` 至今是 1 字节空文件），已被 4.4 的“四类执行体 + 六阶段关闭”取代。
+- 原 4.4 的 `CoreSupervisor / CommandQueue(1024) / EventQueue(4096) / 6 步 shutdown`：**从未实现**（当时的占位文件 `runtime.rs` 已随拆分被 `runtime/` 目录取代，该文件今已不存在），已被 4.4 的“四类执行体 + 六阶段关闭”取代。
 - 原 4.3.1 目录树中不存在的 `transfer/`、`cache/` 模块：并入 `session/transfer/` 与 `runtime/`，见 4.3.1。
 
 ### 引用约定
@@ -115,7 +115,7 @@
 - hard_image_bytes：256 MB
 - hard_file_total_bytes：2 GB
 
-超过硬上限：必须返回 `ITEM_TOO_LARGE`（或等价错误），不得继续传输/落盘。
+超过硬上限：必须返回 `CONTENT_TOO_LARGE`（`ErrorCode` 的规范码，不得另造名字），不得继续传输/落盘。
 
 
 ---
@@ -199,22 +199,27 @@ repo-root/
 cb_core/src/
 ├── lib.rs  prelude.rs
 ├── api/            # L3 唯一稳定出口（薄 facade，只做校验+投递，无业务逻辑）
-│   ├── mod.rs config.rs error.rs commands.rs queries.rs events.rs sink.rs
-├── runtime/        # L3 执行体所有权与生命周期（原 runtime.rs 是 1 字节空文件）
+│   ├── mod.rs error.rs commands.rs queries.rs events.rs sink.rs init.rs ingest.rs
+│   ├── core/{inner,lifecycle,maintenance,durability,backup,config,diagnostics}.rs
+│   └── ingest/{gc,phases}.rs
+├── runtime/        # L3 执行体所有权与生命周期（原 runtime.rs 占位空文件已被本目录取代）
 │   ├── mod.rs(CoreRuntime) lifecycle.rs shutdown.rs budget.rs health.rs
 ├── planes/         # L2 四个执行体宿主（各自持有唯一资源）
 │   ├── net/  store/  event/  log/        # 每个目录: mod.rs cmd.rs host.rs
 ├── session/        # L2 会话业务
-│   ├── mod.rs supervisor.rs dial_policy.rs admit.rs actor.rs handshake.rs meta.rs
-│   ├── auth/{opaque,identity,tofu}.rs
-│   └── transfer/{mod,state,plan,recv,send,registry}.rs
+│   ├── mod.rs actor.rs run_loop.rs control.rs handshake.rs meta.rs admit.rs events.rs
+│   ├── dial_policy/ supervisor/          # 拨号策略与双会话防线
+│   ├── handshake/{opaque,hello,tofu}.rs  # 认证/Hello/TOFU（原 auth/ 已并入）
+│   └── transfer/{mod,state,plan,recv,send,registry,effects}.rs
 ├── store/          # L1 SQLite（唯一持有写连接）
 │   ├── mod.rs schema.rs items.rs history.rs cache.rs peers.rs reader.rs wal.rs gc.rs
+│   └── schema/changes.rs   # v6 变更日志 DDL 唯一出处（见 4.11.7 A）
 ├── content/        # L1 CAS 能力（被调用，不是执行体；并发由信号量+键序列化控制）
 │   ├── mod.rs blob.rs fsync.rs sweep.rs safety.rs
 ├── logs/           # L1 诊断日志库
 ├── proto/          # L0 线格式 + limits.rs（线上常量唯一出处）
 ├── transport/      # L2 QUIC/rustls 适配（只给字节流，不做安全结论）
+│   └── engine.rs tls.rs tuning.rs cert/{mod,tests}.rs
 ├── discovery/  policy/  clipboard/     # L1/L0 能力
 ├── model/          # L0 DTO + hash.rs(Sha256Hex newtype)
 ├── util/           # L0 叶子能力：hash.rs path.rs time.rs id.rs size.rs
@@ -222,7 +227,7 @@ cb_core/src/
 
 ```
 
-`【现状】` 与目标的差异（落地清单，执行细节不在此重复）：`api.rs`(3.4k 行)/`store.rs`(4.3k)/`session/actor.rs`(7.9k)/`cas.rs`(1.8k)/`logs.rs`(1.8k)/`net.rs`(1.7k) 是单文件巨型模块，目标态按上表拆分；**契约先在 4.4/4.5/4.11 定死，再搬代码**。
+`【现状】` 上表**已全部落地**：原来的单文件巨型模块（`api.rs` 3.4k / `store.rs` 4.3k / `session/actor.rs` 7.9k / `cas.rs` 1.8k / `logs.rs` 1.8k / `net.rs` 1.7k）已按此表拆成目录，`cb_core/src` 内**无 >600 行的文件**，并新增 `api/ingest/phases.rs`、`store/schema/changes.rs`、`transport/cert/`、`session/handshake/` 等拆分产物。落地过程与门禁见 §4.11；后续新增文件受 §4.11.7 E 的能力白名单与 G9 行数预算约束。
 
 ### 4.3.2 分层与依赖规则（必须遵守）`【目标态】`
 
@@ -526,7 +531,7 @@ Core 对外只有三类入口，**语义边界必须严格遵守**（这是 4.4 
 
 | 类 | 语义 | 归属 | 例子 |
 |---|---|---|---|
-| **命令 Command** | 校验参数 → 投递 → **立即返回** `{accepted}` 或错误码；业务结果**一律走事件** | 异步 | `cb_ingest_local_copy`、`cb_ensure_content_cached`、`cb_cancel_transfer`、`cb_set_peer_policy`、`cb_delete_item_*` |
+| **命令 Command** | 校验参数 → 投递 → **立即返回** `{request_id}` 或错误码；业务结果**一律走事件** | 异步 | `cb_ingest_local_copy`、`cb_ensure_content_cached`、`cb_cancel_transfer`、`cb_set_peer_policy`、`cb_delete_item_*` |
 | **查询 Query** | 允许阻塞**调用方线程**，但必须有上限（`QUERY_DEADLINE`，默认 2s，超时返回 `QUERY_TIMEOUT`） | 有界同步 | `cb_list_history`、`cb_get_item_meta`、`cb_list_peers`、`cb_get_status`、`cb_query_*_stats` |
 | **纯本地 Local** | 常数时间，不触达任何执行体 | 同步 | `cb_get_ffi_version`、`cb_free_string` |
 
@@ -650,7 +655,7 @@ C ABI 只做“薄镜像”：
 
 | 字段 | 规则 |
 |---|---|
-| `instance_id` | 每次 `cb_init` 生成。**变化即代表 Core 重建（账号切换/重启），外壳必须清空全部 store 并全量对齐** |
+| `instance_id` | 每个 Core 实例唯一：由 Core 在初始化时生成（事件 sink 持有），`cb_init` / `cb_get_status` 只**转发同一个值**，事件信封与之**同源**。**变化即代表 Core 重建（账号切换/重启），外壳必须清空全部 store 并全量对齐** |
 | `seq` | 该 instance 内**单调递增**，外壳据此检测缺口 / 做增量拉取 |
 | `type` | 来自 `CoreEvent` 枚举（Rust 侧 `#[serde(tag = "type")]`，禁止手写字符串） |
 | `payload` | 枚举变体载荷，禁止“三种形状兼容” |
@@ -777,7 +782,7 @@ C ABI 只做“薄镜像”：
   * 分隔符允许为 `/` 或 `\`（Core 会归一化）；不允许控制字符
   * `sha256` 在 v1 可选（可后算）；但若壳已能拿到哈希则建议填写（利于去重与校验）
 * v1 限制（默认值见 4.2.3）：
-  * `share_mode=default`：遵循软限制；若超限 Core 返回 `ITEM_TOO_LARGE`（建议在错误 context 里带上 soft_limit_bytes/actual_bytes），外壳弹窗决定是否重试
+  * `share_mode=default`：遵循软限制；若超限 Core 返回 `ITEM_TOO_LARGE` 语义的拒绝（规范码为 `CONTENT_TOO_LARGE`，建议在错误 context 里带上 soft_limit_bytes/actual_bytes），外壳弹窗决定是否重试
   * `share_mode=local_only`：只写本机历史，不广播元数据
   * `share_mode=force`：无视软限制继续同步，但仍必须遵守硬上限；且 text 超限时不做自动预取
 * role ↔ Client/Server
@@ -1044,7 +1049,7 @@ pub enum ErrorCode {
 ```
 
 规则：
-- `code` 只能来自该枚举；**禁止字符串字面量**（现状 `"ITEM_TOO_LARGE"` 在 `policy.rs` 与 `session/actor.rs` 共出现 5 次，属多处事实源）。
+- `code` 只能来自该枚举；**禁止字符串字面量**。现状：envelope 的 `error.code` 已全部经 `ErrorCode` 映射（`FfiCode::from_core_code` 收敛），**该偏差已销账**。仍可见的两处 `"ITEM_TOO_LARGE"` 字面量在 `session/transfer/recv/{admit,begin}.rs`，它们是 `emit_transfer_failed` 的**传输失败 reason**（另一套码族，不进 envelope 的 `error.code`），不受本条约束。
 - `message` 仅供人类阅读，程序逻辑只看 `code`。
 - `retryable` / `affects_session` 由 4.7.2 的表格决定，不允许随手填。
 - 枚举需可被代码生成导出到外壳侧强类型（C# enum / Swift enum），使外壳的 `switch` 能被编译器查穷尽。
@@ -1207,7 +1212,7 @@ v1 至少需要管理 3 类版本：
 - `CB_FFI_ABI_MAJOR` / `CB_FFI_ABI_MINOR`：ABI 版本；major 不同即不兼容（`cb_init` 失败并返回 `PROTOCOL_MISMATCH`），minor 不同向后兼容。
 - `cb_get_ffi_version()`：诊断用。
 - **新增 `instance_id`**：`cb_init` 成功后返回 `{"ok":true,"data":{"instance_id":"uuid","event_seq":0,"handle":"..."}}`。
-  - `instance_id` 标识“这一次 Core 实例”，每次 `cb_init` 都不同；
+  - `instance_id` 标识“这一次 Core 实例”：由 Core 初始化时的 `EventSink` 生成，`cb_init` 只转发该值——**FFI 不得另造第二个 id**，否则外壳会把每条事件都判成“Core 重建”并丢弃（§4.11.9 A 记的就是这个缺陷）；
   - 外壳持久化上次的 `instance_id`；**不一致就丢弃本地投影、全量重查**。这替代当前 Windows 外壳手写的 `_coreLifecycleEpoch`，把生命周期语义从外壳搬回契约。
 - 预 v1 阶段不承诺跨版本互通：协议与 ABI 均以“同版本才握手”为前提（见 4.7.4）。
 
@@ -2341,7 +2346,7 @@ GcReport 建议包含：
 | 1 | SHA-256（内存/流式/文件） | `util/hash.rs` | A | **3** |
 | 2 | hex 编解码 | `util/hash.rs` | A | 散落 |
 | 3 | sha256 hex 校验 | `model/hash.rs::Sha256Hex`（newtype，构造即校验） | A | 1（在 cas） |
-| 4 | SHA-512 / HMAC（OPAQUE 专属） | `session/auth/opaque.rs` | A | 1（不外借） |
+| 4 | SHA-512 / HMAC（OPAQUE 专属） | `session/handshake/opaque.rs` | A | 1（不外借） |
 | 5 | 时间源 | `util/time.rs::now_ms()` | A | 基本 1 |
 | 6 | 路径安全（join/穿越/白名单） | `util/path.rs` | A | **3 处各一半** |
 | 7 | 上限/超时常量 | `proto/limits.rs` + `runtime/budget.rs` | A | 6 文件 |
@@ -2444,9 +2449,9 @@ disallowed-methods = [
 |---|---|
 | `cargo fmt --all -- --check` | EXIT 0 |
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | EXIT 0 |
-| `cargo test --workspace --locked` | **22 个测试二进制，0 失败**（**505 passed / 0 failed / 20 ignored**）；`cb_core` 371 passed / 0 failed / 12 ignored |
+| `cargo test --workspace --locked` | **22 个测试二进制，0 失败**（**583 passed / 0 failed / 23 ignored**）；`cb_core` lib 454 passed / 0 failed / 14 ignored（另 9 条 ignored 在各集成测试二进制里） |
 | `cargo test -p cb_core --test arch` | **23 断言**通过（加固轮后：G1–G11 + H5 三连） |
-| `pwsh -NoProfile -File scripts/verify-headers.ps1` | 三份头文件 9507 B / SHA256 `4A3FCB79…` 逐字一致；声明集 == 导出集 == **35 符号** |
+| `pwsh -NoProfile -File scripts/verify-headers.ps1` | 三份头文件 **12748 B / SHA256 `0545E86D…`** 逐字一致；声明集 == 导出集 == **35 符号** |
 | Windows 外壳 `dotnet build`（Core + 主应用） | 0 警告 0 错误 |
 
 #### B. 门禁自身的有效性（防止"规则写了但不生效"）
@@ -2511,7 +2516,7 @@ disallowed-methods = [
 
 - **问题**：整轮重构后，"A 复制 → B 出现"**从未被自动化验证**；所有证据是结构正确与单元正确。
 - **做法**：`cb_core/tests/two_peer_sync.rs` —— 两个 `TestCore` + `FakeTransport::connect_pair`，**控制面字节走生产编解码器** `CBFrameCodec`（不是 JSON 假帧）。覆盖：双向同步、同帧重放幂等、`PEER_OFFLINE` → 断线期 `Disconnected` → 重连重传、半帧重组。
-- `cb_core/tests/transfer_state_model.rs` + `transfer/tests/state_model.rs`：7×7 全矩阵（12 允许 / 37 拒绝）、6 线程撞车只一条生效、7^4=2401 序列 walk。
+- `cb_core/tests/transfer_state_model.rs` + `cb_core/src/session/transfer/tests/state_model.rs`：7×7 全矩阵（12 允许 / 37 拒绝）、6 线程撞车只一条生效、7^4=2401 序列 walk。
 - **已知接缝**：`Core::__test_transfer_finish` 恒按 `Planned` 登记，故 `committed` 在该钩子上不可达（§4.4.10 只允许 `Finalizing → Committed`）；成功路径由单元层满覆盖，并用 `committed_cannot_win_through_the_public_hook` 把边界钉住。**不给钩子加"跳过状态机"的捷径**。
 
 #### E. `Inner` 的耦合从"无人管"变成"门禁管"
@@ -2533,8 +2538,9 @@ disallowed-methods = [
   2. `cargo-perf` 未接入 CI（需允许网络安装）。
   3. `Inner` 仍有 `test_transfer_registry` 一个测试专用字段（不可 `cfg(test)`，因集成测试经公开钩子访问；已私有+具名方法）。
   4. `cb_list_history` 的过滤字段（`kind` / `device_id` / `from_ms` / `to_ms`）头文件已声明但 **FFI 尚未实现**（A1 之前即如此，非本轮引入）。
+  5. **网络端点死亡后不自动重建 Transport**：driver 丢失时本轮是 fail-fast + 可见降级（`EndpointLiveness` → 退出并记原因），恢复网络需重启 Core；自动重绑定/重发现/重连会话属单独特性（见 §4.11.9 D）。
 
-### 4.11.8 性能基线与两处优化（v6 实测）
+### 4.11.8 性能基线与三处优化（v6 实测）
 
 > 全部数据来自 `--release` 探针，**同一机器、同一会话、交错 A/B**。判据优先 **p50**——`mean` 会被离群值带偏（本会话见过单次 217ms）。
 
