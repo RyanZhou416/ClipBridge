@@ -61,6 +61,60 @@ extern "C" fn on_event(_json: *const c_char, _user: *mut c_void) {
 	// 测试里先不处理事件
 }
 
+/// 事件收件箱：`cb_init` 的回调把每条事件原样存进来（B1 用它核对事件信封）。
+#[derive(Default)]
+struct EventCapture(std::sync::Mutex<Vec<String>>);
+
+extern "C" fn capture_event(json: *const c_char, user: *mut c_void) {
+	if user.is_null() || json.is_null() {
+		return;
+	}
+	// SAFETY: 用例把 `&EventCapture` 作为 `user_data` 传入，并保证它活到
+	// `cb_shutdown` 之后；回调只在事件泵线程上同步调用（§4.5.2）。
+	let capture = unsafe { &*(user as *const EventCapture) };
+	if let Ok(text) = unsafe { CStr::from_ptr(json) }.to_str() {
+		capture
+			.0
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner)
+			.push(text.to_owned());
+	}
+}
+
+impl EventCapture {
+	/// 取走并清空已捕获的事件（保持顺序）。
+	fn take(&self) -> Vec<serde_json::Value> {
+		let raw = std::mem::take(
+			&mut *self
+				.0
+				.lock()
+				.unwrap_or_else(std::sync::PoisonError::into_inner),
+		);
+		raw.iter()
+			.filter_map(|text| serde_json::from_str(text).ok())
+			.collect()
+	}
+
+	/// 有界轮询：等第一条 `type == ty` 的事件（10s 上限，不靠固定 sleep 赌时序）。
+	fn wait_for(&self, ty: &str) -> serde_json::Value {
+		let deadline = Instant::now() + Duration::from_secs(10);
+		loop {
+			if let Some(event) = self
+				.take()
+				.into_iter()
+				.find(|event| event["type"] == serde_json::json!(ty))
+			{
+				return event;
+			}
+			assert!(
+				Instant::now() < deadline,
+				"event {ty} did not arrive within 10s"
+			);
+			sleep(Duration::from_millis(10));
+		}
+	}
+}
+
 /// 取走并释放一条 `cb_*` 返回的字符串。
 unsafe fn take_json(p: *const c_char) -> String {
 	assert!(!p.is_null(), "cb_* returned a NULL pointer");
@@ -388,6 +442,72 @@ fn ffi_get_status_reports_instance_id_and_event_seq() {
 	assert!(v["data"]["device_id"].as_str().is_some());
 
 	shutdown_handle(h);
+	cleanup_dir(&root);
+}
+
+/// §4.8.1（B1 P0 回归）：**事件信封的 `instance_id` 必须等于 `cb_init` 的返回值**。
+///
+/// FFI 曾给同一个 Core 发两个 UUID（自造的给 `cb_init`，核心事件 sink 的进事件
+/// 信封），外壳（`EventPumpService.cs`）一比就判定“Core 重建”并清空本地投影。
+/// 这里用回调捕获一条真实事件，把 `cb_init` / `cb_get_status` / 事件信封三方对齐。
+#[test]
+fn ffi_event_envelope_instance_id_matches_init_and_status() {
+	let capture = EventCapture::default();
+	let user = &capture as *const EventCapture as *mut c_void;
+	let (cfg, root) = mk_cfg_json();
+
+	let v = envelope(cb_init(cfg.as_ptr(), capture_event, user));
+	assert!(
+		v["ok"].as_bool().unwrap_or(false),
+		"cb_init failed: {}",
+		v["error"]
+	);
+	let instance_id = v["data"]["instance_id"]
+		.as_str()
+		.expect("data.instance_id must be a string")
+		.to_owned();
+	let handle: cb_handle = v["data"]["handle"]
+		.as_str()
+		.expect("data.handle must be a decimal string")
+		.parse()
+		.expect("data.handle must parse as u64");
+	assert_ne!(handle, CB_HANDLE_INVALID, "cb_init must never return 0");
+
+	// `cb_get_status` 也必须报同一个 id（它曾经把真值覆盖成 FFI 的假值）。
+	let status = envelope(cb_get_status(handle));
+	assert_eq!(
+		status["data"]["instance_id"].as_str(),
+		Some(instance_id.as_str()),
+		"cb_get_status 不得把核心的 instance_id 覆盖成第二个值: {status}"
+	);
+
+	// 触发一条事件：本地摄入的结算事件（异步管道）。
+	let ts = now_ms();
+	let snap = CString::new(format!(
+		r#"{{
+          "type":"ClipboardSnapshot",
+          "ts_ms":{ts},
+          "kind":"text",
+          "share_mode":"default",
+          "text":{{"utf8":"instance id probe"}}
+        }}"#
+	))
+	.unwrap();
+	let ack = envelope(cb_ingest_local_copy(handle, snap.as_ptr()));
+	assert!(
+		ack["ok"].as_bool().unwrap_or(false),
+		"ingest failed: {}",
+		ack["error"]
+	);
+
+	let event = capture.wait_for("ITEM_META_ADDED");
+	assert_eq!(
+		event["instance_id"].as_str(),
+		Some(instance_id.as_str()),
+		"事件信封的 instance_id 必须与 cb_init 返回值同源（B1）: {event}"
+	);
+
+	shutdown_handle(handle);
 	cleanup_dir(&root);
 }
 

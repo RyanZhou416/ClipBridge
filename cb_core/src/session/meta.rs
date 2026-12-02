@@ -143,6 +143,48 @@ impl SessionActor {
 	pub(crate) fn emit_item_meta_rejected(&self, violation: &MetaLimitViolation) {
 		crate::session::events::emit(&self.sink, &item_meta_rejected_event(violation));
 	}
+
+	/// B8 / §4.5.1：远程 `ItemDelete` 的**磁盘删除阶段** —— 先写回 `present=0`，
+	/// 写回成功之后才删 blob。
+	///
+	/// 与本地删除（[`crate::api::Core::delete_item_local`]）共用
+	/// [`crate::api::core::maintenance::delete_cache_entry_missing_first`]：同一个
+	/// 不变量不该在两个删除入口各写一套顺序。顺序不可交换——写回失败时 blob 必须
+	/// 还在，否则留下 `present=1` 但内容已丢的行（账实相反）。
+	///
+	/// 写回失败时：blob **不删**（与 `present` 保持一致）、记一条 warn 并跳过本次
+	/// 删除（下一次删除或 GC 会重试）。绝不静默吞：否则“删了但没删干净”不可观测。
+	pub(crate) async fn apply_item_delete_blob_removal(
+		&self,
+		item_id: &str,
+		sha256_hex: &str,
+	) -> Result<()> {
+		// `remove_blob` 会遍历整个 downloads/ 树，写回是 SQLite 写：两者都放进
+		// spawn_blocking，避免占住异步 worker。
+		let store = self.store.clone();
+		let cas = self.cas.clone();
+		let sha_for_disk = sha256_hex.to_string();
+		let outcome = tokio::task::spawn_blocking(move || {
+			crate::api::core::maintenance::delete_cache_entry_missing_first(
+				&store,
+				&cas,
+				&sha_for_disk,
+			)
+		})
+		.await?;
+		if let Err(error) = outcome {
+			self.log_sink.log_warn(
+				"Session",
+				&format!(
+					"ItemDelete skipped blob removal: cache write-back failed: item_id={item_id}, sha256={sha256_hex}, error={error:#}"
+				),
+				Some(&format!(
+					"跳过删除 blob：缓存写回失败（blob 与 present 保持一致，等待下次删除/GC 重试）: 项目ID={item_id}，SHA256={sha256_hex}，错误={error:#}"
+				)),
+			);
+		}
+		Ok(())
+	}
 }
 
 /// F12：入站元数据拒绝路径的事件契约（非致命 + 只含计数）。

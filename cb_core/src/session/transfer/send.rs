@@ -102,6 +102,57 @@ pub(crate) fn sender_admission(
 	})
 }
 
+/// 一条 `ContentGet` 的处理结论（T2 / T3 的唯一判据）。
+#[derive(Debug)]
+pub(crate) enum ContentGetAdmission {
+	/// 允许开始出站传输。
+	Accept,
+	/// 同一 `transfer_id` 的 `ContentGet` 已在处理：忽略（不 spawn、不覆盖）。
+	Duplicate,
+	/// 拒绝本次出站传输：`CtrlMsg::ContentDenied` 交给调用方回给对端（非致命）。
+	///
+	/// 装箱避免 `CtrlMsg` 把枚举尺寸撑大（只有拒绝路径才构造它）。
+	Deny(Box<CtrlMsg>),
+}
+
+/// 出站 `ContentGet` 的准入判定（纯函数，T2/T3 的回归点）。
+///
+/// **顺序即优先级**：
+/// 1. 同一 id 已在 `senders` → `Duplicate`。旧实现没有这个守卫：第二个
+///    `ContentGet` 会覆盖 `senders` 里的 `SenderState`（旧任务的 abort 句柄就此
+///    丢失、再也无法取消）并再 spawn 一个读文件任务。
+/// 2. 注册表里已有同 id（另一方向的传输）→ `Deny(TRANSFER_ID_CONFLICT)`。旧实现
+///    `let _ = transfer_register(..)` 忽略失败仍然 insert：之后 `finish_transfer`
+///    只按 id 收口，会把对方正在读/收的 tmp、permit 与 `content_cache.present`
+///    一起收掉（接收侧 = 删掉对端正在写的 tmp）。
+/// 3. 出站并发已满 → `Deny(TOO_MANY_TRANSFERS)`（该判定从不修改 `senders`）。
+/// 4. 否则 `Accept`。
+///
+/// 注意第 1 条必须排在第 2 条之前：本端自己的出站在注册表里当然有槽位，
+/// 把"重复的 ContentGet"判成冲突会回一条无意义的拒绝。
+pub(crate) fn content_get_admission(
+	senders: &HashMap<String, SenderState>,
+	registry_has_id: bool,
+	transfer_id: &str,
+) -> ContentGetAdmission {
+	if senders.contains_key(transfer_id) {
+		return ContentGetAdmission::Duplicate;
+	}
+	if registry_has_id {
+		return ContentGetAdmission::Deny(Box::new(CtrlMsg::ContentDenied {
+			req_id: transfer_id.to_string(),
+			code: "TRANSFER_ID_CONFLICT".into(),
+			message: Some(format!(
+				"transfer_id {transfer_id} is already in use by a transfer in the other direction"
+			)),
+		}));
+	}
+	match sender_admission(senders, transfer_id) {
+		Some(denial) => ContentGetAdmission::Deny(Box::new(denial)),
+		None => ContentGetAdmission::Accept,
+	}
+}
+
 /// 定义发送任务的消息。
 ///
 /// B1 起发送任务自己持有数据流（读文件 → 写头 → 写字节 → FIN），不再把分块

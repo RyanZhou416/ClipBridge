@@ -62,6 +62,31 @@ impl NetManager {
 		let PeerCandidate {
 			device_id, addrs, ..
 		} = peer;
+
+		// 2a. S1（P0，拨号侧防线）：绝不向自己的 `device_id` 拨号。
+		//
+		// `handle_discovery_event` 已经用 `config.device_id >= peer.device_id` 的
+		// 字典序规则跳过自身，但那是"谁拨谁"的负载均衡/防双拨规则，不是安全边界：
+		// ① 它先把自身写进 `known_peers` 再比较；② 退避重试正是从 `known_peers` 取
+		// 候选。一旦某条路径绕开该比较，本机会与自己握手 —— 服务端收到的 Hello
+		// 会自称本机 device_id，正是 S1 那条"冒充本机 → 远程删本机条目"的攻击链。
+		// 会话侧已在 Hello 入口显式拒绝（`reject_invalid_hello_device`），这里再加
+		// 一道：不该发生的连接连拨都不拨。
+		if device_id == self.config.device_id {
+			self.log_sink.log_warn(
+				"Network",
+				&format!(
+					"Refusing to dial self: device_id equals local device id (candidate_addrs={})",
+					addrs.len()
+				),
+				Some(&format!(
+					"拒绝拨号到本机：目标设备ID与本机相同（候选地址数={}）",
+					addrs.len()
+				)),
+			);
+			return;
+		}
+
 		let valid_addrs: Vec<std::net::SocketAddr> = addrs
 			.into_iter()
 			.filter_map(|s| s.parse().ok())

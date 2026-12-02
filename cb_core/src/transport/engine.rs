@@ -6,7 +6,7 @@
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
 use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
@@ -21,6 +21,71 @@ use super::tuning::{
 	quic_endpoint_config, quic_transport_config, udp_payload_from_env, QUIC_DEFAULT_UDP_PAYLOAD,
 	QUIC_UDP_PAYLOAD_ENV,
 };
+
+/// 端点存活性：区分**主动关闭**与**端点死亡**（B4 / N1+N2 的根因状态）。
+///
+/// 为什么需要单独的状态：quinn 的 `Endpoint::accept()` 在两种情况下都返回
+/// `None` —— 端点被 `close()`（本端主动 `shutdown()`），以及端点的驱动任务消失
+/// （`driver_lost`，例如 quinn 接收循环 panic / runtime 退出）。两者的共同后果是
+/// **此后 `accept()` 会立刻永远返回 `None`**：任何“把 `None` 当成这次没连上、
+/// 再转一圈重试”的循环都会退化成 100% CPU 空转（控制面主循环）或 busy-loop
+/// （数据面 accept loop）。这里把“不可恢复”显式记下来，调用方用
+/// `is_unusable()` fail-fast 退出。
+#[derive(Default)]
+struct EndpointLiveness {
+	/// `shutdown()` 后置位（主动关闭）。
+	closed: AtomicBool,
+	/// 端点死亡后置位，**单调**：一旦置位不再清除（本轮不重建 Transport）。
+	dead: AtomicBool,
+	/// 第一个死亡原因（可读，供退出日志；`None` = 尚未死亡）。
+	dead_reason: Mutex<Option<String>>,
+}
+
+impl EndpointLiveness {
+	fn mark_closed(&self) {
+		self.closed.store(true, Ordering::Release);
+	}
+
+	fn is_shutdown(&self) -> bool {
+		self.closed.load(Ordering::Acquire)
+	}
+
+	fn is_dead(&self) -> bool {
+		self.dead.load(Ordering::Acquire)
+	}
+
+	/// 端点是否还能用于新连接：`closed || dead`。
+	fn is_unusable(&self) -> bool {
+		self.is_shutdown() || self.is_dead()
+	}
+
+	fn dead_reason(&self) -> Option<String> {
+		self.dead_reason
+			.lock()
+			.ok()
+			.and_then(|reason| reason.clone())
+	}
+
+	/// `endpoint.accept()` 的流结束（返回 `None`）时记录端点状态：
+	/// - 主动关闭 → 只留 `closed`（`is_unusable()` 已为 true，不打“端点死亡”日志）；
+	/// - 否则 = driver 丢失 → 置 `dead`，只记第一次原因，并打一行可读日志。
+	fn note_accept_stream_ended(&self, context: &str) {
+		if self.is_shutdown() {
+			return;
+		}
+		if let Ok(mut reason) = self.dead_reason.lock() {
+			if reason.is_none() {
+				*reason = Some(context.to_string());
+			}
+		}
+		if !self.dead.swap(true, Ordering::AcqRel) {
+			eprintln!(
+				"[Transport] {context}: accept() 已结束（quinn driver 丢失），端点不可恢复；\
+				 调用方必须 fail-fast 退出而不是继续空转"
+			);
+		}
+	}
+}
 
 pub struct Transport {
 	/// 控制/发现端点（端口 P，mDNS 广播的就是它）。
@@ -37,7 +102,8 @@ pub struct Transport {
 	/// 计划中的 P+1..P+K。空列表 = 只有控制连接（`K=1` 或额外端口全部绑定失败）。
 	data_ports: Vec<u16>,
 	/// `shutdown()` 后置位，让各 endpoint 的 accept loop 知道"退出不是暂时失败"。
-	closed: AtomicBool,
+	/// 端点死亡（quinn driver 丢失）记在同一个 [`EndpointLiveness`] 里（`dead`）。
+	liveness: EndpointLiveness,
 	pub local_cert_der: Vec<u8>,
 }
 
@@ -202,7 +268,7 @@ impl Transport {
 			endpoint,
 			data_endpoints,
 			data_ports,
-			closed: AtomicBool::new(false),
+			liveness: EndpointLiveness::default(),
 			local_cert_der,
 		})
 	}
@@ -220,7 +286,28 @@ impl Transport {
 	/// `shutdown()` 之后为 true；数据端点 accept loop 用它区分"暂时握手失败"
 	/// 与"端点已关闭"。
 	pub fn is_shutdown(&self) -> bool {
-		self.closed.load(Ordering::Acquire)
+		self.liveness.is_shutdown()
+	}
+
+	/// 端点是否已**死亡**（quinn driver 丢失，不可恢复；与主动 `shutdown()` 区分）。
+	///
+	/// 只用于测试与诊断：生产路径统一用 [`Transport::is_unusable`] 判定退出。
+	#[cfg(test)]
+	fn is_dead(&self) -> bool {
+		self.liveness.is_dead()
+	}
+
+	/// 端点是否还能用于新连接：`closed || dead`。
+	///
+	/// accept loop 在 `accept()` 返回 `None` 之后必须用它判定“继续等下一次连接”
+	/// 还是“fail-fast 退出”：`false` 时继续是安全的，`true` 时继续就是空转。
+	pub(crate) fn is_unusable(&self) -> bool {
+		self.liveness.is_unusable()
+	}
+
+	/// 端点死亡的可读原因（`None` = 未死亡）。
+	pub(crate) fn dead_reason(&self) -> Option<String> {
+		self.liveness.dead_reason()
 	}
 
 	pub fn local_port(&self) -> Result<u16> {
@@ -249,8 +336,19 @@ impl Transport {
 		Ok(connecting.await?)
 	}
 
+	/// 接受一条入站控制连接。
+	///
+	/// `None` 有两类来源，调用方**不能**一视同仁地“重试”：
+	/// - 单次握手失败（端点仍健康）：返回 `None` 后可以继续 accept；
+	/// - `endpoint.accept()` 返回 `None`（quinn `driver_lost` 或端点已关闭）：
+	///   此后 `accept()` 会**立刻**永远返回 `None`。这里把端点标记为死亡
+	///   （[`Transport::is_unusable`]），调用方据此 fail-fast，绝不在 `None` 上空转。
 	pub async fn accept(&self) -> Option<Connection> {
-		let incoming = self.endpoint.accept().await?;
+		let Some(incoming) = self.endpoint.accept().await else {
+			self.liveness
+				.note_accept_stream_ended("control endpoint (accept returned None)");
+			return None;
+		};
 		match incoming.await {
 			Ok(conn) => Some(conn),
 			Err(e) => {
@@ -261,9 +359,23 @@ impl Transport {
 	}
 
 	/// 在第 `slot` 个数据端点上接受入站连接（C1）。
+	///
+	/// `None` 的语义与 [`Transport::accept`] 相同：握手失败可以继续，端点死亡
+	/// （或槽位不存在，说明调用方拿到的端点列表与 accept 循环不一致）会置位
+	/// 不可用信号，让 accept loop 退出而不是 busy-loop。
 	pub async fn accept_data(&self, slot: usize) -> Option<Connection> {
-		let endpoint = self.data_endpoints.get(slot)?;
-		let incoming = endpoint.accept().await?;
+		let Some(endpoint) = self.data_endpoints.get(slot) else {
+			// 该"端点"永远不会产生连接：标记不可用，避免调用方在 None 上死循环。
+			self.liveness
+				.note_accept_stream_ended(&format!("data endpoint slot {slot} does not exist"));
+			return None;
+		};
+		let Some(incoming) = endpoint.accept().await else {
+			self.liveness.note_accept_stream_ended(&format!(
+				"data endpoint slot {slot} (accept returned None)"
+			));
+			return None;
+		};
 		match incoming.await {
 			Ok(conn) => Some(conn),
 			Err(e) => {
@@ -279,10 +391,126 @@ impl Transport {
 	}
 
 	pub fn shutdown(&self) {
-		self.closed.store(true, Ordering::Release);
+		self.liveness.mark_closed();
 		self.endpoint.close(0u32.into(), b"shutdown");
 		for endpoint in &self.data_endpoints {
 			endpoint.close(0u32.into(), b"shutdown");
 		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::{EndpointLiveness, Transport};
+	use std::time::Duration;
+
+	// ------------------------------------------------------------------
+	// 端点存活状态机（N1/N2 的判定核心；纯原子，无 socket，稳定可复现）
+	// ------------------------------------------------------------------
+
+	#[test]
+	fn fresh_endpoint_is_usable_until_closed_or_dead() {
+		let liveness = EndpointLiveness::default();
+		assert!(!liveness.is_shutdown());
+		assert!(!liveness.is_dead());
+		assert!(!liveness.is_unusable());
+		assert_eq!(liveness.dead_reason(), None);
+	}
+
+	/// N1/N2 根因：`accept()` 返回 `None`（driver 丢失）必须是**不可用**信号。
+	/// 旧实现把它压成普通 `None`，调用方于是立刻再 accept、再立刻拿到 `None`
+	/// → 控制面 100% CPU 空转 / 数据面 busy-loop。
+	#[test]
+	fn accept_stream_end_marks_endpoint_dead_and_unusable() {
+		let liveness = EndpointLiveness::default();
+		liveness.note_accept_stream_ended("control endpoint");
+		assert!(liveness.is_dead(), "accept()==None 必须置死亡位");
+		assert!(!liveness.is_shutdown(), "driver 丢失不是主动关闭");
+		assert!(
+			liveness.is_unusable(),
+			"死亡端点不能再用于新连接：调用方必须据此 fail-fast"
+		);
+		assert_eq!(liveness.dead_reason().as_deref(), Some("control endpoint"));
+
+		// 单调 + 只记第一次原因：退出日志给出**第一现场**。
+		liveness.note_accept_stream_ended("data endpoint slot 3");
+		assert_eq!(liveness.dead_reason().as_deref(), Some("control endpoint"));
+	}
+
+	/// 主动关闭不算“driver 丢失”：退出原因必须是 shutdown 而不是死亡。
+	#[test]
+	fn shutdown_is_not_reported_as_driver_death() {
+		let liveness = EndpointLiveness::default();
+		liveness.mark_closed();
+		liveness.note_accept_stream_ended("control endpoint");
+		assert!(liveness.is_shutdown());
+		assert!(!liveness.is_dead(), "关闭后 accept 返回 None 不得记成死亡");
+		assert!(liveness.is_unusable());
+		assert_eq!(liveness.dead_reason(), None);
+	}
+
+	// ------------------------------------------------------------------
+	// 真实 quinn 端点：验收 `accept()==None` 这一事实与状态机的接线
+	// ------------------------------------------------------------------
+
+	fn temp_data_dir(tag: &str) -> std::path::PathBuf {
+		let mut dir = std::env::temp_dir();
+		dir.push(format!("cb_transport_{tag}_{}", std::process::id()));
+		let _ = std::fs::remove_dir_all(&dir);
+		std::fs::create_dir_all(&dir).expect("create temp dir");
+		dir
+	}
+
+	fn runtime() -> tokio::runtime::Runtime {
+		tokio::runtime::Builder::new_multi_thread()
+			.worker_threads(1)
+			.enable_all()
+			.build()
+			.expect("build runtime")
+	}
+
+	/// 真实 driver 丢失（端点驱动任务所在 runtime 被关闭）：`accept()` 立刻返回
+	/// `None`，`Transport` 变成不可用 —— 这正是 accept loop 退出的信号。
+	///
+	/// 注意：这里是**关闭 driver runtime**，不是 `Transport::shutdown()`；后者是
+	/// 主动关闭（`is_shutdown()`），二者必须可区分（见上一条测试）。
+	#[tokio::test]
+	async fn driver_loss_makes_real_transport_unusable() {
+		let dir = temp_data_dir("driver_loss");
+		// 在一个临时 runtime 里构造 Transport（quinn 的驱动任务 spawn 到它上面）；
+		// 随后关掉这个 runtime 就等于**杀掉驱动任务**（`driver_lost`）。
+		let driver_rt = runtime();
+		let transport = {
+			let _enter = driver_rt.enter();
+			Transport::new(0, &dir, "dev-dead", "acct-dead")
+		}
+		.expect("transport");
+		assert!(!transport.is_dead(), "刚创建的端点不得被当成死亡");
+		assert!(!transport.is_unusable());
+
+		// 丢掉承载 quinn 接收/驱动任务的 runtime = driver_lost。
+		driver_rt.shutdown_background();
+
+		let accepted = tokio::time::timeout(Duration::from_secs(5), transport.accept()).await;
+		assert!(
+			matches!(accepted, Ok(None)),
+			"driver 丢失后 accept 必须返回 None（旧代码会把这压成普通 None）：{accepted:?}"
+		);
+		assert!(
+			transport.is_dead(),
+			"真实 accept()==None 必须置死亡位，否则调用方会继续空转"
+		);
+		assert!(transport.is_unusable());
+		assert!(
+			transport
+				.dead_reason()
+				.unwrap_or_default()
+				.contains("control endpoint"),
+			"死亡原因必须可读：{:?}",
+			transport.dead_reason()
+		);
+
+		drop(transport);
+		let _ = std::fs::remove_dir_all(&dir);
 	}
 }

@@ -99,8 +99,9 @@ pub extern "C" fn cb_get_ffi_version(major: *mut u32, minor: *mut u32) {
 /// 成功：`{"ok":true,"data":{"handle":"<u64 十进制字符串>","instance_id":"<uuid>","event_seq":<u64>}}`
 /// - `handle` 是**不透明整数**（`u64` 超出 JSON 安全整数范围，故用十进制字符串），
 ///   外壳必须按无符号 64 位解析，不得解引用、不得持久化、不得跨进程传递；
-/// - `instance_id` 标识“这一次 Core 实例”，每次 `cb_init` 都不同；外壳持久化上次值，
-///   不一致就丢弃本地投影并全量重查（替代旧外壳手写的 `_coreLifecycleEpoch`）；
+/// - `instance_id` 是**核心事件 sink 的实例标识**（与事件信封里的 `instance_id`
+///   是同一个值，B1 单一来源），每次 `cb_init` 都不同；外壳持久化上次值，不一致就
+///   丢弃本地投影并全量重查（替代旧外壳手写的 `_coreLifecycleEpoch`）；
 /// - `event_seq` 是本行返回时刻的事件水位（正常 init 不产生事件，因此通常是 0）。
 ///
 /// 失败：`INVALID_MESSAGE`（cfg_json 语法/字段错）或 `INTERNAL_ERROR`（路径/DB 不可用）。
@@ -128,7 +129,11 @@ pub extern "C" fn cb_init(
 		// `INTERNAL_ERROR`（`ffi_result` 的 fallback），`step` / 回滚摘要只进 message。
 		let core = Core::try_init(cfg, sink).map_err(|error| anyhow::anyhow!("{error}"))?;
 
-		let (handle, instance_id) = register(core, Arc::clone(&event_seq))?;
+		// §4.8.1（B1 单一来源）：`instance_id` 只能发**核心**的值——事件信封里的
+		// 就是它。过去这里用 FFI 自造的第二个 UUID，外壳（`EventPumpService.cs`）
+		// 一比就判定“Core 重建”并清空本地投影。
+		let instance_id = core.instance_id().to_owned();
+		let handle = register(core, Arc::clone(&event_seq))?;
 		// init 期间 Core 可能已经发过事件（例如 CORE_PHASE），所以这里报告真实水位
 		// 而不是写死 0：外壳用它作为“已见事件”的起点，宁大勿小。
 		let event_seq_now = event_seq.load(Ordering::Acquire);
@@ -202,6 +207,10 @@ pub extern "C" fn cb_free_string(s: *const c_char) {
 /// 因此没有任何结算事件，错误 envelope 里也没有 `request_id`；`error.code` 是
 /// §4.7.1 的 `CONTENT_TOO_LARGE`（由 `ingest_error_to_ffi` 把 Core 的稳定码投影到
 /// C ABI 码表，其余错误码的映射不变）。
+///
+/// `snapshot.share_mode`（B1）：`default` / `force` 照常广播元数据；`local_only`
+/// **只落本地**——内容照常进历史/CAS 并结算同一条事件，`policy.broadcast_meta` 为
+/// `false`，且 Core 不向网络投递 `BroadcastMeta`。它**不是**拒绝。
 #[no_mangle]
 pub extern "C" fn cb_ingest_local_copy(
 	h: cb_handle,
@@ -213,18 +222,31 @@ pub extern "C" fn cb_ingest_local_copy(
 		let (snap, share_mode) = parse_snapshot(snap_s)?;
 
 		let force = matches!(share_mode, ShareMode::Force);
+		// B1（P0）：`share_mode = local_only` **必须真的不广播**。旧实现只把 `Force`
+		// 映射进 `force`、把 `LocalOnly` 当 `Default`，于是“仅本地”的内容照常出网。
+		// 这里把它投影成管道闸门（`broadcast_meta`），内容仍照常落库/结算。
+		let broadcast_meta = share_mode_broadcasts_meta(share_mode);
 
 		// 命令语义：Core 只做硬上限预检 + 边界生成 id + 投递，随即返回。
 		// 失败时把 Core 的稳定码投影到 C ABI 码表；未覆盖的码原样透传
 		// （`ffi_result` 的既有兜底不变）。
 		let request_id = entry
 			.core()
-			.submit_local_ingest(snap, force)
+			.submit_local_ingest_with(snap, force, broadcast_meta)
 			.map_err(ingest_error_to_ffi)?;
 		Ok(ok_json(serde_json::json!({ "request_id": request_id })))
 	}));
 
 	ffi_result(FfiCode::InternalError, run)
+}
+
+/// `snapshot.share_mode` → 元数据广播闸门（B1 / §4.5.1）。
+///
+/// `local_only`：内容照常落库/进 CAS/结算事件，但**不**向网络投递 `BroadcastMeta`
+/// （管道闸门在投递之前，见 `cb_core` 的 `submit_local_ingest_with`）。`force` 只
+/// 影响软上限确认，不改变广播语义。
+fn share_mode_broadcasts_meta(mode: ShareMode) -> bool {
+	!matches!(mode, ShareMode::LocalOnly)
 }
 
 /// 命令：请求正文落地（Lazy Fetch）。
@@ -529,6 +551,8 @@ pub extern "C" fn cb_get_status(h: cb_handle) -> *const c_char {
 
 		let mut status = entry.core().get_status()?;
 		if let Some(obj) = status.as_object_mut() {
+			// `instance_id` 从 `CoreHandle` 读到的**就是**核心自己的值（B1 单一来源），
+			// 这里只是把它钉在 C ABI 的固定字段上，不再覆盖成 FFI 自造的 id。
 			obj.insert(
 				"instance_id".to_owned(),
 				serde_json::json!(entry.instance_id()),
@@ -999,6 +1023,10 @@ fn history_cursor(value: Option<u64>, field: &'static str) -> anyhow::Result<Opt
 ///
 /// NULL / 空串 / `{}` / `{"after_seq":null}` 都表示首拉（`None`）；非数字一律
 /// `INVALID_MESSAGE`，不静默当成 0。
+///
+/// **顶层必须是 JSON 对象**（B1 入参 fail-closed）：`[1,2]` / `"x"` / `null` 这类
+/// 形态以前会被 `value.get("after_seq")` 静默当成首拉，把“调用方传错参数”伪装成
+/// “没有增量”，于是外壳永远拿不到新设备。
 fn parse_after_seq(query_json: *const c_char) -> anyhow::Result<Option<u64>> {
 	let Some(raw) = optional_cstr(query_json)? else {
 		return Ok(None);
@@ -1008,7 +1036,12 @@ fn parse_after_seq(query_json: *const c_char) -> anyhow::Result<Option<u64>> {
 	}
 	let value: serde_json::Value = serde_json::from_str(raw)
 		.map_err(|e| FfiError::invalid_msg(format!("invalid query_json: {e}")))?;
-	match value.get("after_seq") {
+	let Some(object) = value.as_object() else {
+		return Err(FfiError::invalid_msg(
+			"invalid query_json: expected a JSON object (e.g. {\"after_seq\":123})",
+		));
+	};
+	match object.get("after_seq") {
 		None | Some(serde_json::Value::Null) => Ok(None),
 		Some(serde_json::Value::Number(n)) => n
 			.as_u64()
@@ -1087,6 +1120,247 @@ mod tests {
 		cb_free_string(ptr);
 		serde_json::from_str(&json)
 			.unwrap_or_else(|e| panic!("invalid envelope json ({e}): {json}"))
+	}
+
+	/// 事件收件箱：`cb_init` 的回调把每条事件原样存进来（B1 用它对账事件信封）。
+	#[derive(Default)]
+	struct EventCapture(std::sync::Mutex<Vec<String>>);
+
+	extern "C" fn capture_event(json: *const c_char, user: *mut c_void) {
+		if user.is_null() || json.is_null() {
+			return;
+		}
+		// SAFETY: 用例把 `&EventCapture` 作为 `user_data` 传入，并保证它活到
+		// `cb_shutdown` 之后；回调只在事件泵线程上同步调用（§4.5.2）。
+		let capture = unsafe { &*(user as *const EventCapture) };
+		if let Ok(text) = unsafe { CStr::from_ptr(json) }.to_str() {
+			capture
+				.0
+				.lock()
+				.unwrap_or_else(std::sync::PoisonError::into_inner)
+				.push(text.to_owned());
+		}
+	}
+
+	impl EventCapture {
+		/// 取走并清空当前已捕获的事件（保持顺序）。
+		fn take(&self) -> Vec<serde_json::Value> {
+			let raw = std::mem::take(
+				&mut *self
+					.0
+					.lock()
+					.unwrap_or_else(std::sync::PoisonError::into_inner),
+			);
+			raw.iter()
+				.filter_map(|text| serde_json::from_str(text).ok())
+				.collect()
+		}
+
+		/// 有界轮询：等第一条 `type == ty` 的事件（10s 上限，不靠固定 sleep 赌时序）。
+		fn wait_for(&self, ty: &str) -> serde_json::Value {
+			let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+			loop {
+				if let Some(event) = self
+					.take()
+					.into_iter()
+					.find(|event| event["type"] == serde_json::json!(ty))
+				{
+					return event;
+				}
+				assert!(
+					std::time::Instant::now() < deadline,
+					"event {ty} did not arrive within 10s"
+				);
+				std::thread::sleep(std::time::Duration::from_millis(10));
+			}
+		}
+	}
+
+	/// `cb_init` 一次（带事件捕获）并返回 `(handle, instance_id, root)`。
+	///
+	/// `capture` 必须由调用方持有并**按引用**传入：回调里存的是它的地址，按值返回
+	/// 会把这个局部变量搬走、留下悬垂指针（测试进程直接 AccessViolation）。
+	fn init_with_capture(capture: &EventCapture, tag: &str) -> (cb_handle, String, PathBuf) {
+		let root = temp_root(tag);
+		let cfg = cfg_json(&root.join("data"), &root.join("cache"));
+		let user = capture as *const EventCapture as *mut c_void;
+
+		let init = envelope(cb_init(cfg.as_ptr(), capture_event, user));
+		assert_eq!(init["ok"], serde_json::json!(true), "cb_init: {init}");
+		let instance_id = init["data"]["instance_id"]
+			.as_str()
+			.expect("data.instance_id must be a string")
+			.to_owned();
+		let handle: cb_handle = init["data"]["handle"]
+			.as_str()
+			.expect("data.handle must be a decimal string")
+			.parse()
+			.expect("data.handle must parse as u64");
+		(handle, instance_id, root)
+	}
+
+	/// 构造一条 `snapshot_json`（文本，可指定 `share_mode`）。
+	fn text_snapshot(text: &str, share_mode: &str) -> CString {
+		let json = serde_json::json!({
+			"type": "ClipboardSnapshot",
+			"ts_ms": cb_core::util::now_ms(),
+			"kind": "text",
+			"share_mode": share_mode,
+			"text": { "utf8": text },
+		})
+		.to_string();
+		CString::new(json).expect("snapshot json has no NUL")
+	}
+
+	/// B1（P0 回归）：`cb_init` 的 `instance_id`、`cb_get_status` 的同名字段与
+	/// **事件信封**的 `instance_id` 必须是同一个值。
+	///
+	/// 旧实现给同一个 Core 发了两个 UUID（FFI 自造的给 `cb_init`，核心 sink 的进
+	/// 事件信封），外壳（`EventPumpService.cs`）一比就判定“Core 重建”并清空投影。
+	#[test]
+	fn cb_init_and_event_envelope_share_one_instance_id() {
+		let capture = EventCapture::default();
+		let (handle, instance_id, root) = init_with_capture(&capture, "instance-id");
+
+		let status = envelope(cb_get_status(handle));
+		assert_eq!(
+			status["data"]["instance_id"].as_str(),
+			Some(instance_id.as_str()),
+			"cb_get_status 不得把核心的 instance_id 覆盖成第二个值: {status}"
+		);
+
+		// 触发一条事件：本地摄入的结算事件（异步管道）。
+		let snapshot = text_snapshot("instance id probe", "default");
+		let ack = envelope(cb_ingest_local_copy(handle, snapshot.as_ptr()));
+		assert_eq!(ack["ok"], serde_json::json!(true), "ingest: {ack}");
+
+		let event = capture.wait_for("ITEM_META_ADDED");
+		assert_eq!(
+			event["instance_id"].as_str(),
+			Some(instance_id.as_str()),
+			"事件信封的 instance_id 必须与 cb_init 返回值同源（B1）"
+		);
+
+		assert_eq!(envelope(cb_shutdown(handle))["ok"], serde_json::json!(true));
+		let _ = std::fs::remove_dir_all(&root);
+	}
+
+	/// B1（P0 回归）：`share_mode = "local_only"` 的摄入**被受理**（不是拒绝），
+	/// 且结算事件把“没有出网”投影成 `policy.broadcast_meta = false`；`default`
+	/// 则是 `true`。
+	#[test]
+	fn local_only_share_mode_skips_metadata_broadcast() {
+		let capture = EventCapture::default();
+		let (handle, _instance_id, root) = init_with_capture(&capture, "local-only");
+
+		for (share_mode, expected) in [("local_only", false), ("default", true)] {
+			let snapshot = text_snapshot(&format!("share-mode probe {share_mode}"), share_mode);
+			let ack = envelope(cb_ingest_local_copy(handle, snapshot.as_ptr()));
+			assert_eq!(
+				ack["ok"],
+				serde_json::json!(true),
+				"share_mode={share_mode} 必须被受理（local_only 只是不广播，不是拒绝）: {ack}"
+			);
+
+			let event = capture.wait_for("ITEM_META_ADDED");
+			assert_eq!(
+				event["payload"]["policy"]["broadcast_meta"],
+				serde_json::json!(expected),
+				"share_mode={share_mode} 的结算事件必须投影 broadcast_meta={expected}"
+			);
+		}
+
+		assert_eq!(envelope(cb_shutdown(handle))["ok"], serde_json::json!(true));
+		let _ = std::fs::remove_dir_all(&root);
+	}
+
+	/// B1：`share_mode` → 广播闸门的映射表（`local_only` 是唯一例外）。
+	#[test]
+	fn share_mode_maps_local_only_to_no_broadcast() {
+		assert!(!share_mode_broadcasts_meta(ShareMode::LocalOnly));
+		assert!(share_mode_broadcasts_meta(ShareMode::Default));
+		assert!(share_mode_broadcasts_meta(ShareMode::Force));
+	}
+
+	/// B1（入参 fail-closed）：`cb_list_peers` 的顶层不是 JSON 对象时必须
+	/// `INVALID_MESSAGE`——不能静默当首拉，把“参数传错”伪装成“没有增量”。
+	#[test]
+	fn cb_list_peers_rejects_non_object_query_json() {
+		let capture = EventCapture::default();
+		let (handle, _instance_id, root) = init_with_capture(&capture, "peers-query");
+
+		for bad in [r#"[1,2]"#, r#""after_seq""#, "null", "42"] {
+			let query = CString::new(bad).expect("query has no NUL");
+			let v = envelope(cb_list_peers(handle, query.as_ptr()));
+			assert_eq!(
+				v["ok"],
+				serde_json::json!(false),
+				"query {bad} 必须被拒绝: {v}"
+			);
+			assert_eq!(
+				v["error"]["code"],
+				serde_json::json!("INVALID_MESSAGE"),
+				"query {bad}: {v}"
+			);
+		}
+
+		// NULL / 空串 / `{}` 仍然是首拉（不改变既有契约）。
+		assert_eq!(
+			envelope(cb_list_peers(handle, std::ptr::null()))["ok"],
+			serde_json::json!(true)
+		);
+		let empty = CString::new("{}").expect("query has no NUL");
+		assert_eq!(
+			envelope(cb_list_peers(handle, empty.as_ptr()))["ok"],
+			serde_json::json!(true)
+		);
+
+		assert_eq!(envelope(cb_shutdown(handle))["ok"], serde_json::json!(true));
+		let _ = std::fs::remove_dir_all(&root);
+	}
+
+	/// B1（安全开关 fail-closed）：未知的 `app_config.global_policy` 必须被拒绝，
+	/// 不能静默回落 `AllowAll`（一个笔误就能把“已禁用分享”翻成“全放行”）。
+	#[test]
+	fn parse_cfg_rejects_unknown_global_policy() {
+		fn cfg_with_policy(policy: Option<&str>) -> String {
+			let mut value = serde_json::json!({
+				"device_id": "dev-ffi",
+				"device_name": "dev",
+				"account_uid": "acct-ffi",
+				"account_password": "test_password",
+				"data_dir": "data",
+				"cache_dir": "cache",
+			});
+			if let Some(policy) = policy {
+				value["app_config"] = serde_json::json!({ "global_policy": policy });
+			}
+			value.to_string()
+		}
+
+		// 合法值（含字段缺省 = `AppConfig::default()` 的 AllowAll）都照旧可用。
+		for policy in [None, Some("AllowAll")] {
+			let parsed = crate::marshal::parse_cfg(&cfg_with_policy(policy))
+				.unwrap_or_else(|e| panic!("global_policy={policy:?} 必须被接受: {e:#}"));
+			assert_eq!(
+				parsed.app_config.global_policy,
+				cb_core::api::GlobalPolicy::AllowAll
+			);
+		}
+		let deny = crate::marshal::parse_cfg(&cfg_with_policy(Some("DenyAll")))
+			.expect("DenyAll 必须被接受");
+		assert_eq!(
+			deny.app_config.global_policy,
+			cb_core::api::GlobalPolicy::DenyAll
+		);
+
+		// 未知值是参数错误（fail-closed），不是静默 AllowAll。
+		let error = crate::marshal::parse_cfg(&cfg_with_policy(Some("AllowAlll")))
+			.expect_err("拼错的 global_policy 必须被拒绝");
+		assert!(
+			format!("{error:#}").contains("global_policy"),
+			"错误消息必须点名 global_policy: {error:#}"
+		);
 	}
 
 	/// H3：init 失败**不再 panic**，而是 `INTERNAL_ERROR` + 指名道姓的失败步骤；

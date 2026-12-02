@@ -87,6 +87,8 @@ impl SessionActor {
 			role,
 			writer,
 			reader,
+			// S2：控制面写超时/失败的粘滞标记（见 `SessionActor::send_ctrl`）。
+			ctrl_write_failed: false,
 			config,
 			sink,
 			store,

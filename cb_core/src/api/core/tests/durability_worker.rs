@@ -198,4 +198,67 @@ mod durability_worker_tests {
 			Vec::<String>::new()
 		);
 	}
+
+	/// L3 回归：worker 配置**只能来自 init**，且必须在 NetManager 启动之前抢占。
+	///
+	/// 判据与 `cb_core/tests/arch.rs` 的机械门禁同源（源码顺序）：接收路径历史上也会
+	/// 调用 `ensure_durability_worker` 并传空配置；若 `NetManager` 先跑起来，一次入站
+	/// finalize 就可能先抢到 claim，让本进程的 retention / WAL 维护永久失效。
+	#[test]
+	fn init_claims_durability_worker_before_network_and_finalize_cannot_race() {
+		let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+		let lifecycle =
+			std::fs::read_to_string(manifest.join("src/api/core/lifecycle.rs")).unwrap();
+		let worker = lifecycle
+			.find("ensure_durability_worker(")
+			.expect("init 必须启动 durability worker");
+		let net = lifecycle
+			.find("NetManager::spawn(")
+			.expect("init 必须启动 NetManager");
+		assert!(
+			worker < net,
+			"durability worker 必须先于 NetManager::spawn 抢占 claim（配置只能来自 init）"
+		);
+		assert!(
+			lifecycle.contains("keep_rows: history_retention_rows"),
+			"init 必须把 retention 配置交给 worker"
+		);
+
+		let finalize =
+			std::fs::read_to_string(manifest.join("src/session/transfer/recv/finalize.rs"))
+				.unwrap();
+		assert!(
+			!finalize.contains("ensure_durability_worker("),
+			"接收路径不得再启动 durability worker（空配置会抢跑 init 的配置）"
+		);
+	}
+
+	/// 运行时证据：`Core::try_init`（含 disable_network）之后，唯一 worker 的 claim
+	/// 已被 init 消费——即使网络关闭，worker 也必须由 init 启动。
+	#[test]
+	fn init_claims_the_only_durability_worker_even_with_network_disabled() {
+		struct SilentSink;
+		impl crate::api::CoreEventSink for SilentSink {
+			fn emit(&self, _event_json: String) {}
+		}
+
+		let root = tempfile::tempdir().unwrap();
+		let cfg = crate::api::CoreConfig {
+			device_id: "dev-durability-claim".to_string(),
+			device_name: "dev".to_string(),
+			account_uid: "acct-durability-claim".to_string(),
+			account_password: "test_password".to_string(),
+			data_dir: root.path().join("data").to_string_lossy().into_owned(),
+			cache_dir: root.path().join("cache").to_string_lossy().into_owned(),
+			app_config: crate::api::AppConfig::default(),
+			disable_network: true,
+		};
+		let core =
+			crate::api::Core::try_init(cfg, Arc::new(SilentSink)).expect("init must succeed");
+		assert!(
+			core.inner.cas().claim_durability_worker().is_none(),
+			"init 必须已经抢占唯一的 durability worker（含配置）"
+		);
+		core.shutdown();
+	}
 }

@@ -55,11 +55,38 @@ pub(crate) const SHUTDOWN_QUIET_WINDOW: Duration = Duration::from_millis(80);
 /// 阶段 2 的 deadline：Quiet 窗口 + 余量（静默本身不做事，允许调度抖动）。
 pub(crate) const SHUTDOWN_QUIET_DEADLINE: Duration = Duration::from_millis(200);
 
+/// Quiet 窗口的**可配置上限**：`CB_SHUTDOWN_QUIET_MS` 超过它即夹到它。
+///
+/// 必须**严格小于**阶段 2 的 deadline（[`SHUTDOWN_QUIET_DEADLINE`]）：配一个比
+/// deadline 还长的静默窗口，只会让 Quiet 阶段永远 `Timeout`（旧实现夹到 1s，
+/// 而 deadline 只有 200ms，等于“配得越久越必然超时”）。
+pub(crate) const SHUTDOWN_QUIET_MAX: Duration = Duration::from_millis(150);
+
 /// 阶段 3 Quiesce：停 accept / 反注册 mDNS / 停维护 ticker。
 pub(crate) const SHUTDOWN_QUIESCE_DEADLINE: Duration = Duration::from_secs(1);
 
 /// 阶段 4 Drain net：各会话发 Close + 等网络执行体退出。
 pub(crate) const SHUTDOWN_DRAIN_NET_DEADLINE: Duration = Duration::from_secs(3);
+
+/// 阶段 4（Drain net）内部**第一次**等待的预算：`cb-net-manager` 命令接收端关闭。
+///
+/// 两次等待各自留 margin：它们的**和**必须严格小于阶段 deadline
+/// （[`SHUTDOWN_DRAIN_NET_DEADLINE`]），否则单阶段实际耗时就变成两者之和、
+/// 直接越过阶段 deadline（旧实现是 `deadline-50ms` + `deadline` ≈ 2×deadline）。
+pub(crate) const SHUTDOWN_DRAIN_NET_WAIT: Duration = Duration::from_millis(1400);
+
+/// 阶段 4（Drain net）内部**第二次**等待的预算：Core 任务 tracker 排空。
+///
+/// 与 [`SHUTDOWN_DRAIN_NET_WAIT`] 同样各留 margin，见上。
+pub(crate) const SHUTDOWN_DRAIN_CORE_TASKS_WAIT: Duration = Duration::from_millis(1400);
+
+/// init 回滚：`cb-log-writer` 回滚动作的**内部 join** 上限。
+///
+/// 回滚是**有界尽力**（可放弃）：内部 join 必须**小于**动作自己的 deadline
+/// （[`SHUTDOWN_DRAIN_STORE_DEADLINE`] = 5s）。旧实现复用日志正常关闭的
+/// [`crate::logs::LOG_SINK_JOIN_TIMEOUT`]（10s > 5s）：动作会被引擎在 5s 处放弃，
+/// 而它内部的 join 还挂在 10s 上限上，回滚因此失去上界。
+pub(crate) const INIT_ROLLBACK_LOG_JOIN_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// 阶段 5 Drain store/content：store 队列排空 + durable 队列落盘 + checkpoint。
 pub(crate) const SHUTDOWN_DRAIN_STORE_DEADLINE: Duration = Duration::from_secs(5);
@@ -120,6 +147,50 @@ pub(crate) const STORE_REPLY_POLL_STEP: Duration = Duration::from_micros(50);
 
 /// 轮询步长上限：积压时最多每 2ms 醒一次（5s deadline 下 ≤ 2500 次唤醒）。
 pub(crate) const STORE_POLL_STEP_CAP: Duration = Duration::from_millis(2);
+
+// ---------------------------------------------------------------------------
+// 会话控制面写超时（S2）
+// ---------------------------------------------------------------------------
+//
+// 控制面每一帧都在 `SessionActor` 主循环的 `select!` **分支体**里同步写出
+// （`run_loop.rs` 的 `actor.handle_frame(frame).await`）。预认证超时只跑在另一个
+// 分支（`heartbeat_ticker`），因此一次挂住的写既不会触发预认证超时，也不会让
+// 心跳分支再被轮询：对端只要不读控制流，这条会话就永久卡在写里，把
+// `MAX_INBOUND_CONTROL_SESSIONS`（64）个入站槽位逐个占满。所以写必须有上限，
+// 超时即结束会话（`SessionActor::send_ctrl` 返回 Err）。
+
+/// 单条控制帧写出的默认上界。
+///
+/// 5s 与 [`STORE_CALL_DEADLINE`] 同量级：控制帧只有几十~几百字节，正常局域网
+/// 远低于 1ms；5s 足够吸收一次极端重传窗口，又能在"链路真死了"时尽快收尸。
+pub(crate) const CTRL_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// 覆盖 [`CTRL_WRITE_TIMEOUT`] 的环境变量（毫秒）：`0` = 显式关闭（仅排障）。
+pub(crate) const CTRL_WRITE_TIMEOUT_ENV: &str = "CB_CTRL_WRITE_TIMEOUT_MS";
+
+/// 写超时的上界：60s。比这更大的"保护"等于没有保护（对端不读流时依旧会长期
+/// 占住入站槽位），因此 env 值一律夹到这里。
+const CTRL_WRITE_TIMEOUT_MAX_MS: u64 = 60_000;
+
+/// 生效的控制面写超时；`None` = 显式关闭（回到无界等待的旧语义）。
+pub(crate) fn ctrl_write_timeout() -> Option<Duration> {
+	static CACHED: OnceLock<Option<Duration>> = OnceLock::new();
+	*CACHED.get_or_init(|| {
+		parse_ctrl_write_timeout(std::env::var(CTRL_WRITE_TIMEOUT_ENV).ok().as_deref())
+	})
+}
+
+/// env 值 → 写超时：未设置/非法 → 默认；`0` → 关闭；其余 → 毫秒（夹到上限）。
+fn parse_ctrl_write_timeout(raw: Option<&str>) -> Option<Duration> {
+	match raw
+		.map(str::trim)
+		.and_then(|value| value.parse::<u64>().ok())
+	{
+		None => Some(CTRL_WRITE_TIMEOUT),
+		Some(0) => None,
+		Some(ms) => Some(Duration::from_millis(ms.min(CTRL_WRITE_TIMEOUT_MAX_MS))),
+	}
+}
 
 // ---------------------------------------------------------------------------
 // AfterIngest 隐式 GC 的时间节流（ingest 热路径）
@@ -270,6 +341,39 @@ mod tests {
 		assert!(SHUTDOWN_QUIET_DEADLINE > SHUTDOWN_QUIET_WINDOW);
 	}
 
+	/// L5：env 可配的 Quiet 上限必须 >= 默认窗口，且**严格小于**阶段 deadline。
+	///
+	/// 旧实现夹到 1s、deadline 只有 200ms：配置 1000ms 时 Quiet 阶段必然 `Timeout`。
+	#[test]
+	fn quiet_window_cap_fits_the_quiet_deadline() {
+		assert!(SHUTDOWN_QUIET_MAX >= SHUTDOWN_QUIET_WINDOW);
+		assert!(
+			SHUTDOWN_QUIET_MAX < SHUTDOWN_QUIET_DEADLINE,
+			"可配置的静默窗口上限必须严格小于阶段 deadline"
+		);
+	}
+
+	/// L4：DrainNet 内部两次等待之和必须严格小于阶段 deadline（旧实现 ≈ 2×deadline）。
+	#[test]
+	fn drain_net_internal_waits_fit_inside_the_phase_deadline() {
+		assert!(!SHUTDOWN_DRAIN_NET_WAIT.is_zero());
+		assert!(!SHUTDOWN_DRAIN_CORE_TASKS_WAIT.is_zero());
+		assert!(
+			SHUTDOWN_DRAIN_NET_WAIT + SHUTDOWN_DRAIN_CORE_TASKS_WAIT < SHUTDOWN_DRAIN_NET_DEADLINE,
+			"两次等待之和必须严格小于阶段 deadline，否则单阶段必然超 deadline"
+		);
+	}
+
+	/// L2：init 回滚的 join 预算必须落在动作 deadline 之内（旧值 10s > 5s）。
+	#[test]
+	fn init_rollback_join_timeout_fits_its_action_deadline() {
+		assert!(!INIT_ROLLBACK_LOG_JOIN_TIMEOUT.is_zero());
+		assert!(
+			INIT_ROLLBACK_LOG_JOIN_TIMEOUT < SHUTDOWN_DRAIN_STORE_DEADLINE,
+			"回滚 join 必须小于动作 deadline，否则回滚失去上界"
+		);
+	}
+
 	#[test]
 	fn cpu_slots_are_bounded_per_spec() {
 		assert_eq!(CPU_SLOTS_MAX, 4, "§4.4.6：CPU 槽位 min(4, avail)");
@@ -387,5 +491,42 @@ mod tests {
 		assert!(!STORE_REPLY_POLL_STEP.is_zero());
 		assert!(STORE_SEND_POLL_STEP <= STORE_POLL_STEP_CAP);
 		assert!(STORE_REPLY_POLL_STEP <= STORE_POLL_STEP_CAP);
+	}
+
+	/// S2：控制面写超时默认有界（5s），env 可覆盖 / 可显式关闭，且被夹到 60s。
+	///
+	/// 这条契约是"对端不读流不能永久占住入站控制槽位"的数值依据：默认值必须
+	/// 存在且为正（`0` 只能是显式排障选项），非法/超大值都不能变成"无界"。
+	#[test]
+	fn ctrl_write_timeout_is_bounded_by_default_and_env_overridable() {
+		assert_eq!(CTRL_WRITE_TIMEOUT, Duration::from_secs(5));
+		assert_eq!(parse_ctrl_write_timeout(None), Some(CTRL_WRITE_TIMEOUT));
+		assert_eq!(
+			parse_ctrl_write_timeout(Some("")),
+			Some(CTRL_WRITE_TIMEOUT),
+			"空串必须回落默认"
+		);
+		assert_eq!(
+			parse_ctrl_write_timeout(Some(" 250 ")),
+			Some(Duration::from_millis(250)),
+			"env 值两侧空白必须容忍"
+		);
+		assert_eq!(
+			parse_ctrl_write_timeout(Some("0")),
+			None,
+			"0 = 显式关闭写超时（只允许排障使用）"
+		);
+		assert_eq!(
+			parse_ctrl_write_timeout(Some("not-a-number")),
+			Some(CTRL_WRITE_TIMEOUT),
+			"非法值必须回落到默认，而不是关掉超时"
+		);
+		assert_eq!(
+			parse_ctrl_write_timeout(Some("999999999")),
+			Some(Duration::from_millis(CTRL_WRITE_TIMEOUT_MAX_MS)),
+			"超大值夹到 60s，不能退化成无界"
+		);
+		// 默认值必须为正：否则"对端不读流"又会变成无界等待。
+		const { assert!(!CTRL_WRITE_TIMEOUT.is_zero(), "默认写超时必须为正") };
 	}
 }

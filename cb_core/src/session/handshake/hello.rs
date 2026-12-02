@@ -22,6 +22,58 @@ impl SessionActor {
 		Ok(sha256_hex(cert.as_ref()))
 	}
 
+	/// S1（P0）：服务端 Hello 的身份闸门 —— 拒绝冒充本机 / 空 / 非法 `device_id`。
+	///
+	/// 通过（`Ok(())`）时调用方继续正常握手；拒绝时这里已经写好日志、回了
+	/// `AuthFail` + `Close`，并返回 Err 让 `run_actor` 结束会话（不进入 OPAQUE，
+	/// 因此 TOFU 不会把本机 id 钉到攻击者指纹上）。
+	pub(crate) async fn reject_invalid_hello_device(
+		&mut self,
+		msg_id: Option<String>,
+		advertised_device_id: &str,
+	) -> Result<()> {
+		let Some(problem) = hello_device_id_problem(&self.config.device_id, advertised_device_id)
+		else {
+			return Ok(());
+		};
+		// 只记录分类 + 长度：对端可控的原始 id 可能是超长/控制字符，绝不能原样
+		// 写进日志（日志注入 / 诊断输出污染）。
+		self.log_sink.log_error(
+			"Session",
+			&format!(
+				"Hello rejected: advertised device_id is not acceptable (reason={}, device_id_len={}, local_device_id={})",
+				problem.as_str(),
+				advertised_device_id.len(),
+				self.config.device_id
+			),
+			Some(&format!(
+				"拒绝 Hello：对端自称的设备ID不可接受（原因={}，长度={}，本机设备ID={}）",
+				problem.as_str(),
+				advertised_device_id.len(),
+				self.config.device_id
+			)),
+			Some("HELLO_DEVICE_ID_REJECTED"),
+		);
+		let _ = self
+			.send_ctrl(CtrlMsg::AuthFail {
+				reply_to: msg_id,
+				code: "HELLO_DEVICE_ID_REJECTED".into(),
+			})
+			.await;
+		let _ = self
+			.send_ctrl(CtrlMsg::Close {
+				msg_id: None,
+				reason: "Device ID rejected".into(),
+			})
+			.await;
+		anyhow::bail!(
+			"Hello rejected: {} device_id (local_device_id={}, device_id_len={})",
+			problem.as_str(),
+			self.config.device_id,
+			advertised_device_id.len()
+		);
+	}
+
 	pub(crate) async fn start_handshake(&mut self) -> Result<()> {
 		self.log_sink.log_info(
 			"Session",

@@ -43,6 +43,7 @@ use super::limits::{
 	resolve_max_control_sessions, worker_threads_from_env, MAX_CONTROL_SESSIONS_ENV,
 	MAX_INBOUND_CONTROL_SESSIONS,
 };
+use super::run::NetRunExit;
 use super::NetCmd;
 use super::NetManager;
 
@@ -65,6 +66,45 @@ pub struct NetHealth {
 	pub inbound_data_sessions: usize,
 	pub pending_dials: usize,
 	pub backoff_peers: usize,
+}
+
+/// 端点 accept 循环的共享骨架（控制面 / 数据面各一台，见 `spawn`）。
+///
+/// **N3**：`Transport::accept()` 内部 await 完整 QUIC 握手；把 `transport.accept()`
+/// 直接放进主循环 `select!` 时，别的分支先就绪会**丢弃**这个 future —— 已拿到的
+/// `quinn::Incoming` 一起没了（quinn 不会重放）。这里把 accept 放进独立任务，主循环
+/// 只从有界 channel 收**已完成握手**的连接，接受过程不会被 select 取消。
+///
+/// **N1/N2**：`None` 有两种来源 —— 单次握手失败（端点仍健康，继续接受）和端点死亡
+/// （quinn driver 丢失，此后 `accept()` 会**立刻**永远返回 `None`）。只有后者
+/// （`is_unusable()`）才退出；否则循环会在 `None` 上空转（控制面 100% CPU /
+/// 数据面 busy-loop）。
+async fn drive_accept_loop<T, Make, Fut, Unusable>(
+	mut next: Make,
+	out: mpsc::Sender<T>,
+	is_unusable: Unusable,
+) where
+	T: Send + 'static,
+	Make: FnMut() -> Fut,
+	Fut: std::future::Future<Output = Option<T>>,
+	Unusable: Fn() -> bool,
+{
+	loop {
+		match next().await {
+			Some(item) => {
+				if out.send(item).await.is_err() {
+					// 主循环已退出：释放端点引用，不留下孤儿任务。
+					break;
+				}
+			}
+			None => {
+				// 握手失败可以继续；端点死亡（不可恢复）必须退出，否则就是空转。
+				if is_unusable() {
+					break;
+				}
+			}
+		}
+	}
 }
 
 impl NetManager {
@@ -149,6 +189,29 @@ impl NetManager {
                                     Some(&format!("mDNS 发现服务已启动，监听端口: {port}")),
                                     );
 
+									// 3a. 控制端点 accept loop（N1 + N3）。
+									//
+									// - accept/握手在独立任务里驱动：主循环不会被别的分支
+									//   取消，半开连接不会被吞（N3）；
+									// - 端点死亡时 loop 退出、channel 关闭，主循环据此
+									//   fail-fast，而不是在 `None` 上空转（N1）。
+									let (control_accept_tx, control_accept_rx) = mpsc::channel(32);
+									{
+										let accept_transport = transport.clone();
+										let state_transport = transport.clone();
+										tasks.spawn(async move {
+											drive_accept_loop(
+												move || {
+													let transport = accept_transport.clone();
+													async move { transport.accept().await }
+												},
+												control_accept_tx,
+												move || state_transport.is_unusable(),
+											)
+											.await;
+										});
+									}
+
 									// 3b. C1：为每个数据 endpoint 启动独立的 accept loop。
 									//
 									// 每个 loop 只认领一个 Endpoint 的入站连接（quinn 每个
@@ -158,26 +221,24 @@ impl NetManager {
 									// 会话完全相同）。
 									let (data_accept_tx, data_accept_rx) = mpsc::channel(32);
 									for slot in 0..transport.data_endpoint_count() {
-										let transport = transport.clone();
+										let accept_transport = transport.clone();
+										let state_transport = transport.clone();
 										let tx = data_accept_tx.clone();
 										tasks.spawn(async move {
-											loop {
-												match transport.accept_data(slot).await {
-													Some(conn) => {
-														if tx.send((slot, conn)).await.is_err() {
-															// 主循环已退出：释放 Endpoint 引用。
-															break;
-														}
+											drive_accept_loop(
+												move || {
+													let transport = accept_transport.clone();
+													async move {
+														transport
+															.accept_data(slot)
+															.await
+															.map(|conn| (slot, conn))
 													}
-													None => {
-														// None 既可能是握手失败（endpoint 仍健康），
-														// 也可能是端点已关闭；只有后者才退出。
-														if transport.is_shutdown() {
-															break;
-														}
-													}
-												}
-											}
+												},
+												tx,
+												move || state_transport.is_unusable(),
+											)
+											.await;
 										});
 									}
 									drop(data_accept_tx);
@@ -220,6 +281,9 @@ impl NetManager {
 
 									// t19：只读池由命令面句柄派生（全进程只有一份）。
 									let store_reader = store.reader();
+									// 主循环退出后 `log_sink` 已被移进 manager：单独留一份
+									// 用来记录执行体退出（fail-fast 的可见信号）。
+									let exit_log_sink = log_sink.clone();
 									let manager = Self {
 										config,
 										transport,
@@ -242,6 +306,7 @@ impl NetManager {
 										tasks,
 										data_pool: Arc::new(DataPool::default()),
 										data_sessions: Vec::new(),
+										control_accept_rx,
 										data_accept_rx,
 										local_data_ports,
 										next_data_port_rotation: 0,
@@ -250,7 +315,23 @@ impl NetManager {
 									// Transport 已绑定、mDNS 已注册、数据端点已拉起）。
 									let _ = ready_tx.send(Ok(()));
 									// 4. 运行主循环
-									manager.run().await;
+									let exit = manager.run().await;
+									if let NetRunExit::TransportUnusable { detail } = exit {
+										// fail-fast 的**可见降级**信号：主循环已记 error（含原因），
+										// 这里再记一条执行体退出；本线程退出后 `cmd_rx` 被 drop，
+										// Core 侧 `health.executors["net"]` 会变成 CLOSED
+										// （见 api/core/diagnostics.rs），不会静默消失。
+										exit_log_sink.log_warn(
+											"Network",
+											&format!(
+												"Network manager exited after transport failure: {detail}; \
+												 executor health now reports CLOSED (networking degraded)"
+											),
+											Some(&format!(
+												"网络管理器因传输故障退出：{detail}；健康面将显示 net=CLOSED（网络已降级）"
+											)),
+										);
+									}
 								}
 								Err(e) => {
 									log_sink.log_error(
@@ -363,5 +444,141 @@ mod net_ready_tests {
 			reason.contains("exited before reporting readiness"),
 			"{reason}"
 		);
+	}
+}
+
+#[cfg(test)]
+mod accept_loop_tests {
+	//! N1/N2/N3 回归：accept loop 的退出条件与“select 不吞连接”。
+	//!
+	//! 用**注入的假 accept**（`FnMut() -> Future<Output = Option<T>>`）复现 quinn
+	//! 的 `driver_lost` 语义：第一次 `accept()` 就返回 `None` 并置“端点已死”标志，
+	//! 此后每次都立刻 `None`。旧实现会在这里 100% CPU 空转 / busy-loop。
+
+	use super::drive_accept_loop;
+	use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+	use std::time::Duration;
+	use tokio::sync::mpsc;
+
+	const TEST_TIMEOUT: Duration = Duration::from_secs(5);
+
+	/// N1/N2：端点死亡后 accept 立刻永远返回 `None` —— 循环必须**退出**。
+	#[tokio::test]
+	async fn dead_endpoint_makes_accept_loop_exit_instead_of_spinning() {
+		let dead = AtomicBool::new(false);
+		let calls = AtomicUsize::new(0);
+		let (tx, mut rx) = mpsc::channel::<u32>(4);
+
+		let loop_fut = async {
+			drive_accept_loop(
+				|| {
+					// 与 `Transport::accept()` 一致：None 的同时端点进入不可恢复态。
+					calls.fetch_add(1, Ordering::AcqRel);
+					dead.store(true, Ordering::Release);
+					async { None::<u32> }
+				},
+				tx,
+				|| dead.load(Ordering::Acquire),
+			)
+			.await;
+		};
+		tokio::time::timeout(TEST_TIMEOUT, loop_fut)
+			.await
+			.expect("端点死亡后 accept 循环必须退出（旧实现在 None 上空转）");
+		assert_eq!(
+			calls.load(Ordering::Acquire),
+			1,
+			"只允许尝试一次 accept：循环不得空转"
+		);
+		assert!(
+			rx.recv().await.is_none(),
+			"循环退出必须关闭输出 channel，主循环据此 fail-fast"
+		);
+	}
+
+	/// 单次握手失败（`None` 但端点仍健康）不能杀掉 accept 循环。
+	#[tokio::test]
+	async fn transient_handshake_failure_keeps_accepting() {
+		let attempts = AtomicUsize::new(0);
+		let (tx, mut rx) = mpsc::channel::<u32>(4);
+		let loop_fut = drive_accept_loop(
+			|| {
+				let attempt = attempts.fetch_add(1, Ordering::AcqRel) + 1;
+				async move {
+					// 第 1/2 次是握手失败（None），第 3 次真的接进来，
+					// 第 4 次返回 None 且 is_unusable() 为真（端点死亡）。
+					if attempt == 3 {
+						Some(42)
+					} else {
+						None
+					}
+				}
+			},
+			tx,
+			|| attempts.load(Ordering::Acquire) >= 4,
+		);
+		let consumer = async {
+			let got = rx.recv().await;
+			assert_eq!(got, Some(42), "握手失败后必须继续接受真正的连接");
+		};
+		tokio::time::timeout(TEST_TIMEOUT, async { tokio::join!(loop_fut, consumer) })
+			.await
+			.expect("握手失败不得让 accept 循环卡住或退出");
+		assert_eq!(attempts.load(Ordering::Acquire), 4, "前两次失败后应继续");
+	}
+
+	/// N3：accept 由独立任务驱动后，主循环 `select!` 的**其他分支先就绪**不会
+	/// 吞掉已经接到的连接 —— 它留在有界 channel 里，后面的轮次仍能取到。
+	///
+	/// 旧实现把 `transport.accept()`（内部 await 完整握手）直接放进 `select!`：
+	/// 只要别处先就绪，这个 future 就被丢弃，已经拿到的 `Incoming` 一起没了。
+	#[tokio::test]
+	async fn accepted_connection_survives_select_picking_another_branch_first() {
+		let attempts = AtomicUsize::new(0);
+		let (accepted_tx, mut accepted_rx) = mpsc::channel::<u32>(4);
+		let (cmd_tx, mut cmd_rx) = mpsc::channel::<()>(4);
+
+		let loop_fut = drive_accept_loop(
+			|| {
+				let attempt = attempts.fetch_add(1, Ordering::AcqRel) + 1;
+				async move {
+					if attempt == 1 {
+						Some(7) // 只接受一条，然后端点死亡退出
+					} else {
+						None
+					}
+				}
+			},
+			accepted_tx,
+			|| attempts.load(Ordering::Acquire) > 1,
+		);
+
+		let consumer = async {
+			// 两条命令先就绪：模拟 `select!` 里别的分支被优先处理。
+			cmd_tx.send(()).await.expect("cmd channel");
+			cmd_tx.send(()).await.expect("cmd channel");
+			for round in 0..2 {
+				tokio::select! {
+					biased;
+					_ = cmd_rx.recv() => {}
+					got = accepted_rx.recv() => panic!("第 {round} 轮命令分支应优先就绪，却先收到 {got:?}"),
+				}
+			}
+			// 命令处理完后，之前已经接到的连接仍然在队列里（没有被 select 取消吞掉）。
+			let got = accepted_rx.recv().await;
+			assert_eq!(
+				got,
+				Some(7),
+				"select 先就绪时，已经接受的连接必须留在队列里"
+			);
+			assert!(
+				accepted_rx.recv().await.is_none(),
+				"accept loop 退出后队列必须关闭（主循环据此 fail-fast）"
+			);
+		};
+
+		tokio::time::timeout(TEST_TIMEOUT, async { tokio::join!(loop_fut, consumer) })
+			.await
+			.expect("select 取消不得吞掉已接受的连接");
 	}
 }

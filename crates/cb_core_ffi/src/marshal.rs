@@ -311,9 +311,17 @@ pub fn parse_cfg(json: &str) -> anyhow::Result<cb_core::api::CoreConfig> {
 
 	// 2. 构造 AppConfig
 	let app_config = if let Some(app) = dto.app_config {
+		// 安全开关必须 **fail-closed**（B1）：旧实现把任何非 `DenyAll` 的值（含拼错的
+		// 策略名）静默当 `AllowAll`，于是“已禁用分享”可能被一个笔误翻转成“全放行”。
+		// 字段缺省仍走 `AppConfig::default()`（壳侧兼容）；未知值是参数错误。
 		let policy = match app.global_policy.as_deref() {
+			None | Some("AllowAll") => GlobalPolicy::AllowAll,
 			Some("DenyAll") => GlobalPolicy::DenyAll,
-			_ => GlobalPolicy::AllowAll,
+			Some(other) => {
+				return Err(FfiError::invalid_msg(format!(
+					"invalid app_config.global_policy: {other} (expected AllowAll|DenyAll)"
+				)));
+			}
 		};
 		AppConfig {
 			size_limits: app.size_limits.map(|l| l.into()).unwrap_or_default(),

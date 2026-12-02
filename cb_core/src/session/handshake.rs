@@ -207,6 +207,74 @@ pub(crate) fn validate_hello_ack_device(
 	Ok(())
 }
 
+/// S1（P0）：服务端 `Hello` 里 `device_id` 的拒绝原因；`None` = 可接受。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HelloDeviceIdProblem {
+	/// 空串 / 纯空白：没有任何身份可言。
+	Empty,
+	/// 自称本机 id（冒充本机）。
+	ImpersonatesLocal,
+	/// 形态非法：超长、不可打印字符、路径分隔符或 `:`、首尾带空白（仿冒近似 id）。
+	Malformed,
+}
+
+impl HelloDeviceIdProblem {
+	/// 稳定的短原因串：只写进日志/错误，**绝不**拼接对端可控的原始 id。
+	pub(crate) const fn as_str(self) -> &'static str {
+		match self {
+			Self::Empty => "empty_device_id",
+			Self::ImpersonatesLocal => "impersonates_local_device",
+			Self::Malformed => "malformed_device_id",
+		}
+	}
+}
+
+/// S1（P0）：服务端 `Hello` 的 `device_id` 是否可接受（纯函数，便于单测）。
+///
+/// 为什么必须在这里拦（不能只靠 TOFU / `ItemDelete` 的属主判定）：
+/// 1. 服务端没有拨号目标，`PeerIdentity::with_expected(None)` 让
+///    [`validate_hello_ack_device`] 对任何自称 id 都放行（它只比对"拨号目标 ==
+///    自称 id"，服务端没有目标）；
+/// 2. 随后 OPAQUE + TOFU `FirstPin` 会把这个自称 id **连同攻击者指纹**写进
+///    `trusted_peers`，等于把本机身份永久固定到攻击者的证书上；
+/// 3. `ItemDelete` 的属主判定是纯相等（`super::meta::item_delete_owner_allowed`），
+///    而本机条目落库时的 `owner_device_id` 就是本机 id —— 于是攻击者只要在 Hello
+///    里自称本机 id，就能远程软删本机条目并删掉 blob。
+///
+/// 同账号下的空 id / 非法 id 也一并拒绝：它们会被写进 `trusted_peers`、日志与
+/// 事件，既污染诊断输出，也让"谁是本机"的语义出现歧义。
+pub(crate) fn hello_device_id_problem(
+	local_device_id: &str,
+	advertised_device_id: &str,
+) -> Option<HelloDeviceIdProblem> {
+	if advertised_device_id.trim().is_empty() {
+		return Some(HelloDeviceIdProblem::Empty);
+	}
+	// 冒充本机优先于形态校验：本机 id 恰好"形态非法"（配置错误）时也要报出
+	// 真正的攻击面，而不是被 Malformed 掩盖。
+	if advertised_device_id == local_device_id {
+		return Some(HelloDeviceIdProblem::ImpersonatesLocal);
+	}
+	if !hello_device_id_is_well_formed(advertised_device_id) {
+		return Some(HelloDeviceIdProblem::Malformed);
+	}
+	None
+}
+
+/// `device_id` 的形态白名单：非空、≤ `crate::proto::limits::MAX_HELLO_DEVICE_ID_BYTES`、
+/// 可打印 ASCII、不含路径分隔符与 `:`、首尾无空白。
+///
+/// 与入站元数据的 `source_device_id`（`store::is_safe_meta_id`）同一套策略：
+/// 这个字符串会进 `trusted_peers`、日志与事件，不能带控制字符或路径语义；
+/// 首尾空白单独拒绝，避免 `" local-dev"` 这类"看起来就是本机"的近似 id。
+fn hello_device_id_is_well_formed(value: &str) -> bool {
+	value.len() <= crate::proto::limits::MAX_HELLO_DEVICE_ID_BYTES
+		&& value.trim() == value
+		&& value
+			.bytes()
+			.all(|b| (0x20..=0x7E).contains(&b) && !matches!(b, b'/' | b'\\' | b':'))
+}
+
 /// 握手期间的对端设备 ID 暂存区。
 ///
 /// `Hello`/`HelloAck` 里的 `device_id` 在 OPAQUE + TOFU 完成前**不可信**：

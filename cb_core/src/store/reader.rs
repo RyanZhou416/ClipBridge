@@ -142,16 +142,9 @@ impl StoreReader {
 		account_uid: &str,
 		limit: usize,
 	) -> anyhow::Result<Vec<ItemMeta>> {
+		// B5/D5：cursor 版（`list_history_metas_paged`）已删除——单列 keyset 配复合
+		// 排序会漏行，且无调用者。分页请走 [`Self::list_history_page`]。
 		self.with_conn(|conn| query_list_history_metas(conn, account_uid, limit))
-	}
-
-	pub fn list_history_metas_paged(
-		&self,
-		account_uid: &str,
-		limit: usize,
-		cursor: Option<i64>,
-	) -> anyhow::Result<Vec<ItemMeta>> {
-		self.with_conn(|conn| query_list_history_metas_paged(conn, account_uid, limit, cursor))
 	}
 
 	pub fn get_item_meta_by_id(&self, item_id: &str) -> anyhow::Result<Option<ItemMeta>> {

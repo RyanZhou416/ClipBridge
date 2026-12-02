@@ -27,7 +27,7 @@
 //! 3) **判据优先用 p50，mean 只作参考**：偶发的进程级停顿会把 mean 拉偏，它们
 //!    只值一行 `max`。
 //! 4) **先确认行标签对应的函数**：`list_history` 是单条 JOIN 的
-//!    `list_history_metas_paged`（本来就没有 N+1），`list_history_page` 才是逐行
+//!    `list_history_metas`（本来就没有 N+1），`list_history_page` 才是逐行
 //!    取 meta 的分页入口（H1 去 N+1 的对象）。两条路径各自有行，别对着错误的
 //!    行做前后对比。
 
@@ -282,7 +282,7 @@ fn seed_history(core: &Core, start: usize, count: usize, base_ts: i64) {
 /// `after_seq` 增量），`limit=100` 取满一页。
 ///
 /// 这条路径才是“每页逐行 `query_item_meta_by_id`”的 N+1 现场；`list_history` 那两行
-/// 走的是 `list_history_metas_paged`（本来就是一条 JOIN），因此不受 H1 影响、留作对照。
+/// 走的是 `list_history_metas`（本来就是一条 JOIN），因此不受 H1 影响、留作对照。
 fn sample_history_page_rows(rows: &mut Vec<(String, Stats)>, core: &Core, seeded_rows: usize) {
 	let first = core
 		.list_history_page(None, None, 100)
@@ -606,9 +606,7 @@ fn perf_probe() {
 	rows.push((
 		"list_history limit=100 @ 100 rows".to_string(),
 		sample_us(HISTORY_SAMPLES, 20, || {
-			let list = main_core
-				.list_history(100, None)
-				.expect("list_history 100 rows");
+			let list = main_core.list_history(100).expect("list_history 100 rows");
 			history_checksum = history_checksum.wrapping_add(list.len());
 		}),
 	));
@@ -732,9 +730,7 @@ fn perf_probe() {
 	rows.push((
 		"list_history limit=100 @ 1000 rows".to_string(),
 		sample_us(HISTORY_SAMPLES, 20, || {
-			let list = main_core
-				.list_history(100, None)
-				.expect("list_history 1000 rows");
+			let list = main_core.list_history(100).expect("list_history 1000 rows");
 			history_1000_checksum = history_1000_checksum.wrapping_add(list.len());
 		}),
 	));

@@ -399,3 +399,170 @@ async fn outbound_cap_refuses_content_get_without_growing_senders() {
 	senders.remove("transfer-0");
 	assert!(sender_admission(&senders, "transfer-new").is_none());
 }
+
+// -----------------------------------------------------------------------
+// T2：transfer_id 跨方向碰撞（登记失败必须拒绝本次传输）
+// T3：重复 ContentGet 去重（不 spawn、不覆盖）
+// -----------------------------------------------------------------------
+
+/// 构造一条最小的 `Receiving` 状态（只用于登记门禁测试，不启动任何真实任务）。
+fn receiving_fixture(transfer_id: &str) -> ReceiverState {
+	let (tx, _rx) = mpsc::channel(1);
+	// 已结束的占位任务只用于提供同类型的 AbortHandle。
+	let writer = crate::runtime::CoreTasks::new().spawn(async {});
+	let range = TransferRange {
+		offset: 0,
+		length: 16,
+	};
+	ReceiverState::Receiving {
+		transfer_id: transfer_id.to_string(),
+		item_id: format!("item-{transfer_id}"),
+		file_id: None,
+		expected_sha256: "a".repeat(64),
+		mime: "text/plain".to_string(),
+		tx,
+		budget: Arc::new(Semaphore::new(MAX_INFLIGHT_BYTES_PER_RECEIVER)),
+		stats: PayloadStats::new(now_ms()),
+		handle: writer.abort_handle(),
+		ranges: ReceiverRanges::from_plan(&[range], 16),
+		range_handles: HashMap::new(),
+		next_range_epoch: 0,
+		end_received: false,
+		end_wait_started_ms: 0,
+		total_bytes: 16,
+		hard_cap_bytes: 1024,
+		started_ts_ms: now_ms(),
+	}
+}
+
+/// T2：入站登记失败（同 id 已被另一方向占用）时**绝不 insert receiver**，
+/// 对方方向的槽位保持原样。
+///
+/// 历史缺陷：`let _ = transfer_register(..)` 忽略失败仍然 `insert`；之后收口
+/// `finish_transfer` 只按 id 查找，会把对方方向（正在读/写）的 tmp、permit 与
+/// `content_cache.present` 一起收掉 —— 接收侧就是删掉对端正在写的 tmp。
+#[tokio::test]
+async fn inbound_registration_conflict_must_not_insert_receiver() {
+	// 占位：模拟"另一方向"（出站发送）已经登记了同一个 id。
+	let mut registry = TransferRegistry::new();
+	assert!(registry.register("shared-id", None, Vec::new(), None));
+
+	let mut receivers: HashMap<String, ReceiverState> = HashMap::new();
+	let rejected = match register_inbound_transfer(
+		&mut registry,
+		&mut receivers,
+		"shared-id",
+		vec![PathBuf::from("/tmp/shared-id.part")],
+		receiving_fixture("shared-id"),
+	) {
+		Ok(()) => panic!("同 id 已登记时必须拒绝本次入站传输"),
+		Err(receiver) => *receiver,
+	};
+
+	assert!(
+		receivers.is_empty(),
+		"登记失败仍然 insert 会把对方方向的 tmp/permit 交给 finish_transfer 收口"
+	);
+	// 对方方向的槽位没有被覆盖，也没有被收口。
+	assert!(registry.contains("shared-id"));
+	assert_eq!(registry.state("shared-id"), Some(TransferState::Planned));
+
+	// 被退回的 receiver 仍带着 abort 句柄，调用方据此释放 writer。
+	match rejected {
+		ReceiverState::Receiving {
+			transfer_id,
+			handle,
+			..
+		} => {
+			assert_eq!(transfer_id, "shared-id");
+			handle.abort();
+		}
+		_ => panic!("必须把 Receiving 原样退回"),
+	}
+
+	// 对照：没有冲突时"登记 + 插入"必须同时生效（门禁不能把正常路径也挡掉）。
+	let mut registry = TransferRegistry::new();
+	let mut receivers = HashMap::new();
+	assert!(register_inbound_transfer(
+		&mut registry,
+		&mut receivers,
+		"fresh-id",
+		Vec::new(),
+		receiving_fixture("fresh-id"),
+	)
+	.is_ok());
+	assert!(receivers.contains_key("fresh-id"));
+	assert!(registry.contains("fresh-id"));
+}
+
+/// T3：重复的 `ContentGet`（同一 transfer_id）必须在准入阶段被忽略 ——
+/// 不 spawn、不覆盖已登记的 `SenderState`（旧任务否则再也无法取消）。
+#[tokio::test]
+async fn duplicate_content_get_is_ignored_without_overwriting_the_sender() {
+	let task = crate::runtime::CoreTasks::new().spawn(async {});
+	let mut senders: HashMap<String, SenderState> = HashMap::new();
+	senders.insert(
+		"dup-id".to_string(),
+		SenderState {
+			handle: task.abort_handle(),
+			bytes_sent: 4096,
+			started_ts_ms: 1,
+		},
+	);
+
+	// 本端自己的出站传输：注册表里当然有同 id —— 必须先判 Duplicate 而不是冲突，
+	// 否则每个重复请求都会被回一条无意义的 ContentDenied。
+	match content_get_admission(&senders, true, "dup-id") {
+		ContentGetAdmission::Duplicate => {}
+		other => panic!("重复 ContentGet 必须被忽略，实际: {other:?}"),
+	}
+	assert_eq!(senders.len(), 1);
+	assert_eq!(
+		senders.get("dup-id").map(|state| state.bytes_sent),
+		Some(4096),
+		"重复请求不得覆盖已登记的上传统计/abort 句柄"
+	);
+}
+
+/// T2：同 id 已被另一方向占用（注册表有、`senders` 没有）→ 非致命拒绝，绝不 insert。
+#[tokio::test]
+async fn content_get_for_a_cross_direction_id_is_denied_non_fatally() {
+	let senders: HashMap<String, SenderState> = HashMap::new();
+	match content_get_admission(&senders, true, "collision-id") {
+		ContentGetAdmission::Deny(denial) => match *denial {
+			CtrlMsg::ContentDenied { req_id, code, .. } => {
+				assert_eq!(req_id, "collision-id");
+				assert_eq!(code, "TRANSFER_ID_CONFLICT");
+			}
+			other => panic!("必须使用非致命的 ContentDenied，实际: {other:?}"),
+		},
+		other => panic!("跨方向 id 冲突必须用非致命的 ContentDenied 拒绝，实际: {other:?}"),
+	}
+
+	// `senders` 满员时仍先判 id 冲突：拒绝路径既不 insert，也不把冲突当"并发已满"。
+	let mut full: HashMap<String, SenderState> = HashMap::new();
+	for index in 0..MAX_CONCURRENT_SENDERS {
+		let task = crate::runtime::CoreTasks::new().spawn(async {});
+		full.insert(
+			format!("active-{index}"),
+			SenderState {
+				handle: task.abort_handle(),
+				bytes_sent: 0,
+				started_ts_ms: 0,
+			},
+		);
+	}
+	assert!(matches!(
+		content_get_admission(&full, true, "collision-id"),
+		ContentGetAdmission::Deny(_)
+	));
+	assert!(matches!(
+		content_get_admission(&full, false, "fresh-id"),
+		ContentGetAdmission::Deny(_)
+	));
+	// 重复请求本端自己的出站 id：Duplicate 优先，不消耗名额也不拒绝对端。
+	assert!(matches!(
+		content_get_admission(&full, true, "active-0"),
+		ContentGetAdmission::Duplicate
+	));
+}

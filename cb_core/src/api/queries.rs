@@ -109,8 +109,22 @@ impl Core {
 		}))
 	}
 
+	/// §4.8.1：本次 Core 实例的 `instance_id`（**唯一来源** = 事件 sink，事件信封里
+	/// 用的就是它）。
+	///
+	/// C ABI 边界（`cb_init` / `cb_get_status`）必须转发这个值，不许另造第二个 id：
+	/// 外壳拿它和事件信封比对，两个 id 会让「正常重启」被误判成「Core 重建」并清空
+	/// 本地投影（B1 的 P0 回归点）。
+	pub fn instance_id(&self) -> &str {
+		self.inner.event_instance_id()
+	}
+
 	/// 查询入口的存活检查（关闭中一律拒绝，§4.4.9）。
-	fn ensure_query_ready(&self) -> anyhow::Result<()> {
+	///
+	/// `pub(crate)`：`api/mod.rs` 的两条 §4.5.4 分页查询（`list_history_page` /
+	/// `list_peers_page`）与这里的所有查询共用同一道门与同一条错误文案
+	/// （B5/D3：它们曾经漏掉关闭守卫，关闭后仍会读只读池/内存投影）。
+	pub(crate) fn ensure_query_ready(&self) -> anyhow::Result<()> {
 		if self.inner.is_shutting_down() {
 			anyhow::bail!("core already shutdown");
 		}
@@ -133,16 +147,21 @@ impl Core {
 		}
 	}
 
-	pub fn list_history(&self, limit: usize, cursor: Option<i64>) -> anyhow::Result<Vec<ItemMeta>> {
+	/// 查询历史元数据（**只保留 `limit`，不支持分页**）。
+	///
+	/// B5/D5：旧签名带 `cursor: Option<i64>`，但那份实现用**单列** keyset
+	/// （`h.sort_ts_ms < cursor`）去翻一个按 `(sort_ts_ms DESC, history_id DESC)`
+	/// 复合键排序的结果：同一毫秒有多行时整批同行值的行会被静默漏掉。该参数
+	/// 已删除；需要分页请用 §4.5.4 的 [`Core::list_history_page`]（双向 keyset +
+	/// `change_seq` 增量）。
+	pub fn list_history(&self, limit: usize) -> anyhow::Result<Vec<ItemMeta>> {
 		if self.inner.is_shutting_down() {
 			anyhow::bail!("core already shutdown");
 		}
 		// Task B：查询走只读连接池，不再等待写连接的 WAL checkpoint。
-		self.inner.store_reader().list_history_metas_paged(
-			&self.inner.config().account_uid,
-			limit,
-			cursor,
-		)
+		self.inner
+			.store_reader()
+			.list_history_metas(&self.inner.config().account_uid, limit)
 	}
 
 	pub fn get_item_meta(&self, item_id: &str) -> anyhow::Result<Option<ItemMeta>> {

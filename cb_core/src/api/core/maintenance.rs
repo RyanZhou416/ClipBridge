@@ -456,6 +456,36 @@ pub(crate) fn sweep_orphan_blobs_best_effort(
 	}
 }
 
+/// B8 / §4.5.1：删除一份**已无存活引用**的缓存内容 —— **先**写回 `present=0`，
+/// 写回成功**之后**才删 blob。
+///
+/// 本地删除（[`crate::api::Core::delete_item_local`]）与远程 `ItemDelete`
+/// （`session/control.rs`）共用本函数：同一个不变量不该在两个删除入口各写一套顺序。
+///
+/// # 为什么顺序不可交换
+///
+/// 旧顺序是「先 `remove_blob`、后 `mark_cache_missing`」：写回失败就留下
+/// `present=1` 但 blob 已不存在的行 —— 账实相反，读路径会认为内容仍在缓存里，
+/// 而且没有任何后续维护能把它改回来。交换之后失败方向变成安全侧：
+/// `present=0` 但 blob 还在，只是暂时多占空间（由 GC / 孤儿清扫收敛）。
+///
+/// # 返回
+///
+/// - `Ok(())`：`present` 已写回 0，blob 已尝试删除（删不掉只影响空间，不影响语义）；
+/// - `Err(_)`：**写回失败，blob 未被删除**（blob 与 `present` 保持一致）。调用方
+///   必须把错误记成 warn 并跳过本次删除 —— 下一次删除或 GC 会重试。
+pub(crate) fn delete_cache_entry_missing_first(
+	store: &StoreHandle,
+	cas: &Cas,
+	sha256_hex: &str,
+) -> anyhow::Result<()> {
+	// 写回必须成功才算“内容已经不在缓存里”；失败时下面一行根本不会执行。
+	store.mark_cache_missing(sha256_hex.to_string(), now_ms())?;
+	// 写回已成功：blob 删不掉只会暂时多占空间（安全侧），不改变 present 语义。
+	let _ = cas.remove_blob(sha256_hex);
+	Ok(())
+}
+
 #[cfg(test)]
 mod history_retention_config_tests {
 	use super::resolve_history_retention;

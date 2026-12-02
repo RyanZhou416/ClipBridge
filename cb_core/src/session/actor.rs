@@ -55,9 +55,106 @@ impl Drop for TerminatedGuard {
 	}
 }
 
+/// S2：控制帧写出的失败分类。
+///
+/// 必须把「写超时」与「底层错误」分开：超时是**对端不读控制流**的唯一证据，
+/// 日志里要明确写出来，否则排障时会被误当成普通的连接错误。
+#[derive(Debug)]
+pub(crate) enum CtrlWriteFailure {
+	/// 写预算内没有把整帧交给传输层（对端不读流 / 链路黑洞）。
+	Timeout { deadline: Duration },
+	/// 底层连接 / 编解码错误。
+	Transport(String),
+}
+
+impl CtrlWriteFailure {
+	/// 统一日志出口（英文 + 中文 + 机器码），由 [`SessionActor::send_ctrl`] 在
+	/// 返回 Err 之前调用：写超时必须在日志里写明是"写超时"，而不是含糊的
+	/// "send failed"。
+	pub(crate) fn log(&self, log_sink: &crate::logs::LogSink, kind: &str, device_id: &str) {
+		match self {
+			Self::Timeout { deadline } => log_sink.log_error(
+				"Session",
+				&format!(
+					"Control frame WRITE TIMEOUT after {deadline:?}: msg={kind}, device_id={device_id}; \
+					 terminating session (peer is not reading the control stream)"
+				),
+				Some(&format!(
+					"控制面写入超时（{deadline:?}），终止会话: 消息={kind}，设备ID={device_id}（对端未读取控制流）"
+				)),
+				Some("CTRL_WRITE_TIMEOUT"),
+			),
+			Self::Transport(error) => log_sink.log_error(
+				"Session",
+				&format!(
+					"Control frame write failed: msg={kind}, device_id={device_id}, error={error}"
+				),
+				Some(&format!(
+					"控制面写入失败: 消息={kind}，设备ID={device_id}，错误={error}"
+				)),
+				Some("CTRL_WRITE_FAILED"),
+			),
+		}
+	}
+}
+
+impl std::fmt::Display for CtrlWriteFailure {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		match self {
+			Self::Timeout { deadline } => write!(
+				f,
+				"Control frame write timeout after {deadline:?} \
+				 (peer is not reading the control stream); terminating session"
+			),
+			Self::Transport(error) => write!(f, "Failed to send CtrlMsg: {error}"),
+		}
+	}
+}
+
+impl std::error::Error for CtrlWriteFailure {}
+
+/// S2：把一帧控制消息写进 `sink`，最多等 `deadline`（`None` = 无界，仅排障）。
+///
+/// 单独抽成泛型函数有两个目的：
+/// 1. 写预算的唯一收口 —— 所有控制帧都从这里出去，不会有人忘记加超时；
+/// 2. **不建立 QUIC 连接**也能回归"对端不读流 → 写超时 → 返回 Err"这条 P0 路径：
+///    测试喂一个 `poll_ready` 永远 `Pending` 的 Sink 即可。
+///
+/// 契约：返回 Err（尤其 `Timeout`）后**调用方必须结束会话**，不得在这条流上继续
+/// 写 —— 超时是 `.await` 被取消，帧可能已经写出前半截，继续写只会把后续帧接在
+/// 半帧后面。
+pub(crate) async fn write_ctrl_frame<S>(
+	sink: &mut S,
+	msg: CtrlMsg,
+	deadline: Option<Duration>,
+) -> std::result::Result<(), CtrlWriteFailure>
+where
+	S: futures::Sink<CBFrame> + Unpin,
+	S::Error: std::fmt::Display,
+{
+	let frame = CBFrame::Control(Box::new(msg));
+	let Some(deadline) = deadline else {
+		// `CB_CTRL_WRITE_TIMEOUT_MS=0`：显式回到旧的无界语义（仅排障）。
+		return sink
+			.send(frame)
+			.await
+			.map_err(|error| CtrlWriteFailure::Transport(error.to_string()));
+	};
+	match tokio::time::timeout(deadline, sink.send(frame)).await {
+		Ok(Ok(())) => Ok(()),
+		Ok(Err(error)) => Err(CtrlWriteFailure::Transport(error.to_string())),
+		Err(_elapsed) => Err(CtrlWriteFailure::Timeout { deadline }),
+	}
+}
+
 pub struct SessionActor {
 	pub(crate) role: SessionRole,
 	pub(crate) writer: FramedWrite<SendStream, CBFrameCodec>,
+	/// S2：控制面写已经超时/失败过一次后置位 —— 之后所有 `send_ctrl` 立即返回
+	/// Err，不再各消耗一份写预算。一次写失败就足以说明对端不读控制流（或连接
+	/// 已坏）；若还允许"忽略错误继续发"，`let _ = send_ctrl(..)` 的调用点会让
+	/// 同一个死会话继续按 5s/帧 的节奏占住入站控制槽位。
+	pub(crate) ctrl_write_failed: bool,
 	pub(crate) reader: FramedRead<RecvStream, CBFrameCodec>,
 	pub(crate) config: Arc<CoreConfig>,
 	pub(crate) sink: Arc<dyn CoreEventSink>,
@@ -349,11 +446,38 @@ impl SessionActor {
 		);
 	}
 
+	/// 发送一条控制消息。
+	///
+	/// S2：写有上限（[`crate::runtime::budget::CTRL_WRITE_TIMEOUT`]）。超时即认为
+	/// 对端不读控制流，**返回 Err 结束会话**：`run_loop` 的分支体会把 Err 一路传到
+	/// `run_actor` 退出 → `Terminated` → `SessionHandle` 被 `maintain_sessions`
+	/// 回收，64 个入站控制槽位里的这一个才真正释放。
+	///
+	/// 不在这里 `spawn` 一个后台写任务：那会改变控制帧的写出顺序（同一流上的
+	/// 帧序是协议契约），也会让"写失败"不再与"会话结束"同步。
 	pub(crate) async fn send_ctrl(&mut self, msg: CtrlMsg) -> Result<()> {
-		self.writer
-			.send(CBFrame::Control(Box::new(msg)))
-			.await
-			.context("Failed to send CtrlMsg")
+		let kind = ctrl_msg_kind(&msg);
+		if self.ctrl_write_failed {
+			// 连接已被判定不可用：立刻失败，不再消耗第二份写预算。
+			anyhow::bail!(
+				"Control frame write skipped: a previous control write on this session already failed \
+				 (msg={kind}); session must terminate"
+			);
+		}
+		let deadline = crate::runtime::budget::ctrl_write_timeout();
+		let device_id = self
+			.peer_identity
+			.display()
+			.unwrap_or("unknown")
+			.to_string();
+		match write_ctrl_frame(&mut self.writer, msg, deadline).await {
+			Ok(()) => Ok(()),
+			Err(failure) => {
+				self.ctrl_write_failed = true;
+				failure.log(&self.log_sink, kind, &device_id);
+				Err(failure.into())
+			}
+		}
 	}
 
 	pub(crate) async fn handle_frame(&mut self, frame: CBFrame) -> Result<()> {

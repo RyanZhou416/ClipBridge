@@ -120,8 +120,11 @@ impl Inner {
 		// runtime 基座 + CPU 槽位。
 		health.executor("runtime", ExecutorHealth::new(ExecutorState::Ok));
 		health.tasks_alive = self.tasks_alive();
+		// B5/D4：`total` 必须是本 Core 真实建出的槽位数（`CpuSlots` 的容量），
+		// 不能硬编码 `CPU_SLOTS_MAX` —— 那只是上限；1~2 核机器上真实槽位是 1，
+		// 硬编码会让 total/available 不同源、读出假的空闲度（§4.4.8：只报真实值）。
 		health.cpu_slots = CpuSlotHealth {
-			total: crate::runtime::budget::CPU_SLOTS_MAX,
+			total: self.runtime().total_cpu_slots(),
 			available: self.runtime().available_cpu_slots(),
 		};
 

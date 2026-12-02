@@ -36,6 +36,21 @@ use crate::transport::Transport;
 
 mod data_link_job;
 
+/// 网络主循环的退出原因。
+///
+/// B4（N1/N2）：端点死亡是**不可恢复**的（本轮不实现 Transport 重建），必须
+/// fail-fast 退出并把原因交给宿主记日志——绝不允许主循环在 `accept() == None`
+/// 上 100% CPU 空转，也绝不静默消失。
+pub(super) enum NetRunExit {
+	/// 收到 `NetCmd::Shutdown`（或命令面关闭）：正常关闭，没有故障。
+	Shutdown,
+	/// Transport 端点不可用（quinn driver 丢失）：本次网络执行体以**降级**退出。
+	///
+	/// `detail` 是可读原因（进 error 日志；线程退出后命令 channel 关闭，Core 侧
+	/// `health.executors["net"]` 会显示 `CLOSED`）。
+	TransportUnusable { detail: String },
+}
+
 /// 后台建立一条 C1 数据连接并投递传输请求所需的全部上下文。
 ///
 /// 建立流程放在独立 `tokio::spawn` 里：拨号 + QUIC + OPAQUE/TOFU 握手可能要
@@ -66,7 +81,33 @@ struct DataLinkJob {
 }
 
 impl NetManager {
-	pub(super) async fn run(mut self) {
+	/// 端点死亡 → 记录**可见降级**信号并返回 fail-fast 退出原因。
+	///
+	/// 这是主循环唯一的“故障退出”出口：日志 + 退出原因（宿主随后记执行体退出；
+	/// 线程结束时命令 channel 关闭，健康面 `net` 执行体变 `CLOSED`）。
+	fn exit_transport_unusable(&self, observed: &str) -> NetRunExit {
+		let detail = self.transport.dead_reason().unwrap_or_else(|| {
+			if self.transport.is_shutdown() {
+				"transport already shut down".to_string()
+			} else {
+				"endpoint accept stream ended (quinn driver lost or endpoint closed)".to_string()
+			}
+		});
+		let message_en = format!(
+			"Network manager exiting: transport endpoint unusable ({observed}; {detail}). \
+			 Networking is now degraded; no transport rebuild in this build."
+		);
+		let message_zh_cn = format!(
+			"网络执行体退出：传输端点不可用（{observed}；{detail}）。网络已降级；\
+			 本版本不重建 Transport。"
+		);
+		self.log_sink
+			.log_error("Network", &message_en, Some(&message_zh_cn), Some(&detail));
+		eprintln!("[NetManager] {message_en}");
+		NetRunExit::TransportUnusable { detail }
+	}
+
+	pub(super) async fn run(mut self) -> NetRunExit {
 		// 每秒检查一次，用于快速响应重连
 		let mut cleanup_ticker = interval(Duration::from_secs(1));
 		loop {
@@ -323,9 +364,15 @@ impl NetManager {
 					}
 				}
 
-				// 4. 入站控制连接
-				conn = self.transport.accept() => {
-					if let Some(conn) = conn {
+				// 4. 入站控制连接（N3：accept/握手由独立任务驱动 —— 见 host 的
+				//    `drive_accept_loop`。select! 只等待“已完成握手”的连接，
+				//    别的分支先就绪时不会取消 accept、也就不会吞掉半开连接）。
+				//
+				//    N1：channel 关闭 = accept loop 退出（端点 driver 丢失）；
+				//    此时必须 fail-fast 退出主循环，绝不在立刻 ready 的 `None`
+				//    上 100% CPU 空转。
+				accepted = self.control_accept_rx.recv() => {
+					if let Some(conn) = accepted {
 						let addr = conn.remote_address();
 						// F4.1：控制端口是公开监听的，认证前的每条连接都会占用
 						// 会话槽位/握手 CPU。超过上限时直接 close，绝不 spawn actor。
@@ -373,6 +420,10 @@ impl NetManager {
 							self.sessions.push(handle.clone());
 							self.inbound_control_sessions.push(handle);
 						}
+					} else {
+						// accept 队列关闭 = 控制端点不可恢复（driver 丢失/已关闭）。
+						// 记 error 并退出：可见降级，不静默、不空转。
+						return self.exit_transport_unusable("control accept loop ended");
 					}
 				}
 
@@ -424,9 +475,18 @@ impl NetManager {
 
 				// 5. 定期维护 (清理死链 + 管理退避)
 				_ = cleanup_ticker.tick() => {
+					// N1/N2 fail-fast：任何端点死亡都不可恢复（本轮不重建 Transport）。
+					// 控制端点死亡会立刻从上面的 accept 队列关闭被发现；数据端点
+					// 死亡由这里在 ≤1 tick 内发现，避免主循环继续跑在一个残缺的
+					// Transport 上（数据 accept loop 自己也已退出）。
+					if self.transport.is_unusable() {
+						return self.exit_transport_unusable("periodic transport check");
+					}
 					self.maintain_sessions();
 				}
 			}
 		}
+
+		NetRunExit::Shutdown
 	}
 }

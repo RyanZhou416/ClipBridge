@@ -3,7 +3,9 @@
 // SIZE-session 阶段 2（纯移动，零行为变更）：从 `session/handshake.rs` 原样搬来的
 // `#[cfg(test)] mod auth_gate_tests` 模块体；模块路径与用例名完全不变。
 
-use super::{ctrl_is_pre_auth_allowed, ctrl_msg_kind};
+use super::{
+	ctrl_is_pre_auth_allowed, ctrl_msg_kind, hello_device_id_problem, HelloDeviceIdProblem,
+};
 use crate::proto::{AuthSessionFlags, CtrlMsg, TransferRange, PROTOCOL_VERSION};
 
 /// 未完成 OPAQUE 之前，任何业务消息都必须被认证闸门拒绝。
@@ -124,4 +126,81 @@ fn handshake_messages_are_allowed_before_auth() {
 			ctrl_msg_kind(&msg)
 		);
 	}
+}
+
+// ---------------------------------------------------------------------------
+// S1（P0）：服务端 Hello 不得自称本机 device_id
+// ---------------------------------------------------------------------------
+
+/// S1（P0）回归：冒充本机 id 的 Hello 必须在握手入口被拒。
+///
+/// 攻击链（本用例锁住第一环，也就切断了整条链）：
+/// ① 服务端没有拨号目标（`PeerIdentity::with_expected(None)`），
+///    `validate_hello_ack_device` 对任何自称 id 都放行；
+/// ② 随后 OPAQUE + TOFU `FirstPin` 把"本机 id + 攻击者指纹"写进 `trusted_peers`；
+/// ③ `ItemDelete` 的属主判定是纯相等，而本机条目的 `owner_device_id` 就是本机 id
+///    → 攻击者软删本机条目并删 blob。
+///
+/// ②③ 之所以只能在 ① 拦截：③ 的判定本身没有"本机 id 不能来自网络"这条信息
+/// （纯相等，见下面第二条断言），一旦身份被固定就再也分不出来了。
+#[test]
+fn hello_device_id_cannot_impersonate_local_device() {
+	// ① 闸门：自称本机 → ImpersonatesLocal（不是接受）。handler 拿到
+	//    `Some(problem)` 就回 AuthFail + Close 并 `bail!`（见
+	//    `SessionActor::reject_invalid_hello_device`），因此这里返回 Some 等价于
+	//    "Hello 被拒、会话不会进入 OPAQUE"。
+	let problem = hello_device_id_problem("local-dev", "local-dev")
+		.expect("冒充本机的 Hello 必须被识别并拒绝");
+	assert_eq!(problem, HelloDeviceIdProblem::ImpersonatesLocal);
+	assert_eq!(
+		problem.as_str(),
+		"impersonates_local_device",
+		"拒绝原因必须可诊断（写日志/错误码用）"
+	);
+
+	// ③ 说明"为什么不能在后面拦"：属主判定是纯相等，本机 id 一旦被 TOFU 固定，
+	//    ItemDelete 就会认这个冒名身份。
+	assert!(
+		crate::session::meta::item_delete_owner_allowed(Some("local-dev"), "local-dev"),
+		"属主判定是纯相等 —— 这正是必须在 Hello 拒绝冒充的原因"
+	);
+
+	// 正常远端不受影响。
+	assert_eq!(hello_device_id_problem("local-dev", "peer-dev"), None);
+}
+
+/// S1（P0）回归：同账号下的空 / 空白 / 超长 / 非法字符 id 一律拒绝。
+///
+/// 这些字符串会进 `trusted_peers`、日志与事件：空 id 让"谁是设备"语义塌陷，
+/// 超长/控制字符污染诊断输出，路径分隔符与 `:` 与元数据 ID 白名单冲突。
+#[test]
+fn hello_device_id_rejects_empty_and_malformed_ids() {
+	let local = "local-dev";
+	for (advertised, expected) in [
+		("", HelloDeviceIdProblem::Empty),
+		("   ", HelloDeviceIdProblem::Empty),
+		("\t\n", HelloDeviceIdProblem::Empty),
+		// 超长（上限 128 = 与入站元数据 source_device_id 对齐）
+		(&"x".repeat(129), HelloDeviceIdProblem::Malformed),
+		// 控制字符 / 不可打印 ASCII
+		("dev\u{7}", HelloDeviceIdProblem::Malformed),
+		("dev\u{1b}[31m", HelloDeviceIdProblem::Malformed),
+		// 路径分隔符与 `:`（与元数据 ID 白名单同一策略）
+		("dev/../x", HelloDeviceIdProblem::Malformed),
+		("dev\\x", HelloDeviceIdProblem::Malformed),
+		("dev:1", HelloDeviceIdProblem::Malformed),
+		// 首尾空白：`" local-dev"` 是"看起来像本机"的近似 id，必须拒绝
+		(" local-dev", HelloDeviceIdProblem::Malformed),
+		("local-dev ", HelloDeviceIdProblem::Malformed),
+	] {
+		assert_eq!(
+			hello_device_id_problem(local, advertised),
+			Some(expected),
+			"非法 Hello device_id 必须被拒绝: {advertised:?}"
+		);
+	}
+
+	// 边界：恰好 128 字节的合法 id 仍然放行（上限是 `<` 还是 `<=` 的回归点）。
+	let max_len_id = "a".repeat(128);
+	assert_eq!(hello_device_id_problem(local, &max_len_id), None);
 }

@@ -62,6 +62,9 @@ impl SessionActor {
                             &format!("Hello message received: remote_device_id={device_id}, remote_account_uid={account_uid}"),
                             Some(&format!("Hello 消息已接收: 远程设备ID={device_id}，远程账号={account_uid}")),
 					);
+					// S1：自称本机/空/非法的 device_id 一律拒绝（详见该方法文档）。
+					self.reject_invalid_hello_device(msg_id.clone(), &device_id)
+						.await?;
 					if account_uid != self.config.account_uid {
 						self.log_sink.log_error(
                                 "Session",
@@ -551,19 +554,9 @@ impl SessionActor {
 					} => {
 						if let Some(sha) = sha256 {
 							if remove_blob {
-								// `remove_blob` 会遍历整个 downloads/ 树，`mark_cache_missing`
-								// 是 SQLite 写：两者都放进 spawn_blocking，避免占住 worker。
-								let store = self.store.clone();
-								let cas = self.cas.clone();
-								let sha_for_disk = sha.clone();
-								tokio::task::spawn_blocking(move || {
-									let _ = cas.remove_blob(&sha_for_disk);
-									let now = now_ms();
-									let _ = store.run_write(move |guard| {
-										guard.mark_cache_missing(&sha_for_disk, now)
-									});
-								})
-								.await?;
+								// B8：先写回 present=0，写回成功才删 blob（实现见
+								// `meta::apply_item_delete_blob_removal`，与本地删除共用）。
+								self.apply_item_delete_blob_removal(&item_id, &sha).await?;
 							} else {
 								self.log_sink.log_debug(
 									"Session",

@@ -4,6 +4,60 @@
 
 use super::*;
 
+/// 一条已通过头部校验的数据流，相对区间计划应执行的动作（T4）。
+///
+/// 历史缺陷：`route_range_header` 把「已 Attached」也判成 `Duplicate`，
+/// `attach_payload` 收到后**静默 return** —— 发送端在网络错误后的合法重试
+/// （同一区间重开一条流）会被丢掉，接收端再也等不到该区间的 FIN，只能靠
+/// `ContentEnd` 宽限超时把整条传输判死。现在把三种情况分开：
+/// - 计划内未接入 / 上次失败：正常接入；
+/// - 同区间已有一条流在跑：作废旧流，由新流接管（重试继续）；
+/// - 区间已完成：丢弃新流（重写已校验完成的区间会把账本拉回未完成状态）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RangeStreamAction {
+	/// 正常接入（首次接入，或该区间上次失败后的合法重试）。
+	Attach(usize),
+	/// 同一区间已有一条流在跑：作废旧流，由新流接管。
+	Supersede(usize),
+	/// 该区间已完成：丢弃这条流（只记日志，不再静默）。
+	FinishedDuplicate(usize),
+}
+
+/// 数据流相对区间计划的完整判定（纯函数，供 `attach_payload` 与无 socket 回归共用）。
+///
+/// "同一区间连续两条流"是 T4 的核心回归：第一条还在跑时第二条必须**接管**，
+/// 否则合法重试会被静默丢弃。
+pub(crate) fn range_stream_action(
+	ranges: &ReceiverRanges,
+	offset: u64,
+	length: u64,
+) -> std::result::Result<RangeStreamAction, (&'static str, String)> {
+	match route_range_header(ranges, offset, length) {
+		RangeRoute::Attach(index) | RangeRoute::Retry(index) => {
+			Ok(RangeStreamAction::Attach(index))
+		}
+		RangeRoute::Duplicate(index) => match ranges.slots.get(index).map(|slot| slot.state) {
+			Some(RangeSlotState::Attached) => Ok(RangeStreamAction::Supersede(index)),
+			Some(RangeSlotState::Finished) => Ok(RangeStreamAction::FinishedDuplicate(index)),
+			// 防御：actor 单线程，判定与消费在同一临界区内；真出现了也按"接入"处理，
+			// 绝不静默丢流。
+			_ => Ok(RangeStreamAction::Attach(index)),
+		},
+		RangeRoute::Overlap => Err((
+			"TRANSFER_RANGE_OVERLAP",
+			format!("range {offset}+{length} overlaps a planned range"),
+		)),
+		RangeRoute::LengthMismatch => Err((
+			"TRANSFER_RANGE_LENGTH_MISMATCH",
+			format!("range at offset {offset} has length {length}, which does not match the plan"),
+		)),
+		RangeRoute::Unexpected => Err((
+			"TRANSFER_RANGE_UNEXPECTED",
+			format!("range {offset}+{length} is not part of the declared plan"),
+		)),
+	}
+}
+
 impl SessionActor {
 	/// 丢弃所有仍在等待 `ContentBegin` 的数据流（receiver 被拒绝/已存在时）。
 	pub(crate) fn drop_pending_payload(&mut self, req_id: &str) {
@@ -53,11 +107,12 @@ impl SessionActor {
 	}
 
 	/// 把一条**区间**数据流接入已登记的 receiver：启动该区间的接收任务并登记
-	/// abort 句柄。同一 req_id 的多个区间可以并发、乱序接入。
+	/// abort 句柄与接入代次。同一 req_id 的多个区间可以并发、乱序接入。
 	///
 	/// - 元数据不一致 → 整传输失败（`TRANSFER_HEADER_MISMATCH`）；
 	/// - 区间与计划不匹配 → 重叠/错位/未声明/长度不符，整传输失败；
-	/// - 重复区间（已接入或已完成）→ 只丢弃这条流，不动传输。
+	/// - 同一区间已有一条流在跑 → 作废旧流、由新流接管（T4：合法重试不丢）；
+	/// - 区间已完成 → 丢弃这条流（记 warn，不再静默）。
 	pub(crate) async fn attach_payload(&mut self, opened: PayloadOpened) -> Result<()> {
 		let req_id = opened.header.req_id.clone();
 
@@ -85,54 +140,29 @@ impl SessionActor {
 					format!("payload header rejected: {detail}"),
 				))
 			} else {
-				match route_range_header(ranges, opened.header.offset, opened.header.length) {
-					RangeRoute::Attach(index) | RangeRoute::Retry(index) => Ok(index),
-					RangeRoute::Duplicate => Err((
-						"TRANSFER_RANGE_DUPLICATE",
-						format!(
-							"range {}+{} is already attached/finished",
-							opened.header.offset, opened.header.length
-						),
-					)),
-					RangeRoute::Overlap => Err((
-						"TRANSFER_RANGE_OVERLAP",
-						format!(
-							"range {}+{} overlaps a planned range",
-							opened.header.offset, opened.header.length
-						),
-					)),
-					RangeRoute::LengthMismatch => Err((
-						"TRANSFER_RANGE_LENGTH_MISMATCH",
-						format!(
-							"range at offset {} has length {}, which does not match the plan",
-							opened.header.offset, opened.header.length
-						),
-					)),
-					RangeRoute::Unexpected => Err((
-						"TRANSFER_RANGE_UNEXPECTED",
-						format!(
-							"range {}+{} is not part of the declared plan",
-							opened.header.offset, opened.header.length
-						),
-					)),
-				}
+				range_stream_action(ranges, opened.header.offset, opened.header.length)
 			}
 		};
 
-		let index = match routing {
-			Ok(index) => index,
+		let (index, supersede) = match routing {
+			Ok(RangeStreamAction::Attach(index)) => (index, false),
+			Ok(RangeStreamAction::Supersede(index)) => (index, true),
+			Ok(RangeStreamAction::FinishedDuplicate(_)) => {
+				// 区间已 FIN 且字节数正确：数据已验证完成，重写只会破坏账本状态。
+				self.log_sink.log_warn(
+					"Session",
+					&format!(
+						"Dropping duplicate payload stream for a finished range: transfer_id={req_id}, offset={}, length={}",
+						opened.header.offset, opened.header.length
+					),
+					Some(&format!(
+						"丢弃已完成区间的重复数据流: 传输ID={req_id}，偏移={}，长度={}",
+						opened.header.offset, opened.header.length
+					)),
+				);
+				return Ok(());
+			}
 			Err((code, detail)) => {
-				if code == "TRANSFER_RANGE_DUPLICATE" {
-					// 重复流只影响它自己：丢掉句柄（drop 会复位该流），传输继续。
-					self.log_sink.log_warn(
-						"Session",
-						&format!(
-							"Rejecting duplicate range stream: transfer_id={req_id}, {detail}"
-						),
-						Some(&format!("拒绝重复的区间数据流: 传输ID={req_id}，{detail}")),
-					);
-					return Ok(());
-				}
 				self.log_sink.log_error(
 					"Session",
 					&format!(
@@ -166,12 +196,32 @@ impl SessionActor {
 			hard_cap_bytes,
 			ranges,
 			range_handles,
+			next_range_epoch,
 			..
 		}) = self.receivers.get_mut(&req_id)
 		else {
 			return Ok(());
 		};
 		let range = ranges.slots[index];
+		// T4：同一区间的新流接管 —— 作废旧流（abort 后它的读取任务立即结束，连接侧
+		// 复位该流），并领取一个**递增**的代次：旧流若已经把事件排进通道，代次不匹配
+		// 会被丢弃，绝不会被误记到新流上。
+		let epoch = *next_range_epoch;
+		*next_range_epoch = next_range_epoch.saturating_add(1);
+		if let Some(previous) = range_handles.remove(&range.offset) {
+			previous.handle.abort();
+			self.log_sink.log_info(
+				"Session",
+				&format!(
+					"Superseded in-flight range stream: transfer_id={req_id}, offset={}, previous_epoch={}, new_epoch={epoch}, retry={supersede}",
+					range.offset, previous.epoch
+				),
+				Some(&format!(
+					"已作废仍在跑的旧区间流并交由新流接管: 传输ID={req_id}，偏移={}，旧代次={}，新代次={epoch}，重试={supersede}",
+					range.offset, previous.epoch
+				)),
+			);
+		}
 		ranges.set_state(index, RangeSlotState::Attached);
 		let receiver_task_inbox = ReceiverInbox::new(tx.clone(), budget.clone(), range.offset);
 		let stats_clone = stats.clone();
@@ -190,6 +240,7 @@ impl SessionActor {
 					item_id_clone,
 					range.offset,
 					range.length,
+					epoch,
 					total,
 					hard_cap,
 					receiver_task_inbox,
@@ -201,7 +252,7 @@ impl SessionActor {
 				let _ = event_tx.send(event).await;
 			})
 			.abort_handle();
-		range_handles.insert(range.offset, handle);
+		range_handles.insert(range.offset, RangeAttempt { epoch, handle });
 		Ok(())
 	}
 
@@ -315,6 +366,7 @@ impl SessionActor {
 				req_id,
 				offset,
 				received,
+				epoch,
 			} => {
 				let outcome = {
 					let Some(ReceiverState::Receiving {
@@ -326,24 +378,36 @@ impl SessionActor {
 					else {
 						return Ok(());
 					};
-					match ranges.slot_at_offset(offset) {
-						Some(index) if ranges.slots[index].state == RangeSlotState::Attached => {
-							if received != ranges.slots[index].length {
-								Some(Err((
-									"TRANSFER_RANGE_UNDERRUN",
-									format!(
-										"range {offset} reported {received} bytes, planned {}",
-										ranges.slots[index].length
-									),
-								)))
-							} else {
-								ranges.set_state(index, RangeSlotState::Finished);
-								range_handles.remove(&offset);
-								Some(Ok(*end_received && ranges.all_finished()))
+					// T4：只接受"当前代次"的事件 —— 被新流接管后 abort 的旧流可能早已
+					// 把一条完成事件排进通道，代次不匹配就必须丢弃（否则会把新流还在
+					// 写的区间提前标成 Finished 并提前 finalize）。
+					if range_handles
+						.get(&offset)
+						.is_none_or(|attempt| attempt.epoch != epoch)
+					{
+						None
+					} else {
+						match ranges.slot_at_offset(offset) {
+							Some(index)
+								if ranges.slots[index].state == RangeSlotState::Attached =>
+							{
+								if received != ranges.slots[index].length {
+									Some(Err((
+										"TRANSFER_RANGE_UNDERRUN",
+										format!(
+											"range {offset} reported {received} bytes, planned {}",
+											ranges.slots[index].length
+										),
+									)))
+								} else {
+									ranges.set_state(index, RangeSlotState::Finished);
+									range_handles.remove(&offset);
+									Some(Ok(*end_received && ranges.all_finished()))
+								}
 							}
+							// 重复/迟到事件：忽略（取消后 FIN 可能晚到）。
+							_ => None,
 						}
-						// 重复/迟到事件：忽略（取消后 FIN 可能晚到）。
-						_ => None,
 					}
 				};
 				match outcome {
@@ -363,7 +427,27 @@ impl SessionActor {
 				code,
 				detail,
 				retryable,
+				epoch,
 			} => {
+				// T4：被接管的旧流迟到事件一律忽略（否则会把新流的槽位标成失败，
+				// 让一个本来能完成的区间永远等不到 FIN）。
+				let current_attempt = matches!(
+					self.receivers.get(&req_id),
+					Some(ReceiverState::Receiving { range_handles, .. })
+						if range_handles.get(&offset).is_some_and(|attempt| attempt.epoch == epoch)
+				);
+				if !current_attempt {
+					self.log_sink.log_debug(
+						"Session",
+						&format!(
+							"Ignoring payload failure from a superseded range stream: transfer_id={req_id}, offset={offset}, epoch={epoch}, code={code}"
+						),
+						Some(&format!(
+							"忽略已被接管的旧区间流的失败事件: 传输ID={req_id}，偏移={offset}，代次={epoch}，错误码={code}"
+						)),
+					);
+					return Ok(());
+				}
 				if retryable {
 					// 只标记该区间失败：发送端会降 N + 冷却 2T 后从同一 offset
 					// 重开一条流；这里保留 receiver 的 tmp 文件与其它区间。

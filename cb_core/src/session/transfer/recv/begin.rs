@@ -477,21 +477,68 @@ impl SessionActor {
 			handle: writer_handle,
 			ranges: ReceiverRanges::from_plan(&ranges, total_bytes),
 			range_handles: HashMap::new(),
+			next_range_epoch: 0,
 			end_received: false,
 			end_wait_started_ms: 0,
 			total_bytes,
 			hard_cap_bytes: hard_cap,
 			started_ts_ms,
 		};
-		// t20 B-2：登记进传输注册表，收尾统一走 `finish_transfer`（事件 / permit /
-		// tmp / `content_cache.present` 按顺序处理）。成功提交时 tmp 已被 rename 走，
-		// `remove_tmp` 对不存在的路径是幂等 no-op。
-		let _ = self.transfer_register(req_id.clone(), None, vec![tmp_path.clone()], None);
-		// 状态机：Planned → Negotiating（区间规划/协商中）。
-		let _ = self
-			.transfer_registry
-			.transition(&req_id, TransferState::Negotiating);
-		self.receivers.insert(req_id.clone(), receiver_state);
+		// t20 B-2 / T2：**登记与 receiver 插入是一个不可分割的门禁**，收尾统一走
+		// `finish_transfer`（事件 / permit / tmp / `content_cache.present` 按顺序处理）。
+		// 登记失败（同一 transfer_id 已被另一方向的传输占用）时绝不能 insert：
+		// `finish_transfer` 只按 id 收口，会把对方正在读/收的 tmp 与 permit 一起收掉。
+		match register_inbound_transfer(
+			&mut self.transfer_registry,
+			&mut self.receivers,
+			&req_id,
+			vec![tmp_path.clone()],
+			receiver_state,
+		) {
+			Ok(()) => {
+				// 状态机：Planned → Negotiating（区间规划/协商中）。迁移失败**不能再丢**：
+				// 记一条 warn 供诊断，收口仍由 `finish_transfer` 的幂等语义兜底。
+				if let Err(error) = self
+					.transfer_registry
+					.transition(&req_id, TransferState::Negotiating)
+				{
+					self.log_sink.log_warn(
+						"Session",
+						&format!(
+							"Transfer state transition rejected (inbound): transfer_id={req_id}, error={error}"
+						),
+						Some(&format!(
+							"入站传输状态迁移被拒绝: 传输ID={req_id}，错误={error}"
+						)),
+					);
+				}
+			}
+			Err(rejected) => {
+				// T2：同 id 的另一方向传输已占着这个 id —— 本次传输直接拒绝，
+				// 但保持会话存活。abort 刚启动的 writer（TempFileGuard 删 tmp），
+				// 丢弃暂存数据流，并用非致命的 ContentCancel 通知对端。
+				if let ReceiverState::Receiving { handle, .. } = &*rejected {
+					handle.abort();
+				}
+				drop(rejected);
+				self.log_sink.log_warn(
+					"Session",
+					&format!(
+						"Transfer rejected: transfer_id already in use by the other direction: transfer_id={req_id}"
+					),
+					Some(&format!(
+						"拒绝传输：该传输ID已被另一方向的传输占用: 传输ID={req_id}"
+					)),
+				);
+				self.drop_pending_payload(&req_id);
+				self.send_ctrl(CtrlMsg::ContentCancel {
+					req_id,
+					reason: "transfer id already in use".into(),
+				})
+				.await?;
+				return Ok(());
+			}
+		}
 
 		// 数据流可能先于 ContentBegin 到达（控制流/数据流独立交付）。B2 同一传输
 		// 可能已暂存多条区间流，注册完成后逐条接入；header 与计划不匹配的会在

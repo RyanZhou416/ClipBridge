@@ -21,12 +21,12 @@
 //! # 与 `cb_core` 的关系
 //!
 //! 本模块只做“生命周期 + 身份”封装，不持有业务状态。`instance_id` / `event_seq`
-//! 是 §4.8.1 要求的**实例身份**，属于 C ABI 边界职责（每次 `cb_init` 都不同）。
+//! 是 §4.8.1 要求的**实例身份**，但 `instance_id` **只由核心颁发**（`EventSink::open`
+//! 生成，事件信封用的就是它）：C ABI 边界只做投影，绝不自造第二个 id——外壳拿
+//! `cb_init` 的返回值和事件信封比对，两个 id 会让它把正常重启误判成 Core 重建。
 
 use cb_core::api::{Core, CoreEventSink};
-use std::collections::hash_map::RandomState;
 use std::ffi::CString;
-use std::hash::{BuildHasher, Hasher};
 use std::os::raw::{c_char, c_void};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
@@ -67,8 +67,6 @@ fn unpack(h: cb_handle) -> (usize, u32) {
 /// `true` 意味着“本次调用至少能安全拿到 `Arc`”。
 pub(crate) struct CoreHandle {
 	core: Core,
-	/// 本次 `cb_init` 的实例标识（§4.8.1）：外壳持久化它，不一致就丢弃本地投影。
-	instance_id: String,
 	/// 事件序号水位：与 [`FfiSink`] 共享，记录已转发给外壳的事件条数。
 	event_seq: Arc<AtomicU64>,
 	alive: AtomicBool,
@@ -80,9 +78,12 @@ impl CoreHandle {
 		&self.core
 	}
 
-	/// 本次实例的 `instance_id`（UUIDv4 文本）。
+	/// 本次实例的 `instance_id`（**唯一来源**：核心事件 sink，§4.8.1）。
+	///
+	/// 这里只转发核心的值，不保存副本：C ABI 边界曾经自造一个 UUID（P0 回归点），
+	/// 导致 `cb_init` 的返回值和事件信封里的 `instance_id` 不同源。
 	pub(crate) fn instance_id(&self) -> &str {
-		&self.instance_id
+		self.core.instance_id()
 	}
 
 	/// 已转发事件条数（单调递增）。
@@ -123,15 +124,11 @@ fn write_slots() -> std::sync::RwLockWriteGuard<'static, Vec<Slot>> {
 /// 为一次 `cb_init` 分配句柄（§4.8.4 规则 1）。
 ///
 /// 优先复用空闲槽位（`generation` 已经是新值），否则追加新槽位（`generation = 1`）。
-/// 同时返回本次实例的 `instance_id`（§4.8.1），供 `cb_init` 的 envelope 直接使用。
-pub(crate) fn register(
-	core: Core,
-	event_seq: Arc<AtomicU64>,
-) -> anyhow::Result<(cb_handle, String)> {
-	let instance_id = new_instance_id();
+/// 实例身份不在这里生成：`instance_id` 的唯一来源是核心的事件 sink（见
+/// [`CoreHandle::instance_id`]），`cb_init` 直接转发 `core.instance_id()`。
+pub(crate) fn register(core: Core, event_seq: Arc<AtomicU64>) -> anyhow::Result<cb_handle> {
 	let entry = Arc::new(CoreHandle {
 		core,
-		instance_id: instance_id.clone(),
 		event_seq,
 		alive: AtomicBool::new(true),
 	});
@@ -152,7 +149,7 @@ pub(crate) fn register(
 	let index_u32 = index as u32;
 	let generation = slots[index].generation;
 	slots[index].entry = Some(entry);
-	Ok((pack(index_u32, generation), instance_id))
+	Ok(pack(index_u32, generation))
 }
 
 /// 解析句柄并**保活**：成功返回的 `Arc` 保证调用期间核心实例不被释放。
@@ -264,41 +261,6 @@ impl std::fmt::Display for HandleError {
 }
 
 impl std::error::Error for HandleError {}
-
-/// 生成一次 `cb_init` 专属的 `instance_id`（§4.8.1）。
-///
-/// 128 bit 随机性来自 [`RandomState`]（OS 熵播种）+ 单调计数 + 时间戳，再按
-/// UUIDv4 的位布局格式化，因此与 `uuid::Uuid::new_v4()` 的语义等价：不可预测、
-/// 每次不同、可被 C#/Swift 的 `Guid`/`UUID` 解析。
-///
-/// 之所以不直接用 `uuid` crate：本 crate 的 `Cargo.toml` 不在本次改动范围
-/// （只允许改 `src/`），而 `cb_core` 也未暴露 `new_uuid` 公开助手。
-/// TODO(t15 L0 能力层): 换成唯一实现 `cb_core::api::ids::new_uuid_v4()`。
-fn new_instance_id() -> String {
-	static TICK: AtomicU64 = AtomicU64::new(0);
-
-	let mut hi = RandomState::new().build_hasher();
-	hi.write_u64(TICK.fetch_add(1, Ordering::Relaxed));
-	hi.write_i64(cb_core::util::now_ms());
-	let hi = hi.finish();
-	let lo = RandomState::new().build_hasher().finish();
-
-	let mut bytes = [0_u8; 16];
-	bytes[..8].copy_from_slice(&hi.to_be_bytes());
-	bytes[8..].copy_from_slice(&lo.to_be_bytes());
-	// RFC 4122：version = 4，variant = 10xx。
-	bytes[6] = (bytes[6] & 0x0f) | 0x40;
-	bytes[8] = (bytes[8] & 0x3f) | 0x80;
-
-	let mut out = String::with_capacity(36);
-	for (i, b) in bytes.iter().enumerate() {
-		if matches!(i, 4 | 6 | 8 | 10) {
-			out.push('-');
-		}
-		out.push_str(&format!("{b:02x}"));
-	}
-	out
-}
 
 #[cfg(test)]
 mod tests {

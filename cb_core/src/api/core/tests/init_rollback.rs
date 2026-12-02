@@ -200,4 +200,40 @@ mod init_rollback_tests {
 		core.shutdown();
 		drop(core);
 	}
+
+	/// L2 回归：log writer 的回滚动作 deadline 仍是 5s，但**内部 join 必须更短**
+	/// （回滚是有界尽力，可放弃）。旧实现复用 `LOG_SINK_JOIN_TIMEOUT`（10s > 5s）：
+	/// 动作会在自己的 deadline 处被引擎放弃，而内部 join 还挂在 10s 上限上。
+	#[test]
+	fn log_writer_rollback_joins_within_its_action_deadline() {
+		use crate::api::init::log_executor_rollback;
+		use crate::logs::LogStore;
+		use crate::planes::log::{LogExecutor, SharedStore};
+		use crate::runtime::budget;
+		use crate::runtime::shutdown::{run_rollback, PhaseStatus};
+		use std::sync::Mutex;
+
+		let dir = tempfile::tempdir().unwrap();
+		let store: SharedStore = Arc::new(Mutex::new(LogStore::open(dir.path()).unwrap()));
+		let executor = LogExecutor::spawn(Arc::clone(&store));
+
+		let action = log_executor_rollback(executor.clone());
+		assert_eq!(
+			action.deadline,
+			budget::SHUTDOWN_DRAIN_STORE_DEADLINE,
+			"回滚动作 deadline 保持 5s"
+		);
+		assert!(
+			budget::INIT_ROLLBACK_LOG_JOIN_TIMEOUT < action.deadline,
+			"内部 join 必须小于动作 deadline，否则回滚失去上界"
+		);
+
+		let outcomes = run_rollback(vec![action]);
+		assert_eq!(outcomes[0].status, PhaseStatus::Ok);
+		assert!(
+			outcomes[0].elapsed_ms < budget::INIT_ROLLBACK_LOG_JOIN_TIMEOUT.as_millis() as u64,
+			"健康 writer 必须远早于 join 上限退出"
+		);
+		let _ = executor.shutdown(std::time::Duration::from_secs(1));
+	}
 }

@@ -8,6 +8,7 @@
 //! `sender_auth_hardening_tests` 按主题拆到本目录；用例与断言一字未改。
 
 mod admission;
+mod finalize;
 mod gates;
 mod ranges;
 mod sender_auth;

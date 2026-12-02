@@ -277,25 +277,19 @@ impl Store {
 	///     Err(err) => eprintln!("获取历史元数据失败: {:?}", err),
 	/// }
 	/// ```
+	///
+	/// B5/D5：这里**没有** cursor 参数。旧的 `list_history_metas_paged` 用单列
+	/// keyset（`sort_ts_ms < cursor`）去翻一个按 `(sort_ts_ms DESC, history_id DESC)`
+	/// 复合键排序的结果：同一毫秒有多行时整批同行值的行会被漏掉（“翻页丢行”），
+	/// 而且仓库内除它自己以外没有任何调用者。分页一律走
+	/// [`StoreReader::list_history_page`]（双向 keyset：`history_id` 浏览 +
+	/// `change_seq` 增量，见 `api/mod.rs::Core::list_history_page`）。
 	pub fn list_history_metas(
 		&self,
 		account_uid: &str,
 		limit: usize,
 	) -> anyhow::Result<Vec<ItemMeta>> {
 		query_list_history_metas(&self.conn, account_uid, limit)
-	}
-
-	/// 游标分页查询历史元数据。
-	///
-	/// 当 `cursor` 为 `Some(ts)` 时，只返回 `sort_ts_ms < ts` 的记录（即比游标更旧的）；
-	/// 当 `cursor` 为 `None` 时，从最新记录开始返回（等价于无 cursor 的首页查询）。
-	pub fn list_history_metas_paged(
-		&self,
-		account_uid: &str,
-		limit: usize,
-		cursor: Option<i64>,
-	) -> anyhow::Result<Vec<ItemMeta>> {
-		query_list_history_metas_paged(&self.conn, account_uid, limit, cursor)
 	}
 
 	/// History GC：只保留最新 keep_latest 条，其余软删除

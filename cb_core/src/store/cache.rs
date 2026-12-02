@@ -46,24 +46,35 @@ impl Store {
 		Ok(n)
 	}
 
+	/// 写回“内容已不在缓存里”：`present=0`，并清掉 `durable`。
+	///
+	/// B8：`durable` 一并归 0 —— 它表达“blob 已落盘、可能还没 fsync”，在
+	/// `present=0` 的行上没有意义（`select_durability_pending` 只挑 `present=1`），
+	/// 留着 `durable=1` 会让“这次内容从未落盘”和“已落盘”在库里长得一样。
+	/// 同一 sha 之后被重新接收/摄入时，`mark_cache_present_with_durability` 会
+	/// 在同一条 UPDATE 里重写这两列，不会有陈旧值泄漏。
 	pub fn mark_cache_missing(&mut self, sha256_hex: &str, now_ms: i64) -> anyhow::Result<usize> {
 		let n = self.conn.execute(
 			r"UPDATE content_cache
-           SET present=0, last_access_ts_ms=?2
+           SET present=0, durable=0, last_access_ts_ms=?2
            WHERE sha256_hex=?1",
 			params![sha256_hex, now_ms],
 		)?;
 		Ok(n)
 	}
 
-	/// 清空缓存实现：保留 `content_cache` 行，只把 `present` 置 0。
+	/// 清空缓存实现：保留 `content_cache` 行，只把 `present` / `durable` 置 0。
 	///
 	/// 不能直接 `DELETE FROM content_cache`：`items`/`history` 的读取都 INNER JOIN
 	/// `content_cache`，删行会让用户的历史记录从所有查询里消失。
+	///
+	/// B9：`durable` 一并归 0（与单条 [`Store::mark_cache_missing`] 一致）：清空
+	/// 缓存之后没有 blob 需要 fsync，留着 `durable=1` 只会让“从未落盘”与“已落盘”
+	/// 在库里看起来一样。下一次摄入/接收同一 sha 会重写这两列。
 	pub fn mark_all_cache_missing(&mut self) -> anyhow::Result<usize> {
 		let n = self
 			.conn
-			.execute("UPDATE content_cache SET present=0", [])?;
+			.execute("UPDATE content_cache SET present=0, durable=0", [])?;
 		Ok(n)
 	}
 

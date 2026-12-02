@@ -14,16 +14,55 @@ impl Core {
 
 	/// 清空所有缓存（CAS blobs、临时文件、视图等）
 	///
-	/// 只清“内容”、不清“元数据”：`content_cache` 行必须保留（只把 `present` 置 0），
-	/// 因为 `items`/`history` 的读取都以 INNER JOIN `content_cache` 取 `total_bytes`；
-	/// 删行会让整个历史记录从所有查询中消失。
+	/// 只清“内容”、不清“元数据”：`content_cache` 行必须保留（只把 `present` /
+	/// `durable` 置 0），因为 `items`/`history` 的读取都以 INNER JOIN
+	/// `content_cache` 取 `total_bytes`；删行会让整个历史记录从所有查询中消失。
+	///
+	/// # 顺序（B9 / §4.5.1）
+	///
+	/// **先**写回 `present=0/durable=0`，写回成功**之后**才删磁盘上的 blob。
+	/// 顺序不可交换：旧实现先 `cas.clear_all()`，写回失败就会留下 `present=1`
+	/// 但 blob 全没的账实相反状态（读路径以为内容还在缓存里，且无法自愈）。
+	///
+	/// 两段式语义（调用方看不到半完成状态）：
+	/// - 写回失败：磁盘上一个 blob 都不删，记 warn 并返回 `Err`（命令等于没执行，
+	///   直接重试即可）；
+	/// - 写回成功但删盘失败：返回 `Err`，此时状态是安全侧（`present=0` 但部分
+	///   blob 还在），由下一次 `clear_cache` / GC / 启动对账收敛。
 	pub fn clear_cache(&self) -> anyhow::Result<()> {
-		self.inner.cas().clear_all()?;
-		// 内容已从磁盘删除，但“曾经缓存过这个 sha”的元数据继续保留，供 history 查询 JOIN。
+		// 1) 先写回“内容已不在缓存里”。失败时**不碰磁盘**：宁可这次什么都没做，
+		//    也不要留下 present=1 却没有任何 blob 的行。
 		// t19：写连接只在 `cb-store` 线程里，经命令面（`run_write`）执行。
-		self.inner
+		if let Err(error) = self
+			.inner
 			.store()
-			.run_write(crate::store::Store::mark_all_cache_missing)?;
+			.run_write(crate::store::Store::mark_all_cache_missing)
+		{
+			self.inner.log_sink().log_warn(
+				"Cache",
+				&format!(
+					"clear_cache skipped: cannot write back present=0/durable=0 for cache rows: {error:#}"
+				),
+				Some(&format!(
+					"清空缓存已跳过：无法写回 present=0/durable=0（一个 blob 都没删，可直接重试）: {error:#}"
+				)),
+			);
+			return Err(error);
+		}
+		// 2) 写回成功后才删磁盘内容。这里失败只留下“present=0 但 blob 还在”，
+		//    属于安全侧（不破坏不变量），记 warn 后把错误交给调用方。
+		if let Err(error) = self.inner.cas().clear_all() {
+			self.inner.log_sink().log_warn(
+				"Cache",
+				&format!(
+					"clear_cache wrote back present=0 but failed to remove cached files: {error:#}"
+				),
+				Some(&format!(
+					"清空缓存已写回 present=0，但删除缓存文件失败（安全侧：present=0 而 blob 仍在，等待下次清理）: {error:#}"
+				)),
+			);
+			return Err(error);
+		}
 		Ok(())
 	}
 
@@ -351,7 +390,7 @@ impl Core {
 		}
 	}
 
-	/// 本地删除：软删除 + 从 CAS 移除 blob + 发出 item_deleted 事件
+	/// 本地删除：软删除 + （**无其它存活引用时**）从 CAS 移除 blob + 发出 item_deleted 事件
 	pub fn delete_item_local(&self, item_id: &str) -> anyhow::Result<()> {
 		if self.inner.is_shutting_down() {
 			anyhow::bail!("core already shutdown");
@@ -361,13 +400,56 @@ impl Core {
 		// CF1：软删的时间戳同时写进变更日志（`history_changes.changed_at_ms`）。
 		let now = now_ms();
 		// t19：软删除 + 读取 sha 在同一写临界区内完成。
-		let sha256_opt = self.inner.store().run_write(move |store| {
+		// B5/D1（F8 同款守卫）：blob 只有在“除本条之外没有存活条目引用同一 sha”
+		// 时才可以删。旧实现无条件 `remove_blob`：两条 item 共享同一份内容
+		// （复制同一段文本/图片两次、或 FileList 子文件被别的条目引用）时，
+		// 删掉任意一条就会把另一条的 blob 一起抹掉，另一条变成“元数据在、
+		// 内容已丢”。共享引用判定必须和软删除在同一份最新状态上完成，所以
+		// 放进同一个写临界区（与远程 `ItemDelete` 路径 session/control.rs 一致）。
+		let (sha256_opt, remove_blob) = self.inner.store().run_write(move |store| {
 			store.soft_delete_item(&account_uid, &item_id_owned, now)?;
-			store.get_item_sha256(&item_id_owned)
+			let sha256 = store.get_item_sha256(&item_id_owned)?;
+			let remove_blob = match sha256.as_deref() {
+				Some(sha) if !sha.is_empty() => {
+					!store.has_other_live_content_reference(sha, &item_id_owned)?
+				}
+				_ => false,
+			};
+			Ok((sha256, remove_blob))
 		})?;
 		if let Some(sha) = &sha256_opt {
-			let _ = self.inner.cas().remove_blob(sha);
-			let _ = self.inner.store().mark_cache_missing(sha.clone(), now);
+			if remove_blob {
+				// B8 / §4.5.1：**先**写回 `present=0`，写回成功才删 blob（与远程
+				// `ItemDelete` 共用 `delete_cache_entry_missing_first`）。顺序不可交换：
+				// 旧实现先删 blob，写回失败就留下 `present=1` 但内容已丢的行。
+				// 写回失败时**不删 blob**（blob 与 present 保持一致），下次删除/GC 重试。
+				if let Err(error) = crate::api::core::maintenance::delete_cache_entry_missing_first(
+					self.inner.store(),
+					self.inner.cas(),
+					sha,
+				) {
+					self.inner.log_sink().log_warn(
+						"Store",
+						&format!(
+							"ItemDelete skipped blob removal: cache write-back failed: item_id={item_id}, sha256={sha}, error={error:#}"
+						),
+						Some(&format!(
+							"跳过删除 blob：缓存写回失败（blob 与 present 保持一致，等待下次删除/GC 重试）: 项目ID={item_id}，SHA256={sha}，错误={error:#}"
+						)),
+					);
+				}
+			} else {
+				// 共享内容：只软删本条，保留 blob 与 present=1（另一条仍要能读）。
+				self.inner.log_sink().log_debug(
+					"Store",
+					&format!(
+						"ItemDelete kept shared blob: item_id={item_id}, sha256={sha} is still referenced by another live item"
+					),
+					Some(&format!(
+						"保留共享 blob：项目ID={item_id}，SHA256={sha} 仍被其他未删除项目引用"
+					)),
+				);
+			}
 		}
 		let evt = serde_json::json!({
 			"type": "ITEM_DELETED",

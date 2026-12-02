@@ -124,6 +124,32 @@ fn normalize_lang_code(lang: &str) -> String {
 	}
 }
 
+/// 把用户输入的 `like` 子串转成 SQL `LIKE` 模式：转义 `\` / `%` / `_`，两端补 `%`。
+///
+/// 日志查询的 `like` 语义是**字面子串匹配**（UI 搜索框把用户输入原样透传下来），
+/// 不是让调用方自己写 `LIKE` 模式。不转义时元字符会变成通配符：
+/// - `device_id` 会命中 "device id"（`_` 通配任意单字符）；
+/// - `95%` 会命中 "9500 ms"（`%` 通配任意串）；
+/// - `_` 会命中所有行；
+/// - `\` 会被当成转义前缀，含字面反斜杠的搜索反而查不到。
+///
+/// 四族查询（`query_after_id` / `query_range` / `query_before_id` / `query_latest`）
+/// 必须共用本函数，且 SQL 侧每个 `LIKE` 都要带 `ESCAPE '\'`：两处任一缺失，
+/// 元字符就会重新变成通配符。
+pub(crate) fn like_contains_pattern(input: &str) -> String {
+	let mut pattern = String::with_capacity(input.len() + 2);
+	pattern.push('%');
+	for ch in input.chars() {
+		// 逐字符转义：`\` 本身也在转义集合内，因此不会留下悬空转义前缀。
+		if matches!(ch, '\\' | '%' | '_') {
+			pattern.push('\\');
+		}
+		pattern.push(ch);
+	}
+	pattern.push('%');
+	pattern
+}
+
 /// 当前 `logs.db` 的 schema 版本。
 ///
 /// 日志只是诊断数据，没有兼容负担：版本不匹配时整表删除重建即可。

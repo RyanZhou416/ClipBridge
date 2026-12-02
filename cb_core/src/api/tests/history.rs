@@ -20,7 +20,7 @@ fn list_history_orders_newest_first() {
 		})
 		.unwrap();
 
-	let list = core.list_history(10, None).unwrap();
+	let list = core.list_history(10).unwrap();
 	assert!(list.len() >= 2);
 
 	// newest first
@@ -201,4 +201,90 @@ fn list_history_page_incremental_sees_deletes_of_old_items() {
 	);
 
 	core.shutdown();
+}
+
+// ============================================================================
+// B5：分页查询的关闭守卫（D3）与 `list_history` 去游标（D5）
+// ============================================================================
+
+/// B5/D5（回归）：`Core::list_history` 只保留 `limit`（cursor 参数已删除）。
+///
+/// 旧 cursor 是**单列** keyset（`h.sort_ts_ms < cursor`），而排序键是
+/// `(sort_ts_ms DESC, history_id DESC)` 复合键：同一毫秒有多行时 `<` 会把整批
+/// 同行值的行漏掉（“翻页丢行”）。cursor 接口已删除，分页只走
+/// [`crate::api::Core::list_history_page`]；这里用“同毫秒多行”固定 limit 查询的
+/// 不丢行与稳定排序。
+#[test]
+fn list_history_without_cursor_keeps_rows_sharing_one_sort_ts() {
+	let (core, _dirs) = mk_core("history-no-cursor", 50_000, 1_i64 << 40);
+	// 5 次摄入全部用同一个 `ts_ms`：`history.sort_ts_ms` 固定取 `created_ts_ms`，
+	// 因此 5 行的排序键第一列完全相同（旧 cursor 的 `<` 会整批漏掉它们）。
+	let sort_ts = crate::util::now_ms();
+	let mut ingested = Vec::new();
+	for i in 0..5 {
+		let meta = core
+			.ingest_local_copy_blocking(crate::clipboard::ClipboardSnapshot::Text {
+				text_utf8: format!("same-millisecond row {i}"),
+				ts_ms: sort_ts,
+			})
+			.expect("ingest must succeed");
+		assert_eq!(
+			meta.created_ts_ms, sort_ts,
+			"前提：5 行的 sort_ts_ms（created_ts_ms）必须相同"
+		);
+		ingested.push(meta.item_id);
+	}
+
+	let list = core.list_history(10).expect("list_history(limit)");
+	assert_eq!(
+		list.len(),
+		5,
+		"同一毫秒的 5 行必须全部返回（旧的单列 cursor 会把整批漏掉）"
+	);
+	let got: Vec<&str> = list.iter().map(|meta| meta.item_id.as_str()).collect();
+	let expected: Vec<&str> = ingested.iter().rev().map(String::as_str).collect();
+	assert_eq!(
+		got, expected,
+		"sort_ts_ms 相同时必须按 history_id 倒序稳定排序"
+	);
+
+	core.shutdown();
+}
+
+/// B5/D3（回归）：两条 §4.5.4 分页查询在关闭后必须拒绝。
+///
+/// 它们曾经绕过关守：`list_history_page` 直接读只读连接池、`list_peers_page` 直接
+/// 读内存投影，shutdown 之后仍会返回“看起来正常”的旧快照（与 `api/queries.rs`
+/// 的查询不一致）。修复后两条都先过 `ensure_query_ready`，返回同一条统一错误。
+#[test]
+fn page_queries_reject_after_shutdown() {
+	let (core, _dirs) = mk_core("page-query-shutdown", 50_000, 1_i64 << 40);
+	let ts = crate::util::now_ms();
+	core.ingest_local_copy_blocking(crate::clipboard::ClipboardSnapshot::Text {
+		text_utf8: "before shutdown".to_string(),
+		ts_ms: ts,
+	})
+	.expect("ingest");
+	// 关闭前两条查询都必须照常可用（守卫不得拦住正常路径）。
+	core.list_history_page(None, None, 10)
+		.expect("list_history_page before shutdown");
+	core.list_peers_page(None)
+		.expect("list_peers_page before shutdown");
+
+	core.shutdown();
+
+	let cases = [
+		(
+			"list_history_page",
+			core.list_history_page(None, None, 10).unwrap_err(),
+		),
+		("list_peers_page", core.list_peers_page(None).unwrap_err()),
+	];
+	for (name, error) in cases {
+		let message = format!("{error:#}");
+		assert!(
+			message.contains("shutdown") || message.contains("关闭"),
+			"{name} 关闭后必须返回统一错误（实际: {message}）"
+		);
+	}
 }

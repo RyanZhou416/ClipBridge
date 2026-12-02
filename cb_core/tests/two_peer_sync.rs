@@ -163,7 +163,7 @@ fn wait_peer_offline(peer: &TestCore, device_id: &str) {
 }
 
 fn history_entry(core: &Core, item_id: &str) -> Option<ItemMeta> {
-	core.list_history(100, None)
+	core.list_history(100)
 		.expect("list_history 失败")
 		.into_iter()
 		.find(|meta| meta.item_id == item_id)
@@ -318,7 +318,7 @@ fn replay_does_not_duplicate_history_or_events() {
 		"重放不得产生第二条 ITEM_META_ADDED（多出来的：{unexpected:?}）"
 	);
 
-	let history = b.core.list_history(100, None).expect("list_history 失败");
+	let history = b.core.list_history(100).expect("list_history 失败");
 	assert_eq!(
 		history
 			.iter()

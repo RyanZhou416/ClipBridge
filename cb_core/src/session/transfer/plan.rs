@@ -511,8 +511,8 @@ pub(crate) enum RangeRoute {
 	Attach(usize),
 	/// 计划内但之前失败：允许重试（同一 offset/length，从区间起点重写）。
 	Retry(usize),
-	/// 该区间已接入/已完成：拒绝重复流。
-	Duplicate,
+	/// 该区间已接入/已完成：调用方按槽位状态决定「作废旧流接管」或丢弃。
+	Duplicate(usize),
 	/// 与某个计划区间重叠但不是完整匹配：重叠/错位。
 	Overlap,
 	/// offset 匹配但 length 不符（例如"区间比声明的长"）。
@@ -526,7 +526,7 @@ pub(crate) fn route_range_header(ranges: &ReceiverRanges, offset: u64, length: u
 		return match ranges.slots[index].state {
 			RangeSlotState::Awaiting => RangeRoute::Attach(index),
 			RangeSlotState::Failed => RangeRoute::Retry(index),
-			RangeSlotState::Attached | RangeSlotState::Finished => RangeRoute::Duplicate,
+			RangeSlotState::Attached | RangeSlotState::Finished => RangeRoute::Duplicate(index),
 		};
 	}
 	if ranges.slot_at_offset(offset).is_some() {

@@ -24,11 +24,20 @@ mod inbox;
 mod lifecycle;
 mod stream;
 
-// `begin` / `attach` / `finalize` / `lifecycle` 只包含 `impl SessionActor` 的方法，
-// 没有任何可再导出的具名项；方法靠 inherent impl 解析，不需要 `pub(crate) use`。
+// `begin` / `attach` / `finalize` / `lifecycle` 里绝大多数项是 `impl SessionActor`
+// 的方法，靠 inherent impl 解析，不需要再导出；这里只再导出两类东西：
+// ① `admit` / `inbox` / `stream` 的共享类型与纯函数（生产代码也用）；
+// ② T1 的最终化降级判定（`finalize.rs`）与 T4 的区间接管动作（`attach.rs`）——
+//    它们只被各自的模块与 `cfg(test)` 的回归用例使用，因此按测试面导出，
+//    避免 `cargo clippy --all-targets -D warnings` 在 lib target 上判为未使用。
 pub(crate) use admit::*;
 pub(crate) use inbox::*;
 pub(crate) use stream::*;
+
+#[cfg(test)]
+pub(crate) use attach::{range_stream_action, RangeStreamAction};
+#[cfg(test)]
+pub(crate) use finalize::{finalize_mark_decision, FinalizeMarkDecision};
 
 /// 单个会话允许同时存在的入站传输数量。
 ///
@@ -190,6 +199,11 @@ pub(crate) enum PayloadEvent {
 		req_id: String,
 		offset: u64,
 		received: u64,
+		/// 本事件来自哪一次"接入代次"（[`RangeAttempt::epoch`]，T4）。
+		///
+		/// 同一区间允许"旧流作废 → 新流接管"：旧流的迟到事件必须靠代次识别并丢弃，
+		/// 否则会被误记到新流上（把还在写的区间提前标成 Finished/Failed）。
+		epoch: u64,
 	},
 	/// 一个区间失败。`retryable=true` 时只标记该区间失败（保留 receiver，
 	/// 等发送端降低 N 后重开同一区间）；`false` 时整个传输失败。
@@ -199,7 +213,46 @@ pub(crate) enum PayloadEvent {
 		code: String,
 		detail: String,
 		retryable: bool,
+		/// 同上：被接管（作废）的旧流事件一律按代次丢弃。
+		epoch: u64,
 	},
+}
+
+/// 一个已接入区间数据流的 abort 句柄 + 代次（T4）。
+///
+/// 代次在**每条新流接管**时递增，用于区分"旧流的迟到事件"与"当前流的结果"：
+/// `abort()` 只能终止任务，无法撤回已经排进 `payload_event_tx` 的事件。
+pub(crate) struct RangeAttempt {
+	pub(crate) epoch: u64,
+	pub(crate) handle: tokio::task::AbortHandle,
+}
+
+/// 入站传输登记的唯一门禁（T2）：**只有**注册表 `register` 成功才允许把 receiver
+/// 放进 `receivers`。
+///
+/// 历史缺陷：调用方 `let _ = transfer_register(...)` 忽略失败后仍然 `insert`。
+/// 同一个 `transfer_id` 可能与**另一方向**（本端同时在发送）的传输碰撞：注册表
+/// 已有槽位时 `register` 返回 `false`，而那边正在读文件；收口 `finish_transfer`
+/// 只按 id 查找，于是本次传输失败/取消时会把对方的 permit、tmp 与
+/// `content_cache.present` 一起收掉（删掉对方在收的 tmp = 数据丢失）。
+///
+/// 这里把"登记 + 插入"合成一个不可分割的门禁：登记失败时 `receivers` 保持原样，
+/// 把 receiver 原样退回，由调用方 abort writer / 回一条非致命取消。
+pub(crate) fn register_inbound_transfer(
+	registry: &mut TransferRegistry,
+	receivers: &mut HashMap<String, ReceiverState>,
+	req_id: &str,
+	tmp_paths: Vec<PathBuf>,
+	receiver: ReceiverState,
+) -> std::result::Result<(), Box<ReceiverState>> {
+	if registry.register(req_id, None, tmp_paths, None) {
+		receivers.insert(req_id.to_string(), receiver);
+		Ok(())
+	} else {
+		// `ReceiverState` 很大：只有拒绝路径需要把它交还调用方做清理，装箱避免
+		// 让 `Result` 的 Err 变体把整个枚举尺寸撑大（clippy::result_large_err）。
+		Err(Box::new(receiver))
+	}
 }
 
 /// 定义接收状态
@@ -225,7 +278,9 @@ pub(crate) enum ReceiverState {
 		ranges: ReceiverRanges,
 		/// 每个已接入区间的接收任务 abort 句柄（key = 区间 offset）。
 		/// 取消/失败时必须 abort 全部区间，不能只停一条。
-		range_handles: HashMap<u64, tokio::task::AbortHandle>,
+		range_handles: HashMap<u64, RangeAttempt>,
+		/// 下一个可用的区间接入代次（T4：同一区间每次接管都单调递增）。
+		next_range_epoch: u64,
 		/// 是否已收到 `ContentEnd`（控制面）。
 		end_received: bool,
 		/// `ContentEnd` 已到但还有区间未 FIN 时的时间戳；用于

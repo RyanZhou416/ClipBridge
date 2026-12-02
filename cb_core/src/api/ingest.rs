@@ -91,11 +91,27 @@ impl Core {
 	}
 
 	/// 带 `force` 的命令入口（`force` = 跳过软上限确认，硬上限仍然拒绝）。
+	///
+	/// 等价于 `submit_local_ingest_with(.., true)`：照常广播元数据。
 	#[allow(clippy::needless_pass_by_value)]
 	pub fn submit_local_ingest(
 		&self,
 		snapshot: ClipboardSnapshot,
 		force: bool,
+	) -> anyhow::Result<String> {
+		self.submit_local_ingest_with(snapshot, force, true)
+	}
+
+	/// 带 `force` 与**元数据广播闸门**的命令入口（B1 / §4.5.1）。
+	///
+	/// `broadcast_meta = false`（= `share_mode = local_only`）：内容照常哈希/落库/
+	/// CAS/结算，但管道**绝不**向 NetManager 投递 `BroadcastMeta`（闸门在投递之前）。
+	#[allow(clippy::needless_pass_by_value)]
+	pub fn submit_local_ingest_with(
+		&self,
+		snapshot: ClipboardSnapshot,
+		force: bool,
+		broadcast_meta: bool,
 	) -> anyhow::Result<String> {
 		self.ensure_running()?;
 
@@ -122,17 +138,15 @@ impl Core {
 		let job_request_id = request_id.clone();
 		let _handle = self.inner.runtime().spawn_blocking_cpu(move || {
 			// 失败已由管道内部转成 `INGEST_REJECTED` 事件，这里没有第二个出口。
-			let _ = worker.run_local_ingest_job(&snapshot, force, &job_request_id);
+			let _ = worker.run_local_ingest_job(&snapshot, force, broadcast_meta, &job_request_id);
 		});
 
 		Ok(request_id)
 	}
 
-	/// **过渡同步桥**（仅供尚未异步化的 FFI 与既有测试）：投递同一条异步管道并等结果。
+	/// **过渡同步桥**（仅供尚未异步化的 FFI 与既有测试）：等同一条异步管道的结果。
 	///
-	/// 与旧 `ingest_local_copy` 的语义一致（`force = false`），但 sha256 已离开调用
-	/// 线程。`cb_ingest_local_copy` 切到 `request_id` 返回后本方法与
-	/// [`Self::ingest_local_copy_with_force`] 一并删除。
+	/// `force = false`；sha256 已经离开调用线程。FFI 完全切到 `request_id` 后删除。
 	#[allow(clippy::needless_pass_by_value)]
 	pub fn ingest_local_copy_blocking(
 		&self,
@@ -143,8 +157,7 @@ impl Core {
 
 	/// 带 `force` 的过渡同步桥（历史入口：`crates/cb_core_ffi` 仍在用）。
 	///
-	/// 与 [`Self::ingest_local_copy_blocking_profiled`] 是**同一条**路径，只是把阶段
-	/// 耗时丢掉：生产代码不读它，代价仅是每次 ingest 多几次 `Instant::now()`。
+	/// 与 [`Self::ingest_local_copy_blocking_profiled`] 同一条路径，只是丢弃阶段耗时。
 	#[allow(clippy::needless_pass_by_value)]
 	pub fn ingest_local_copy_with_force(
 		&self,
@@ -158,11 +171,9 @@ impl Core {
 	/// **分阶段计时入口**（t2 诊断探针）：与 [`Self::ingest_local_copy_with_force`]
 	/// 完全同一条路径，额外返回各阶段耗时。
 	///
-	/// 可见性是 `#[cfg(test)] pub(crate)`（**不上公开面**）：arch 门禁
-	/// `l3_test_hook_surface_only_shrinks` 的意图就是「公开面的测试钩子只减不增」，
-	/// 这个入口只给 `api/ingest/tests.rs` 的 `#[ignore]` 性能探针用——
-	/// `cargo test -p cb_core --release --lib -- --ignored --nocapture` 就能跑，
-	/// 不需要为它多一个 `#[doc(hidden)]`。生产路径不读返回值。
+	/// 可见性是 `#[cfg(test)] pub(crate)`（**不上公开面**）：`#[doc(hidden)]` 的数量被
+	/// `l3_test_hook_surface_only_shrinks` 锁死，这个入口只给 `api/ingest/tests.rs` 的
+	/// `#[ignore]` 性能探针用（`cargo test -p cb_core --release --lib -- --ignored`）。
 	#[cfg(test)]
 	#[allow(clippy::needless_pass_by_value)]
 	pub(crate) fn ingest_local_copy_blocking_profiled(
@@ -194,6 +205,7 @@ impl Core {
 			let result = worker.run_local_ingest_job_profiled(
 				&snapshot,
 				force,
+				true,
 				&job_request_id,
 				dispatch_started,
 				&mut phases,
@@ -212,17 +224,25 @@ impl Core {
 
 	/// 异步管道（在 CPU 槽位内执行）：规划（含 sha256）→ 落库 → CAS → 广播 → 事件。
 	///
-	/// 失败一律转成 `INGEST_REJECTED` 事件（§4.5.1：业务结果只走事件），
-	/// 同时把结果返回给过渡同步桥。实体（含分阶段计时）在
-	/// [`ingest::phases`](self::phases) 里，这里只是「不要计时」的薄壳。
+	/// `broadcast_meta = false`（`share_mode = local_only`）时跳过元数据广播，详见
+	/// [`Self::submit_local_ingest_with`]。失败一律转成 `INGEST_REJECTED` 事件（§4.5.1：
+	/// 业务结果只走事件）。实体（含分阶段计时）在 `ingest::phases` 里。
 	fn run_local_ingest_job(
 		&self,
 		snapshot: &ClipboardSnapshot,
 		force: bool,
+		broadcast_meta: bool,
 		request_id: &str,
 	) -> anyhow::Result<ItemMeta> {
 		let mut phases = IngestPhases::default();
-		self.run_local_ingest_job_profiled(snapshot, force, request_id, Instant::now(), &mut phases)
+		self.run_local_ingest_job_profiled(
+			snapshot,
+			force,
+			broadcast_meta,
+			request_id,
+			Instant::now(),
+			&mut phases,
+		)
 	}
 
 	/// §4.5.1：命令/查询入口的存活检查（关闭中一律拒绝）。
@@ -236,16 +256,8 @@ impl Core {
 		Ok(())
 	}
 
-	/**
-	 * 规划本地内容的摄入流程。
-	 *
-	 * 此方法会根据当前的设备信息、账户配置以及安全限制（Limits），
-	 * 对剪贴板快照进行评估并生成摄入计划（IngestPlan），但不会执行实际的存储或 CAS 写入操作。
-	 *
-	 * @param snapshot 剪贴板快照数据
-	 * @param force 是否强制摄入（若为 true，则可能跳过某些交互确认逻辑，例如大小限制警告）
-	 * @return 返回生成的摄入计划，若核心已关闭则返回错误
-	 */
+	/// 规划本地内容的摄入流程：按设备信息/账户配置/大小限制生成 `IngestPlan`，
+	/// **不**执行实际存储或 CAS 写入。`force` = 跳过软上限确认（硬上限仍拒绝）。
 	pub fn plan_local_ingest(
 		&self,
 		snapshot: &ClipboardSnapshot,
@@ -291,12 +303,11 @@ impl Core {
 	///
 	/// `request_id` 必须来自命令边界（[`Self::submit_local_ingest`]）；它会被写进
 	/// `ITEM_META_ADDED.policy.request_id`，使壳不必用事件顺序推断因果（§4.5.6 约束 3）。
-	///
-	/// 实体（含分阶段计时）在 [`ingest::phases`](self::phases) 里；本方法是不关心
-	/// 计时的公开入口，生产代码只走它。
+	/// 本入口等价于「广播元数据」（`broadcast_meta = true`）；`local_only` 的内容请走
+	/// [`Self::submit_local_ingest_with`]（B1）。实体（含计时）在 `ingest::phases`。
 	pub fn apply_ingest(&self, plan: &IngestPlan, request_id: &str) -> anyhow::Result<ItemMeta> {
 		let mut phases = IngestPhases::default();
-		self.apply_ingest_profiled(plan, request_id, &mut phases)
+		self.apply_ingest_profiled(plan, request_id, &mut phases, true)
 	}
 
 	/// `AfterIngest` 隐式 GC：通过时间节流后才真正执行 [`Self::run_gc`]。

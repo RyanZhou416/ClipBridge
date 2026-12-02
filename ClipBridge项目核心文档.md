@@ -2543,8 +2543,8 @@ disallowed-methods = [
 | 场景 | n | p50 | p95 | p99 |
 |---|---:|---:|---:|---:|
 | `Core::init`（空目录，网络关） | 3 | 50.8 ms | 64.7 | 64.7 |
-| `list_history_metas_paged` limit=100 @100 行（内部探针，非 FFI 路径） | 100 | 267 µs | 346 | 371 |
-| `list_history_metas_paged` limit=100 @**1000 行** | 100 | 286 µs | 376 | 416 |
+| `list_history_metas` limit=100 @100 行（内部探针，非 FFI 路径） | 100 | 267 µs | 346 | 371 |
+| `list_history_metas` limit=100 @**1000 行** | 100 | 286 µs | 376 | 416 |
 | **`list_history_page` @100 行（FFI 实际走的路径）** | 100 | **890 µs** | — | — |
 | **`list_history_page` @1000 行** | 100 | **858 µs** | — | — |
 | **ingest 文本 120 B**（用户可见路径） | 200 | **3.01 ms** | 3.62 | 4.12 |
@@ -2555,7 +2555,7 @@ disallowed-methods = [
 | 空闲 CPU（网络关 / 网络开，5s 窗口） | — | **0.94 % / 1.56 % 单核** | | |
 | 磁盘占用（1000 条 + blobs + WAL） | — | 37.7 MiB | | |
 
-> **注意两个方法别混**：`list_history_metas_paged` 一直是单条 JOIN；**N+1 在 `list_history_page`**（FFI 与外壳实际走的那个）。早期探针只测了前者，所以"从 100 行到 1000 行只涨 7%"的结论只对前者成立——后者的页成本原本**随账号总行数线性上涨**（见优化 3）。
+> **注意两个方法别混**：`list_history_metas` 一直是单条 JOIN；**N+1 在 `list_history_page`**（FFI 与外壳实际走的那个）。早期探针只测了前者，所以"从 100 行到 1000 行只涨 7%"的结论只对前者成立——后者的页成本原本**随账号总行数线性上涨**（见优化 3）。
 
 #### B. 优化 1：`AfterIngest` GC 按时间节流
 
@@ -2607,4 +2607,42 @@ disallowed-methods = [
 | 小文本内联进 DB（省 ~50%） | **待专门设计** | 动「内容统一住 CAS」不变量（去重/GC/导出/对端拉取/备份均依赖） |
 
 **测量方法学**（防止再犯）：按常规"改前 N 轮 / 改后 N 轮"测会得出误导结论（会话中期有 ±8% 漂移）；正确做法是保存两份 release 二进制、**同会话交错 A/B**、逐轮对比取中位数。已固化进 `api/ingest/tests.rs` 模块注释。
+
+### 4.11.9 缺陷修复轮（10 区域并行审查 → 25 条确认缺陷全部修复）
+
+> §4.11.1–4.11.8 解决的是"结构对不对"；这一轮专门找**结构正确但行为错**的缺陷。方法：按 10 个区域（store / ingest / transfer / session / net / crypto / lifecycle / ffi / logs / 静态扫描）各派一个独立审查者，纪律是**只报可复现缺陷**——必须给 `file:line` + 具体触发场景 + 代码证据，允许并鼓励返回空数组。
+
+#### A. 修复的 P0（安全与"一个对端就能打瘫"）
+
+| 缺陷 | 修复 |
+|---|---|
+| **FFI 自造 `instance_id`** 与事件信封不同源（外壳按 `instance_id` 判 Core 重建 → 每次 init 后所有事件被判 stale） | 删掉第二身份源；`cb_init`/`cb_get_status` 一律转发 `Core::instance_id()`（= 事件 sink 唯一值） |
+| **`share_mode=local_only` 被静默丢弃**（"仅本地"内容照常广播；Android 固定发该值） | **实现**而非拒绝：`submit_local_ingest_with(.., broadcast_meta)` 贯通到投递前闸门；`ITEM_META_ADDED.policy.broadcast_meta` 投影该闸门 |
+| **Server 接受对端自称本机 `device_id`** → TOFU 把本机 id 锚到攻击者指纹 → `ItemDelete` 的 owner 校验被绕过（可远程删本机条目） | Hello 入口显式拒绝（`hello_device_id_problem`：空/冒充本机/超长/控制字符/路径分隔符），拨号侧另加"绝不拨自己"防线 |
+| **本地删除不查共享引用**（内容去重时删一条会毁掉另一条的 blob） | 软删 + 取 sha + 共享判定同一写临界区；`!has_other_live_content_reference` 才删 blob |
+| **`send_ctrl` 无写超时**且被调在 select 分支体内（对端不读流即永久卡死 actor，占满 64 个入站控制槽） | `CTRL_WRITE_TIMEOUT`（默认 5s）+ 粘滞失败位；超时即终止会话并记明确日志 |
+| **quinn driver 丢失 → `accept()` 恒返回 `None`**（控制面 100% CPU 空转；数据面不 yield 的死循环占满 worker） | `EndpointLiveness`（dead + reason）；`is_unusable() = closed || dead`；控制面退出并上抛、数据面 break；accept 移出 select 由独立任务供队列 |
+
+#### B. 修复的 P1（数据/状态正确性）
+
+- **finalize 成功路径的 `?`**：已提交成功却因可重试的 `QUERY_TIMEOUT` 跳过唯一收口并拆掉整条会话 → 改为降级语义（写回彻底失败则 `finish(Failed)` 并释放槽位；MIME 失败用空串），`handle_receiver_done` 恒 `Ok`。
+- **`transfer_id` 跨方向碰撞**：两侧登记失败仍继续跑 → 会收口/删掉对方正在用的槽位与 tmp → 改为**登记失败即拒绝该传输**（接收侧回非致命 cancel、发送侧不 spawn）。
+- **重复 `ContentGet` 不去重**：同一 id 可无限 spawn 读文件任务并脱管旧 handle → 以 `senders.contains_key` 为第一优先级返回 Duplicate。
+- **durability worker 配置先到先得**：finalize 可在 init 窗口抢到并传空配置 → retention/WAL 维护整进程失效 → `ensure_durability_worker` 移到 `NetManager::spawn` 之前，配置只能来自 init。
+- **证书加载任一 Err 就轮换设备身份**（所有已配对设备永久 `TLS_PIN_MISMATCH`）→ 按错误**类型**分类：只有 AES-GCM tag 失败（换账号/KEK 不配对）才重建；IO/短读/权限一律 fail-closed；cert/key/kek 改 tmp+rename 原子写；保存失败不再静默继续。
+- **init 回滚动作 deadline 与内部 join 不匹配**（5s vs 10s，回滚被判超时后线程再活 10s、重试可能双 writer）→ 回滚专用 3s join 超时。
+
+#### C. 修复的 P2（边界与一致性）
+
+GC 与两条删除入口统一为"**先写 `present=0` 再删 blob**"（失败方向落到安全侧）；`clear_cache` 同理；区间重试流不再被误判 `Duplicate`（`Supersede` 语义 + 代次过滤）；`cb_list_peers` 非对象入参返回 `INVALID_MESSAGE`；`global_policy` 未知值 fail-closed；日志 `like` 统一转义 LIKE 元字符（4 处）；两条分页查询补 shutting-down 守卫；`health.cpu_slots.total` 与 available 同源；DrainNet 两次等待留 margin；`CB_SHUTDOWN_QUIET_MS` 上限压到 deadline 以下；删除无调用者的坏 cursor API（复合排序 + 单列 keyset）。
+
+#### D. 这轮新增的工程纪律
+
+1. **每条修复必须有回归，且尽量带反向对照**——多个任务都做了"把实现换回旧版 → 新测试必须失败"的验证（session 的 impersonation、store 的 GC/删除顺序、cert 的两条分支）。
+2. **`#[ignore]` 用例要可信**：修好了 `test_handshake_success` 与 `test_tofu_reject_changed_fingerprint` 两条"必然失败/假通过"的陈旧用例——夹具把 Client actor 接在了服务端 store 上，导致 TOFU 断言从未真正生效。
+3. **仍存的已知项**：driver 丢失后本轮是 **fail-fast + 可见降级**，**不做 Transport 自动重建**（重绑定/重发现/重连全部会话属特性，另案）。
+
+#### E. 修复后的闸门
+
+`fmt` / `clippy -D warnings` / `cargo test --workspace`（**583 passed / 0 failed / 23 ignored**）/ `arch` **23** / 三份头文件逐字一致（35 符号）/ `verify-ffi-surface` PASS / `scripts/ci/windows.ps1` **status=passed**。
 

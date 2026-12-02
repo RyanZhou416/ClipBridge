@@ -18,16 +18,19 @@ impl LogStore {
 		lang: Option<&str>,
 	) -> anyhow::Result<Vec<LogEntry>> {
 		if let Some(like_str) = like {
-			let like_pattern = format!("%{like_str}%");
+			let like_pattern = like_contains_pattern(like_str);
 			let mut stmt = self.conn.prepare(
-                r"
+				r"
                 SELECT id, ts_utc, level, component, category, message, exception, props_json
                 FROM logs
-                WHERE id > ?1 AND level >= ?2 AND (message LIKE ?3 OR category LIKE ?3 OR exception LIKE ?3)
+                WHERE id > ?1 AND level >= ?2
+                    AND (message LIKE ?3 ESCAPE '\'
+                        OR category LIKE ?3 ESCAPE '\'
+                        OR exception LIKE ?3 ESCAPE '\')
                 ORDER BY id ASC
                 LIMIT ?4
                 ",
-            )?;
+			)?;
 			let rows = stmt.query_map(params![after_id, level_min, like_pattern, limit], |r| {
 				let mut entry = LogEntry {
 					id: r.get(0)?,
@@ -94,13 +97,15 @@ impl LogStore {
 		lang: Option<&str>,
 	) -> anyhow::Result<Vec<LogEntry>> {
 		if let Some(like_str) = like {
-			let like_pattern = format!("%{like_str}%");
+			let like_pattern = like_contains_pattern(like_str);
 			let mut stmt = self.conn.prepare(
 				r"
                 SELECT id, ts_utc, level, component, category, message, exception, props_json
                 FROM logs
                 WHERE ts_utc >= ?1 AND ts_utc <= ?2 AND level >= ?3
-                    AND (message LIKE ?4 OR category LIKE ?4 OR exception LIKE ?4)
+                    AND (message LIKE ?4 ESCAPE '\'
+                        OR category LIKE ?4 ESCAPE '\'
+                        OR exception LIKE ?4 ESCAPE '\')
                 ORDER BY ts_utc DESC, id DESC
                 LIMIT ?5 OFFSET ?6
                 ",
@@ -212,16 +217,19 @@ impl LogStore {
 		lang: Option<&str>,
 	) -> anyhow::Result<Vec<LogEntry>> {
 		if let Some(like_str) = like {
-			let like_pattern = format!("%{like_str}%");
+			let like_pattern = like_contains_pattern(like_str);
 			let mut stmt = self.conn.prepare(
-                r"
+				r"
                 SELECT id, ts_utc, level, component, category, message, exception, props_json
                 FROM logs
-                WHERE id < ?1 AND level >= ?2 AND (message LIKE ?3 OR category LIKE ?3 OR exception LIKE ?3)
+                WHERE id < ?1 AND level >= ?2
+                    AND (message LIKE ?3 ESCAPE '\'
+                        OR category LIKE ?3 ESCAPE '\'
+                        OR exception LIKE ?3 ESCAPE '\')
                 ORDER BY id DESC
                 LIMIT ?4
                 ",
-            )?;
+			)?;
 			let rows = stmt.query_map(params![before_id, level_min, like_pattern, limit], |r| {
 				let mut entry = LogEntry {
 					id: r.get(0)?,
@@ -322,12 +330,15 @@ impl LogStore {
 		lang: Option<&str>,
 	) -> anyhow::Result<Vec<LogEntry>> {
 		if let Some(like_str) = like {
-			let like_pattern = format!("%{like_str}%");
+			let like_pattern = like_contains_pattern(like_str);
 			let mut stmt = self.conn.prepare(
 				r"
                 SELECT id, ts_utc, level, component, category, message, exception, props_json
                 FROM logs
-                WHERE level >= ?1 AND (message LIKE ?2 OR category LIKE ?2 OR exception LIKE ?2)
+                WHERE level >= ?1
+                    AND (message LIKE ?2 ESCAPE '\'
+                        OR category LIKE ?2 ESCAPE '\'
+                        OR exception LIKE ?2 ESCAPE '\')
                 ORDER BY id DESC
                 LIMIT ?3
                 ",

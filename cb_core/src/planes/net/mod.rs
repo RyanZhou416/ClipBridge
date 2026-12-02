@@ -89,6 +89,10 @@ pub struct NetManager {
 	/// 本端**入站**数据会话（其他 peer 拨到我们的数据端口）。与控制会话分开
 	/// 维护：它们不参与 `list_peers`、不广播元数据、不发 PEER_ONLINE/OFFLINE。
 	data_sessions: Vec<SessionHandle>,
+	/// 控制端点的 accept loop 汇总到这里（B4 / N3）：accept 与完整握手都在独立
+	/// 任务里驱动，主循环只 `select!` 这个 channel —— 别的分支先就绪时不会取消
+	/// 未完成的 accept、也就不会吞掉半开连接。channel 关闭 = 端点不可恢复。
+	control_accept_rx: mpsc::Receiver<crate::transport::Connection>,
 	/// 各数据 endpoint 的 accept loop 汇总到这里，由主循环 spawn 数据会话。
 	data_accept_rx: mpsc::Receiver<AcceptedDataConnection>,
 	/// 本端实际绑定的数据端口（通告给对端；空 = 只有控制连接）。

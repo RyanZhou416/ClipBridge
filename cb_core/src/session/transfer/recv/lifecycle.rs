@@ -44,7 +44,7 @@ impl SessionActor {
 		// 会继续读数据、继续占 QUIC 流（B1 只有一条流，B2 最多 6 条）。
 		// abort/drop 后对端会收到 STOP_SENDING/RESET，write_all 立刻失败。
 		for range_handle in range_handles.values() {
-			range_handle.abort();
+			range_handle.handle.abort();
 		}
 		// 若还有区间流在等待注册（Awaiting），一并丢弃，避免它继续占用流。
 		self.pending_payloads.remove(req_id);
@@ -238,7 +238,7 @@ impl SessionActor {
 			// （drop RecvStream → 对端收到 STOP_SENDING/RESET），不 await 有界 channel。
 			handle.abort();
 			for range_handle in range_handles.values() {
-				range_handle.abort();
+				range_handle.handle.abort();
 			}
 			self.pending_payloads.remove(req_id);
 			// 取消与数据流到达可能交叉：记一小段时间，迟到的数据流会被立即拒绝。
@@ -308,6 +308,7 @@ fn transfer_error_code(code: &str) -> crate::api::error::ErrorCode {
 		| "TRANSFER_RANGE_LENGTH_MISMATCH"
 		| "TRANSFER_RANGE_UNEXPECTED"
 		| "TRANSFER_RANGE_MISSING"
+		| "TRANSFER_ID_CONFLICT"
 		| "TRANSFER_BACKPRESSURE" => ErrorCode::ProtocolMismatch,
 		_ => ErrorCode::InternalError,
 	}

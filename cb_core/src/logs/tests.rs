@@ -188,3 +188,121 @@ fn schema_is_stamped_and_only_rebuilt_on_version_change() {
 		.unwrap();
 	assert_eq!(version, LOG_SCHEMA_VERSION);
 }
+
+// ============================================================================
+// G1（B7）：`like` 是字面子串匹配，不是调用方自己拼的 `LIKE` 模式。
+//
+// 历史缺陷：四个查询入口各自 `format!("%{like}%")` 且 SQL 没有 `ESCAPE`，
+// 用户输入里的 `_` / `%` / `\` 会退化成 LIKE 元字符——`device_id` 命中
+// "device id"、`95%` 命中 "9500 ms"、`_` 命中所有行。四条查询现在共用
+// `like_contains_pattern` + `ESCAPE '\'`，下面的用例逐条锁死四个入口。
+// ============================================================================
+
+/// 元字符回归语料：每一组都让“未转义”与“已转义”得到可区分的结果。
+const LIKE_METACHAR_ROWS: [&str; 6] = [
+	"device_id bound",       // 字面下划线
+	"device id bound",       // 空格：`device_id` 不得命中
+	"took 9500 ms",          // 纯数字：`95%` 不得命中
+	"took 95% of budget",    // 字面百分号
+	r"config C:\logs\cb.db", // 字面反斜杠
+	"config Clogscb.db",     // `\c` 若被当成转义前缀，会被 `logs\cb.db` 误命中
+];
+
+fn seed_like_metachar_rows(store: &mut LogStore) {
+	for (index, message) in LIKE_METACHAR_ROWS.iter().enumerate() {
+		store
+			.write(index as i64 + 1, 2, "Test", "Like", message, None, None)
+			.unwrap();
+	}
+}
+
+/// 用四个查询入口跑同一个 `like`，返回各自命中的 message（已排序，便于比对）。
+fn like_hits_via_all_queries(store: &LogStore, like: &str) -> Vec<Vec<String>> {
+	fn sorted_messages(rows: Vec<LogEntry>) -> Vec<String> {
+		let mut messages: Vec<String> = rows.into_iter().map(|row| row.message).collect();
+		messages.sort();
+		messages
+	}
+
+	vec![
+		sorted_messages(store.query_latest(0, Some(like), 100, None).unwrap()),
+		sorted_messages(store.query_after_id(0, 0, Some(like), 100, None).unwrap()),
+		sorted_messages(
+			store
+				.query_before_id(i64::MAX, 0, Some(like), 100, None)
+				.unwrap(),
+		),
+		sorted_messages(
+			store
+				.query_range(0, i64::MAX, 0, Some(like), 100, 0, None)
+				.unwrap(),
+		),
+	]
+}
+
+/// 断言四个查询入口对同一个 `like` 都只命中 `expected`（顺序无关）。
+#[track_caller]
+fn assert_like_hits_only(store: &LogStore, like: &str, expected: &[&str]) {
+	let mut expected: Vec<String> = expected
+		.iter()
+		.map(|message| (*message).to_string())
+		.collect();
+	expected.sort();
+	for (index, hits) in like_hits_via_all_queries(store, like)
+		.into_iter()
+		.enumerate()
+	{
+		assert_eq!(
+			hits, expected,
+			"`like={like:?}` 必须是字面子串匹配（第 {index} 个查询入口不一致）"
+		);
+	}
+}
+
+#[test]
+fn like_contains_pattern_escapes_every_like_metachar() {
+	// 反斜杠必须第一个被识别：`\%` / `\_` 是转义序列，而 `\` 自身也要转义。
+	assert_eq!(like_contains_pattern("device_id"), r"%device\_id%");
+	assert_eq!(like_contains_pattern("95%"), r"%95\%%");
+	assert_eq!(like_contains_pattern(r"C:\logs"), r"%C:\\logs%");
+	assert_eq!(like_contains_pattern("\\"), r"%\\%");
+	// 普通子串与空串保持原语义（空搜索仍匹配所有行）。
+	assert_eq!(like_contains_pattern("plain text"), "%plain text%");
+	assert_eq!(like_contains_pattern(""), "%%");
+}
+
+#[test]
+fn like_underscore_is_literal_not_single_char_wildcard() {
+	let dir = tempfile::tempdir().unwrap();
+	let mut store = LogStore::open(dir.path()).unwrap();
+	seed_like_metachar_rows(&mut store);
+
+	// 未转义时 `%device_id%` 会连 "device id bound"（空格顶替 `_`）一起命中。
+	assert_like_hits_only(&store, "device_id", &["device_id bound"]);
+	// `_` 单独搜索时不得命中全部 6 行，只能命中真正带下划线的行。
+	assert_like_hits_only(&store, "_", &["device_id bound"]);
+}
+
+#[test]
+fn like_percent_is_literal_not_any_string_wildcard() {
+	let dir = tempfile::tempdir().unwrap();
+	let mut store = LogStore::open(dir.path()).unwrap();
+	seed_like_metachar_rows(&mut store);
+
+	// 未转义时 `%95%%` 会连 "took 9500 ms" 一起命中。
+	assert_like_hits_only(&store, "95%", &["took 95% of budget"]);
+	// `%` 单独搜索时不得命中全部 6 行，只能命中真正带百分号的行。
+	assert_like_hits_only(&store, "%", &["took 95% of budget"]);
+}
+
+#[test]
+fn like_backslash_is_literal_not_escape_prefix() {
+	let dir = tempfile::tempdir().unwrap();
+	let mut store = LogStore::open(dir.path()).unwrap();
+	seed_like_metachar_rows(&mut store);
+
+	// 未转义时 `\c` 是转义序列：会漏掉含字面反斜杠的行，反而误命中 "Clogscb.db"。
+	assert_like_hits_only(&store, r"logs\cb.db", &[r"config C:\logs\cb.db"]);
+	// 单个反斜杠搜索不得变成“转义掉尾部 %”而退化成“搜索字面百分号”。
+	assert_like_hits_only(&store, "\\", &[r"config C:\logs\cb.db"]);
+}

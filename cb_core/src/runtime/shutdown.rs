@@ -55,9 +55,10 @@ impl ShutdownConfig {
 		let Ok(ms) = raw.trim().parse::<u64>() else {
 			return default;
 		};
-		// 静默窗口属于“等一下”的语义，超过阶段 deadline 没有意义：夹到 1s。
+		// 上限必须**严格小于**阶段 deadline（见 `budget::SHUTDOWN_QUIET_MAX`）：
+		// 配一个比 deadline 还长的窗口只会让 Quiet 阶段永远超时。
 		Self {
-			quiet_window: Duration::from_millis(ms.min(1_000)),
+			quiet_window: budget::SHUTDOWN_QUIET_MAX.min(Duration::from_millis(ms)),
 		}
 	}
 }
@@ -281,18 +282,18 @@ fn run_one(action: ShutdownAction) -> PhaseOutcome {
 /// §4.4.9 阶段 4（Drain net）的收口：等网络执行体退出 + **显式关闭**
 /// Core 任务 tracker（Inner.tasks）。
 ///
-/// 顺序：先等 `cb-net-manager` 命令接收端关闭（网络执行体退出），再
-/// `tasks.close()` 拒绝新任务、等待 `tasks_alive == 0`（有界，deadline 复用
-/// [udget::SHUTDOWN_DRAIN_NET_DEADLINE]，不新增字面量）。超时只返回可读
-/// 错误（引擎记录 Failed/超时），**绝不 panic、不死等**。
+/// 顺序：先等网络执行体退出，再 `tasks.close()` + 有界等待 `tasks_alive == 0`。
+/// 两次等待各自有预算（[`budget::SHUTDOWN_DRAIN_NET_WAIT`] /
+/// [`budget::SHUTDOWN_DRAIN_CORE_TASKS_WAIT`]），且**和严格小于阶段 deadline**——
+/// 旧实现 `deadline-50ms` + `deadline` 会让单阶段耗时翻倍。超时只返回可读错误
+/// （引擎记录 Failed/超时），**绝不 panic、不死等**。
 pub(crate) fn drain_net_and_core_tasks(
 	net: Option<tokio::sync::mpsc::Sender<crate::net::NetCmd>>,
 	tasks: &super::CoreTasks,
 ) -> Result<(), String> {
-	let deadline = budget::SHUTDOWN_DRAIN_NET_DEADLINE;
 	let mut failure = None;
 	if let Some(tx) = net {
-		let wait = deadline.saturating_sub(Duration::from_millis(50));
+		let wait = budget::SHUTDOWN_DRAIN_NET_WAIT;
 		let end = Instant::now() + wait;
 		while !tx.is_closed() {
 			if Instant::now() >= end {
@@ -306,10 +307,11 @@ pub(crate) fn drain_net_and_core_tasks(
 			std::thread::sleep(Duration::from_millis(10));
 		}
 	}
-	if !tasks.close_and_wait_bounded(deadline) {
+	let tasks_wait = budget::SHUTDOWN_DRAIN_CORE_TASKS_WAIT;
+	if !tasks.close_and_wait_bounded(tasks_wait) {
 		let detail = format!(
 			"core task tracker did not drain within {} ms; tasks_alive={}",
-			deadline.as_millis(),
+			tasks_wait.as_millis(),
 			tasks.len()
 		);
 		let combined = failure.map_or_else(|| detail.clone(), |e| format!("{e}; {detail}"));
@@ -409,15 +411,42 @@ mod tests {
 			ShutdownConfig::from_raw(Some(" 55 ")).quiet_window,
 			Duration::from_millis(55)
 		);
-		// 非法值回退默认；过大值夹到 1s。
+		// 非法值回退默认；过大值夹到“可配置上限”（必须 < 阶段 deadline）。
 		assert_eq!(
 			ShutdownConfig::from_raw(Some("nope")).quiet_window,
 			budget::SHUTDOWN_QUIET_WINDOW
 		);
 		assert_eq!(
 			ShutdownConfig::from_raw(Some("999999")).quiet_window,
-			Duration::from_secs(1)
+			budget::SHUTDOWN_QUIET_MAX
 		);
+	}
+
+	/// L5：**非 0** 静默窗口必须真的等待，且仍落在阶段 deadline 之内（Ok 而不是 Timeout）。
+	#[test]
+	fn quiet_action_honors_non_zero_window() {
+		let started = Instant::now();
+		let gate = AtomicBool::new(false);
+		let config = ShutdownConfig {
+			quiet_window: budget::SHUTDOWN_QUIET_MAX,
+		};
+		let report = run(vec![quiet_action(config)], &gate);
+		assert_eq!(report.phases[0].status, PhaseStatus::Ok);
+		assert!(started.elapsed() >= budget::SHUTDOWN_QUIET_MAX);
+	}
+
+	/// L4：DrainNet 单次等待按自己的预算收敛（旧实现等 `deadline-50ms`），并保留指名诊断。
+	#[test]
+	fn drain_net_wait_is_bounded_within_phase_budget() {
+		let tasks = crate::runtime::CoreTasks::new();
+		let (tx, _rx) = tokio::sync::mpsc::channel::<crate::net::NetCmd>(1);
+		let started = Instant::now();
+		let error =
+			drain_net_and_core_tasks(Some(tx), &tasks).expect_err("receiver 仍开着必须报错");
+		assert!(error.contains("cb-net-manager"), "必须指名诊断: {error}");
+		let budget_ms = budget::SHUTDOWN_DRAIN_NET_WAIT.as_millis().to_string();
+		assert!(error.contains(&budget_ms), "诊断必须带预算: {error}");
+		assert!(started.elapsed() < budget::SHUTDOWN_DRAIN_NET_WAIT + Duration::from_millis(300));
 	}
 
 	#[test]

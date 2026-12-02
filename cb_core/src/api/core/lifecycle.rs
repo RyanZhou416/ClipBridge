@@ -259,6 +259,21 @@ impl Core {
 			}
 		};
 
+		// F12/P5：历史保留行数与 WAL 维护器只解析/构造一次。它们同时是**唯一**的
+		// durability worker 配置来源 —— worker 在 net 组里、`NetManager::spawn` 之前
+		// 启动（见下方注释）：配置只能来自 init。
+		let history_retention_rows = resolve_history_retention(
+			std::env::var(crate::store::HISTORY_RETENTION_ENV)
+				.ok()
+				.as_deref(),
+		);
+		// P5：WAL checkpoint 维护器（core.db + logs.db）。连接**惰性**打开，之后只由
+		// `cb-durability-sync` 维护线程使用；打开失败时降级为“不做周期 checkpoint”
+		// （自动 checkpoint 已关闭，最坏情况是 WAL 变大，关闭时仍有 TRUNCATE 兜底），
+		// 只记录 warn，绝不影响启动。
+		let wal_checkpointers = WalCheckpointers::new(&cfg.data_dir);
+		let wal_for_worker = wal_checkpointers.clone();
+
 		let (store_tx, store_rx) = std::sync::mpsc::channel::<StoreHandle>();
 		let (cas_tx, cas_rx) = std::sync::mpsc::channel::<Cas>();
 		let cfg_store = cfg.clone();
@@ -322,6 +337,21 @@ impl Core {
 						Some("cas init group exited before handing over its handle".to_string()),
 					);
 				};
+				// F12/P3：durability worker 必须在 NetManager 启动**之前**抢占。
+				// 不变量：**worker 的配置只能来自 init**。接收路径（finalize）也会调用
+				// `ensure_durability_worker`（兼容），但若网络先跑起来，一次入站
+				// finalize 就可能用空配置先抢到 claim，让本进程的历史保留 / WAL 维护
+				// 永久失效；`claim_durability_worker` 的原子标记保证这里总是先赢。
+				ensure_durability_worker(
+					&cas,
+					store_handle.clone(),
+					wal_for_worker,
+					&log_net_group,
+					Some(HistoryRetention {
+						account_uid: cfg_net.account_uid.clone(),
+						keep_rows: history_retention_rows,
+					}),
+				);
 				if cfg_net.disable_network {
 					log_net_group.log_info(
 						"Init",
@@ -467,20 +497,6 @@ impl Core {
 		progress.step("orphan.sweep");
 		sweep_orphan_blobs_best_effort(&cas, &store_handle, &log_sink, "Startup");
 
-		// F12：历史行数保留只解析一次（`CB_HISTORY_RETENTION_ROWS`，默认 10_000），
-		// 之后由 `run_gc` 与后台维护线程共同使用；热路径只读 `Inner` 里的整数。
-		let history_retention_rows = resolve_history_retention(
-			std::env::var(crate::store::HISTORY_RETENTION_ENV)
-				.ok()
-				.as_deref(),
-		);
-
-		// P5：WAL checkpoint 维护器（core.db + logs.db）。两条独立连接在启动时
-		// 打开一次，之后只由 `cb-durability-sync` 维护线程使用；打开失败时降级为
-		// “不做周期 checkpoint”（自动 checkpoint 已关闭，最坏情况是 WAL 变大，
-		// 关闭时仍有 TRUNCATE 兜底），只记录 warn，绝不影响启动。
-		let wal_checkpointers = WalCheckpointers::new(&cfg.data_dir);
-
 		// 执行体基座从交接槽取回（`None` 说明它已被回滚，属于内部不变量违反）。
 		let runtime = runtime_slot
 			.lock()
@@ -523,22 +539,8 @@ impl Core {
 		let core = Self {
 			inner: Arc::new(inner),
 		};
-		// 每 Core 一个后台 durability worker：启动时先扫一次，覆盖上次进程退出/
-		// 崩溃遗留的 `durable=0` 行；随后由接收路径的 pending 标记唤醒，并每 30 s
-		// 周期 sweep 兜底（队列满的行不会丢）。同一个线程按 ticker 执行历史行数
-		// 保留与 WAL PASSIVE checkpoint。
-		ensure_durability_worker(
-			core.inner.cas(),
-			core.inner.store().clone(),
-			wal_checkpointers,
-			core.inner.log_sink(),
-			// F12：同一个维护线程按 ticker 执行历史行数保留（远端元数据不会触发
-			// `run_gc`，所以必须有周期路径，否则长期运行会话的历史会无限增长）。
-			Some(HistoryRetention {
-				account_uid: core.inner.config().account_uid.clone(),
-				keep_rows: core.inner.history_retention_rows(),
-			}),
-		);
+		// durability worker 已在 net 组里、`NetManager::spawn` 之前启动（配置只来自
+		// init）；这里不再二次启动，避免“先到先得”的空配置抢跑。
 		// t23（§4.4.8）：启动完成 → Running / Degraded（Degraded 是一等状态）。
 		progress.step("ready");
 		if core.inner.lifecycle().phase() != crate::runtime::Phase::Degraded {

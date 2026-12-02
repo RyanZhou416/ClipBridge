@@ -47,9 +47,8 @@ pub use self::core::backup::{
 };
 pub use self::core::config::{CoreConfig, SecretString};
 pub use self::core::diagnostics::{PeerConnectionState, PeerStatus};
-pub(crate) use self::core::durability::ensure_durability_worker;
 pub use self::core::inner::{ContentFetchRequest, Inner};
-pub(crate) use self::core::maintenance::{sweep_orphan_blobs_best_effort, WalCheckpointers};
+pub(crate) use self::core::maintenance::sweep_orphan_blobs_best_effort;
 pub use self::error::InitError;
 pub(crate) use crate::model::ItemMeta;
 pub use crate::policy::{AppConfig, GlobalPolicy};
@@ -285,6 +284,10 @@ impl Core {
 		before_seq: Option<i64>,
 		limit: usize,
 	) -> anyhow::Result<serde_json::Value> {
+		// B5/D3（§4.4.9）：查询入口一律先过关闭守卫，与 `api/queries.rs` 同款、
+		// 同一条错误文案。关闭后页面查询既不读只读池也不读内存投影——否则外壳
+		// 在 shutdown 之后轮询分页会拿到“看起来正常”的空/旧快照。
+		self.ensure_query_ready()?;
 		let page = self.inner.store_reader().list_history_page(
 			&self.inner.config().account_uid,
 			after_seq,
@@ -306,6 +309,8 @@ impl Core {
 	/// `Some(0)` 等同“首拉”。`deleted` 当前恒为空（对端没有“删除”语义，离线由
 	/// `state` 表达）；`has_more` 恒 false（快照一次读完）。
 	pub fn list_peers_page(&self, after_seq: Option<u64>) -> anyhow::Result<serde_json::Value> {
+		// B5/D3：同上——关闭后不得再返回内存投影（统一错误，不伪造空快照）。
+		self.ensure_query_ready()?;
 		let after = after_seq.unwrap_or(0);
 		let snapshot = self.inner.peers_snapshot();
 		let peers: Vec<crate::api::PeerStatus> = snapshot

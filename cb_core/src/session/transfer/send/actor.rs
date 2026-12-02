@@ -55,24 +55,47 @@ impl SessionActor {
 			return Ok(());
 		}
 
-		// 出站并发上限（与入站 MAX_CONCURRENT_RECEIVERS 对称）：每个 ContentGet 都会
-		// spawn 一个读文件任务并占用 fd，认证对端不能无限开上传。
-		// 用 ContentDenied 而不是 Error：并发拒绝是非致命的，不应断开会话。
-		if let Some(denial) = sender_admission(&self.senders, &transfer_id) {
-			self.log_sink.log_warn(
-				"Session",
-				&format!(
-					"Too many concurrent outbound transfers, rejected ContentGet: transfer_id={transfer_id}, item_id={item_id}, active={}",
-					self.senders.len()
-				),
-				Some(&format!(
-					"并发出站传输过多，已拒绝该内容请求: 传输ID={transfer_id}，项目ID={item_id}，当前并发={}",
-					self.senders.len()
-				)),
-			);
-			// 注意：此时绝不能先把条目插进 senders —— sender_admission 只做判定。
-			let _ = self.send_ctrl(denial).await;
-			return Ok(());
+		// T2/T3：出站准入的唯一判定入口（重复 ContentGet / 跨方向 id 冲突 / 并发上限）。
+		// 三种结论都必须**在任何资源分配之前**返回：不查库、不 spawn 读文件任务、
+		// 不覆盖 `senders`。
+		match content_get_admission(
+			&self.senders,
+			self.transfer_registry.contains(&transfer_id),
+			&transfer_id,
+		) {
+			ContentGetAdmission::Accept => {}
+			ContentGetAdmission::Duplicate => {
+				// 同一 transfer_id 的 ContentGet 已经在处理：忽略（旧实现会覆盖
+				// `senders` 里的 SenderState 并再 spawn 一个读文件任务，旧任务的
+				// abort 句柄就此丢失、再也无法取消）。
+				self.log_sink.log_debug(
+					"Session",
+					&format!(
+						"Ignoring duplicate ContentGet: transfer_id={transfer_id}, item_id={item_id}"
+					),
+					Some(&format!(
+						"忽略重复的内容请求: 传输ID={transfer_id}，项目ID={item_id}"
+					)),
+				);
+				return Ok(());
+			}
+			ContentGetAdmission::Deny(denial) => {
+				// 用 ContentDenied 而不是 Error：拒绝是非致命的，不应断开会话。
+				self.log_sink.log_warn(
+					"Session",
+					&format!(
+						"Rejecting ContentGet: transfer_id={transfer_id}, item_id={item_id}, active={}, denial={denial:?}",
+						self.senders.len()
+					),
+					Some(&format!(
+						"拒绝内容请求: 传输ID={transfer_id}，项目ID={item_id}，当前并发={}，拒绝={denial:?}",
+						self.senders.len()
+					)),
+				);
+				// 注意：此时绝不能先把条目插进 senders —— 判定只读。
+				let _ = self.send_ctrl(*denial).await;
+				return Ok(());
+			}
 		}
 
 		// [修改] 1. 查找文件路径 (补全了 CAS 和 Local Path 的双重查找)
@@ -151,18 +174,78 @@ impl SessionActor {
 			let ranges = initial_range_plan(start_offset, total_bytes, self.conn.stats().path.rtt);
 			let range_count = ranges.len();
 
+			// T2：**先登记，再通知对端**。登记失败 = 同一 transfer_id 已被另一方向
+			// 的传输占用：直接非致命拒绝（ContentDenied），既不发 ContentBegin，
+			// 也不 spawn 读文件任务。旧实现在 spawn 之后 `let _ = transfer_register`
+			// 忽略失败仍然 insert —— `finish_transfer` 只按 id 收口，会把对方正在
+			// 接收的 tmp/permit 一起收掉（删掉对端在写的 tmp = 数据丢失）。
+			if !self.transfer_register(transfer_id.clone(), None, Vec::new(), None) {
+				self.log_sink.log_warn(
+					"Session",
+					&format!(
+						"Outbound transfer rejected: transfer_id already in use by the other direction: transfer_id={transfer_id}, item_id={item_id}"
+					),
+					Some(&format!(
+						"拒绝出站传输：该传输ID已被另一方向的传输占用: 传输ID={transfer_id}，项目ID={item_id}"
+					)),
+				);
+				let _ = self
+					.send_ctrl(CtrlMsg::ContentDenied {
+						req_id: transfer_id,
+						code: "TRANSFER_ID_CONFLICT".into(),
+						message: Some(
+							"transfer_id is already in use by a transfer in the other direction"
+								.into(),
+						),
+					})
+					.await;
+				return Ok(());
+			}
+			// 状态机：Planned → Negotiating → Streaming（出站立即开始搬字节）。
+			// 迁移失败**不能再丢**：记一条 warn 供诊断；数据流仍照常推进，最终由
+			// `finish_transfer` 的幂等语义收口。
+			for next in [TransferState::Negotiating, TransferState::Streaming] {
+				if let Err(error) = self.transfer_registry.transition(&transfer_id, next) {
+					self.log_sink.log_warn(
+						"Session",
+						&format!(
+							"Transfer state transition rejected (outbound): transfer_id={transfer_id}, next={}, error={error}",
+							next.as_str()
+						),
+						Some(&format!(
+							"出站传输状态迁移被拒绝: 传输ID={transfer_id}，目标状态={}，错误={error}",
+							next.as_str()
+						)),
+					);
+				}
+			}
+
 			// 控制面：ContentBegin 先于数据流发送，携带完整区间计划。接收端据此
 			// 校验无空洞/无重叠/不超硬上限，并登记每条区间的槽位。
-			self.send_ctrl(CtrlMsg::ContentBegin {
-				req_id: transfer_id.clone(),
-				item_id: item_id.clone(),
-				file_id: file_id.clone(),
-				total_bytes,
-				sha256: sha256.clone(), // 注意：这是整个文件的 Hash
-				mime: mime_val.clone(),
-				ranges: ranges.clone(),
-			})
-			.await?;
+			//
+			// 登记已经成功，这条发送**失败必须先收口**再返回，否则注册表槽位
+			// （以及将来的 permit）会永久泄漏。
+			if let Err(error) = self
+				.send_ctrl(CtrlMsg::ContentBegin {
+					req_id: transfer_id.clone(),
+					item_id: item_id.clone(),
+					file_id: file_id.clone(),
+					total_bytes,
+					sha256: sha256.clone(), // 注意：这是整个文件的 Hash
+					mime: mime_val.clone(),
+					ranges: ranges.clone(),
+				})
+				.await
+			{
+				let _ = self.transfer_finish(
+					&transfer_id,
+					TransferOutcome::Failed {
+						code: crate::api::error::ErrorCode::IoError,
+						message: Some(format!("failed to send ContentBegin: {error}")),
+					},
+				);
+				return Err(error);
+			}
 
 			self.log_sink.log_info(
 				"Session",
@@ -212,17 +295,8 @@ impl SessionActor {
 				}
 			});
 
-			// t20 B-2：出站传输登记（无 permit/tmp；`content_cache` 由入站侧负责，
-			// 出站不修正 present）。收尾统一走 `TransferRegistry::finish_transfer`。
-			let _ = self.transfer_register(transfer_id.clone(), None, Vec::new(), None);
-			// 状态机：Planned → Negotiating → Streaming（出站立即开始搬字节；
-			// 重复迁移是幂等 no-op，`let _` 表示非法迁移不影响传输执行）。
-			let _ = self
-				.transfer_registry
-				.transition(&transfer_id, TransferState::Negotiating);
-			let _ = self
-				.transfer_registry
-				.transition(&transfer_id, TransferState::Streaming);
+			// t20 B-2：出站传输已在上面登记（无 permit/tmp；`content_cache` 由入站侧
+			// 负责，出站不修正 present）。收尾统一走 `TransferRegistry::finish_transfer`。
 			self.senders.insert(
 				transfer_id,
 				SenderState {

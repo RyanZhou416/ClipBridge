@@ -1520,6 +1520,14 @@ static H5_WHITELIST: &[H5Allowance] = &[
 		owner: "test-owner",
 	},
 	H5Allowance {
+		// L3（durability worker 配置顺序）：运行时不变量必须观察“唯一 worker 的
+		// claim 已被 init 消费”，因此读一次 `Inner::cas()`；没有别的可见入口。
+		path: "cb_core/src/api/core/tests/durability_worker.rs",
+		allowed: &["cas"],
+		expires: "2027-03-31",
+		owner: "lifecycle-owner（L3：worker 只能由 init 启动）",
+	},
+	H5Allowance {
 		path: "cb_core/src/api/core/tests/startup_reconciliation.rs",
 		allowed: &["cas", "store"],
 		expires: "2027-03-31",

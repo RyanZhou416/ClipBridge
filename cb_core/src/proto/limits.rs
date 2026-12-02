@@ -41,3 +41,10 @@ pub const TRANSFER_HEADER_LEN_BYTES: usize = 4;
 
 /// 数据流头部的上限（编码后）。防止恶意对端用超大长度前缀迫使我们分配内存。
 pub const MAX_TRANSFER_HEADER_BYTES: usize = 64 * 1024;
+
+/// `Hello` / `HelloAck` 里 `device_id` 的字节上限。
+///
+/// 对端可控且会被写进 `trusted_peers` / 日志 / 事件，必须与入站元数据的
+/// `source_device_id`（`store::MAX_ITEM_META_ID_BYTES`，同为 128）对齐：
+/// 两个字段都标识"这台设备是谁"，上限不一致只会让一半的非法 id 从另一条路进来。
+pub const MAX_HELLO_DEVICE_ID_BYTES: usize = 128;

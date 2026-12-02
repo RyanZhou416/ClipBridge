@@ -124,6 +124,9 @@ pub(crate) fn spawn_payload_accept_loop(
 /// [`ReceiverInbox::push_or_wait`] 推进 writer channel（块携带绝对偏移，writer
 /// 负责乱序定位写），并维护 [`PayloadStats`] 与进度事件。
 ///
+/// `epoch` 是本次接入的代次（T4）：完成/失败事件都带回去，actor 用它丢弃"已被
+/// 同区间新流接管"的旧流迟到事件。
+///
 /// 失败语义：
 /// - 本区间字节数超过 `range_length` / 总大小 / 硬上限：**致命**，整传输失败；
 /// - FIN 时字节数不足 `range_length`：**致命**（`TRANSFER_RANGE_UNDERRUN`），
@@ -139,6 +142,7 @@ pub(crate) async fn receive_payload_stream(
 	_item_id: String,
 	range_offset: u64,
 	range_length: u64,
+	epoch: u64,
 	total_bytes: u64,
 	hard_cap_bytes: u64,
 	mut inbox: ReceiverInbox,
@@ -154,6 +158,7 @@ pub(crate) async fn receive_payload_stream(
 			return PayloadEvent::RangeFailed {
 				req_id,
 				offset: range_offset,
+				epoch,
 				code: $code.to_string(),
 				detail: $detail,
 				retryable: $retryable,
@@ -289,6 +294,7 @@ pub(crate) async fn receive_payload_stream(
 					req_id,
 					offset: range_offset,
 					received: range_received,
+					epoch,
 				};
 			}
 			Err(e) => {

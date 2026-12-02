@@ -67,15 +67,23 @@ fn summarize_rollback(outcomes: &[PhaseOutcome]) -> Vec<String> {
 }
 
 /// 回滚动作：排空并 join `cb-log-writer`（与关闭阶段 5 的日志收口同一入口）。
+///
+/// **回滚是有界尽力**（可放弃）：动作 deadline 保持 5s，但内部 join 用回滚专用的
+/// [`budget::INIT_ROLLBACK_LOG_JOIN_TIMEOUT`]（3s），**不是**日志正常关闭的
+/// `LOG_SINK_JOIN_TIMEOUT`（10s）。后者大于动作 deadline：真的卡住时动作会被引擎
+/// 在 5s 处放弃，而内部 join 还挂在 10s 上限上，回滚就失去上界。
 pub(crate) fn log_executor_rollback(log_executor: LogExecutor) -> ShutdownAction {
 	ShutdownAction::new(
 		"init-rollback.log-writer",
 		budget::SHUTDOWN_DRAIN_STORE_DEADLINE,
 		move || {
-			if log_executor.shutdown(crate::logs::LOG_SINK_JOIN_TIMEOUT) {
+			if log_executor.shutdown(budget::INIT_ROLLBACK_LOG_JOIN_TIMEOUT) {
 				Ok(())
 			} else {
-				Err("cb-log-writer did not exit before its join timeout".to_string())
+				Err(format!(
+					"cb-log-writer did not exit within {} ms (init rollback is bounded best-effort)",
+					budget::INIT_ROLLBACK_LOG_JOIN_TIMEOUT.as_millis()
+				))
 			}
 		},
 	)

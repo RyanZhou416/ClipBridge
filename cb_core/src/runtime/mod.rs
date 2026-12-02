@@ -223,6 +223,15 @@ impl CoreRuntime {
 	pub(crate) fn available_cpu_slots(&self) -> usize {
 		self.cpu.available()
 	}
+
+	/// 本 Core 实际建出的 CPU 槽位总数（诊断用；不参与业务决策）。
+	///
+	/// B5/D4：`get_status().health.cpu_slots.total` 必须报这里，而不是
+	/// [`CPU_SLOTS_MAX`]（硬编码上限）。机器只有 1~2 个核时真实槽位是 1，
+	/// 报 4 会让“total/available”两个字段不同源、诊断读出假的空闲度。
+	pub(crate) fn total_cpu_slots(&self) -> usize {
+		self.cpu.total()
+	}
 }
 
 impl Drop for CoreRuntime {
@@ -249,7 +258,10 @@ where
 }
 
 /// 槽位数：留一个核给事件泵/壳线程，其余给哈希，上限 [`CPU_SLOTS_MAX`]。
-fn cpu_slot_count() -> usize {
+///
+/// `pub(crate)`：「真实槽位数」只有这一个出处，诊断投影（
+/// `runtime().total_cpu_slots()`）与测试都从这里取，不再各自复写 clamp 公式。
+pub(crate) fn cpu_slot_count() -> usize {
 	std::thread::available_parallelism()
 		.map_or(1, |n| n.get().saturating_sub(1))
 		.clamp(1, CPU_SLOTS_MAX)
@@ -257,14 +269,18 @@ fn cpu_slot_count() -> usize {
 
 /// 计数型信号量：没有额外的 crate 依赖，也不需要 async 上下文。
 struct CpuSlots {
+	/// 建出来的槽位总数（`new` 归一化后的值；只读，不随 acquire/release 变化）。
+	total: usize,
 	free: Mutex<usize>,
 	cv: Condvar,
 }
 
 impl CpuSlots {
 	fn new(slots: usize) -> Self {
+		let total = slots.max(1);
 		Self {
-			free: Mutex::new(slots.max(1)),
+			total,
+			free: Mutex::new(total),
 			cv: Condvar::new(),
 		}
 	}
@@ -300,6 +316,11 @@ impl CpuSlots {
 			.lock()
 			.unwrap_or_else(std::sync::PoisonError::into_inner)
 	}
+
+	/// 槽位总数（常量字段读；不受当前占用影响）。
+	fn total(&self) -> usize {
+		self.total
+	}
 }
 
 /// 槽位租约：任务结束（含 panic 展开）时归还槽位。
@@ -332,6 +353,21 @@ mod tests {
 			assert_eq!(slots.available(), 0);
 		}
 		assert_eq!(slots.available(), 1, "Drop 必须归还槽位");
+	}
+
+	/// B5/D4：`total` 是**容量**（`new` 传入的归一化值），不是当前空闲数。
+	///
+	/// 诊断投影 `health.cpu_slots.total` 读的就是它；旧实现写死 `CPU_SLOTS_MAX`。
+	#[test]
+	fn cpu_slots_report_capacity_as_total_not_free_count() {
+		let slots = CpuSlots::new(3);
+		assert_eq!(slots.total(), 3);
+		assert_eq!(slots.available(), 3);
+		let _guard = slots.acquire();
+		assert_eq!(slots.available(), 2, "占用只影响 available");
+		assert_eq!(slots.total(), 3, "total 是容量，不随占用变化");
+		// 归一化：`0` / `1` 都至少给一个槽位（与 `new` 的 `max(1)` 语义一致）。
+		assert_eq!(CpuSlots::new(0).total(), 1);
 	}
 
 	#[test]

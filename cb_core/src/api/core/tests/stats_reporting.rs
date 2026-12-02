@@ -89,4 +89,59 @@ mod stats_reporting_tests {
 
 		core.shutdown();
 	}
+
+	/// B5/D4（回归）：`health.cpu_slots.total` 必须是本 Core **真实**建出的槽位数。
+	///
+	/// 旧实现把 `total` 写成 `CPU_SLOTS_MAX`（硬编码上限 4），而 `available` 来自真实
+	/// 信号量：只有 1~2 个核的机器上真实槽位是 1，于是 total/available 不同源，
+	/// 诊断会读出假的空闲度（§4.4.8：只报真实值，禁止伪造）。断言用唯一出处
+	/// `runtime::cpu_slot_count()`——在 ≤4 核的机器上旧实现会直接失败。
+	#[test]
+	fn health_cpu_slots_total_is_the_real_slot_count() {
+		let root = tempfile::tempdir().unwrap();
+		let data_dir = root.path().join("data");
+		std::fs::create_dir_all(&data_dir).unwrap();
+		let cfg = CoreConfig {
+			device_id: "dev-cpu-slots".to_string(),
+			device_name: "dev".to_string(),
+			account_uid: "acct-cpu-slots".to_string(),
+			account_password: "test_password".to_string(),
+			data_dir: data_dir.to_string_lossy().into_owned(),
+			cache_dir: root.path().join("cache").to_string_lossy().into_owned(),
+			app_config: AppConfig::default(),
+			disable_network: true,
+		};
+		let core = Core::init(cfg, Arc::new(NoopSink));
+
+		let status = core.status().expect("status");
+		let total = status["health"]["cpu_slots"]["total"]
+			.as_u64()
+			.expect("cpu_slots.total 必须是整数") as usize;
+		let available = status["health"]["cpu_slots"]["available"]
+			.as_u64()
+			.expect("cpu_slots.available 必须是整数") as usize;
+
+		assert_eq!(
+			total,
+			crate::runtime::cpu_slot_count(),
+			"cpu_slots.total 必须报真实槽位数（同源），不能硬编码 CPU_SLOTS_MAX"
+		);
+		assert!(
+			(1..=crate::runtime::budget::CPU_SLOTS_MAX).contains(&total),
+			"真实槽位数必须落在 [1, CPU_SLOTS_MAX] 内，实际 {total}"
+		);
+		assert!(
+			available <= total,
+			"available({available}) 不得大于 total({total})：两者必须同源"
+		);
+
+		// 兼容投影（`get_status`）与 `status` 必须报同一份 health。
+		let compat = core.get_status().expect("get_status");
+		assert_eq!(
+			compat["health"]["cpu_slots"]["total"], status["health"]["cpu_slots"]["total"],
+			"get_status 与 status 的 cpu_slots 必须同源"
+		);
+
+		core.shutdown();
+	}
 }

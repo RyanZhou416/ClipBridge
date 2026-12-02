@@ -427,65 +427,6 @@ fn query_list_history_metas(
 	Ok(out)
 }
 
-fn query_list_history_metas_paged(
-	conn: &Connection,
-	account_uid: &str,
-	limit: usize,
-	cursor: Option<i64>,
-) -> anyhow::Result<Vec<ItemMeta>> {
-	let (sql, has_cursor) = match cursor {
-		Some(_) => (
-			r"
-            SELECT
-                i.item_id, i.kind, i.owner_device_id, i.created_ts_ms,
-                i.size_bytes, i.mime, i.sha256_hex,
-                i.preview_json, i.files_json,
-                cc.total_bytes
-            FROM history h
-            JOIN items i ON h.item_id = i.item_id
-            JOIN content_cache cc ON i.sha256_hex = cc.sha256_hex
-            WHERE h.account_uid=?1 AND h.is_deleted=0 AND h.sort_ts_ms < ?3
-            ORDER BY h.sort_ts_ms DESC, h.history_id DESC
-            LIMIT ?2
-            ",
-			true,
-		),
-		None => (
-			r"
-            SELECT
-                i.item_id, i.kind, i.owner_device_id, i.created_ts_ms,
-                i.size_bytes, i.mime, i.sha256_hex,
-                i.preview_json, i.files_json,
-                cc.total_bytes
-            FROM history h
-            JOIN items i ON h.item_id = i.item_id
-            JOIN content_cache cc ON i.sha256_hex = cc.sha256_hex
-            WHERE h.account_uid=?1 AND h.is_deleted=0
-            ORDER BY h.sort_ts_ms DESC, h.history_id DESC
-            LIMIT ?2
-            ",
-			false,
-		),
-	};
-
-	let mut stmt = conn.prepare(sql)?;
-
-	let rows = if has_cursor {
-		stmt.query_map(
-			params![account_uid, limit as i64, cursor.unwrap()],
-			Store::row_to_item_meta,
-		)?
-	} else {
-		stmt.query_map(params![account_uid, limit as i64], Store::row_to_item_meta)?
-	};
-
-	let mut out = Vec::new();
-	for it in rows {
-		out.push(it?);
-	}
-	Ok(out)
-}
-
 fn query_sum_present_bytes(conn: &Connection) -> anyhow::Result<i64> {
 	let s: i64 = conn.query_row(
 		"SELECT COALESCE(SUM(total_bytes),0) FROM content_cache WHERE present=1",

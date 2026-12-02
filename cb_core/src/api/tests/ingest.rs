@@ -240,3 +240,90 @@ fn ingest_same_text_dedup_cache() {
 
 	assert!(core.inner.cas().blob_exists(&sha));
 }
+
+// ============================================================================
+// B1（P0 回归）：`share_mode = local_only` 只落本地，**不投递**元数据广播
+// ============================================================================
+
+/// `local_only` 在管道里**一次都不放行**广播闸门。
+///
+/// 网络在本仓单测里一律关闭（`disable_network: true`），所以这里断言的是管道在
+/// **投递之前**的闸门（探针记账发生在 `net_tx` 判空之前）：
+/// - `broadcast_meta = true` → 放行一次（默认模式行为不变）；
+/// - `broadcast_meta = false`（`local_only`）→ 一次都不放行。
+///
+/// 同步直接调 `apply_ingest_profiled` 是刻意的：异步 job 跑在 CPU 槽位线程上，
+/// 线程级探针读不到；而 `local_only` 到达闸门之前的那几段（硬上限预检 / 规划 /
+/// 落库 / CAS）与默认模式共用同一条代码路径。
+#[test]
+fn local_only_ingest_does_not_attempt_metadata_broadcast() {
+	let (core, _events, _dirs) =
+		mk_core_with_events("local_only_gate", crate::policy::SizeLimits::default());
+	let ts = crate::util::now_ms();
+
+	// 干净起点：`--test-threads=1` 时同线程可能带着上一个用例的记账。
+	let _leftover = Core::probe_take_meta_broadcast_attempts();
+
+	let ingest = |text: &str, broadcast_meta: bool| {
+		let snapshot = ClipboardSnapshot::Text {
+			text_utf8: text.to_string(),
+			ts_ms: ts,
+		};
+		let plan = core.plan_local_ingest(&snapshot, false).expect("plan");
+		let mut phases = crate::api::ingest::IngestPhases::default();
+		core.apply_ingest_profiled(&plan, "req-b1", &mut phases, broadcast_meta)
+			.expect("apply");
+	};
+
+	// 默认模式：闸门开 → 放行一次。
+	ingest("broadcast me", true);
+	assert_eq!(
+		Core::probe_take_meta_broadcast_attempts(),
+		1,
+		"默认 share_mode 必须尝试广播元数据"
+	);
+
+	// local_only：闸门关 → 一次都不放行。
+	ingest("keep me local", false);
+	assert_eq!(
+		Core::probe_take_meta_broadcast_attempts(),
+		0,
+		"local_only 不得投递元数据广播（B1）"
+	);
+}
+
+/// `submit_local_ingest_with(..., broadcast_meta = false)`（= `share_mode = local_only`）
+/// **被受理**（不是拒绝），并把「没有出网」投影进结算事件的 `policy.broadcast_meta`。
+///
+/// 这条覆盖 `submit_local_ingest_with → run_local_ingest_job → apply_ingest` 的
+/// 异步透传：命令边界之后闸门一旦被丢掉，事件的 `broadcast_meta` 就会变回 `true`。
+#[test]
+fn local_only_ingest_reports_broadcast_meta_false_in_settlement_event() {
+	let (core, events, _dirs) =
+		mk_core_with_events("local_only_event", crate::policy::SizeLimits::default());
+	let ts = crate::util::now_ms();
+
+	let request_id = core
+		.submit_local_ingest_with(
+			ClipboardSnapshot::Text {
+				text_utf8: "only local".to_string(),
+				ts_ms: ts,
+			},
+			false,
+			false,
+		)
+		.expect("local_only 也必须被受理（只是不广播），不是拒绝");
+	assert!(!request_id.is_empty(), "边界仍必须生成 request_id");
+
+	let event = wait_for_event(&events, "ITEM_META_ADDED");
+	assert_eq!(
+		event["payload"]["policy"]["request_id"],
+		serde_json::json!(request_id),
+		"结算事件必须携带与命令返回值相同的 request_id"
+	);
+	assert_eq!(
+		event["payload"]["policy"]["broadcast_meta"],
+		serde_json::json!(false),
+		"local_only 的结算事件必须投影 broadcast_meta=false（B1）"
+	);
+}

@@ -269,9 +269,13 @@ fn receiver_range_routing_detects_duplicate_overlap_and_unexpected() {
 	let mut ranges = ReceiverRanges::from_plan(&plan, 200);
 	assert_eq!(route_range_header(&ranges, 100, 100), RangeRoute::Attach(1));
 
-	// 已完成的区间再收到一条流：重复，只丢流、不影响传输。
+	// 已完成的区间再收到一条流：Duplicate(index)，由调用方按槽位状态决定丢弃
+	// （T4：不再把"还在跑的旧流"与"已完成的区间"混为一谈）。
 	ranges.set_state(1, RangeSlotState::Finished);
-	assert_eq!(route_range_header(&ranges, 100, 100), RangeRoute::Duplicate);
+	assert_eq!(
+		route_range_header(&ranges, 100, 100),
+		RangeRoute::Duplicate(1)
+	);
 
 	// 失败区间允许重试（同 offset/length）。
 	ranges.set_state(0, RangeSlotState::Failed);
@@ -286,6 +290,63 @@ fn receiver_range_routing_detects_duplicate_overlap_and_unexpected() {
 	assert_eq!(route_range_header(&ranges, 50, 100), RangeRoute::Overlap);
 	// 完全在计划之外。
 	assert_eq!(route_range_header(&ranges, 200, 10), RangeRoute::Unexpected);
+}
+
+/// T4：同一区间连续两条流 —— 第一条还在跑时第二条**必须接管**（发送端的合法
+/// 重试不能被静默丢弃），已完成区间则丢弃重复流；其它错位仍然整传输失败。
+#[test]
+fn same_range_second_stream_supersedes_the_in_flight_one() {
+	let plan = vec![
+		TransferRange {
+			offset: 0,
+			length: 100,
+		},
+		TransferRange {
+			offset: 100,
+			length: 100,
+		},
+	];
+	let mut ranges = ReceiverRanges::from_plan(&plan, 200);
+
+	// 第一条流：计划内未接入 → 正常接入。
+	assert_eq!(
+		range_stream_action(&ranges, 100, 100),
+		Ok(RangeStreamAction::Attach(1))
+	);
+	// 旧流仍在跑（Attached）时，同区间第二条流到达 → 新流接管（作废旧流）。
+	ranges.set_state(1, RangeSlotState::Attached);
+	assert_eq!(
+		range_stream_action(&ranges, 100, 100),
+		Ok(RangeStreamAction::Supersede(1)),
+		"同区间的第二条流不能被当成 Duplicate 静默丢弃（合法重试必须继续）"
+	);
+	// 旧流失败后（Failed）的重试仍然直接接入。
+	ranges.set_state(1, RangeSlotState::Failed);
+	assert_eq!(
+		range_stream_action(&ranges, 100, 100),
+		Ok(RangeStreamAction::Attach(1))
+	);
+	// 区间已完成：丢弃重复流（重写已校验完成的区间会把账本拉回未完成）。
+	ranges.set_state(1, RangeSlotState::Finished);
+	assert_eq!(
+		range_stream_action(&ranges, 100, 100),
+		Ok(RangeStreamAction::FinishedDuplicate(1))
+	);
+
+	// 接管语义只针对"精确同区间"：重叠/长度不符/未声明仍然是整传输失败。
+	ranges.set_state(1, RangeSlotState::Awaiting);
+	assert_eq!(
+		range_stream_action(&ranges, 150, 100).unwrap_err().0,
+		"TRANSFER_RANGE_OVERLAP"
+	);
+	assert_eq!(
+		range_stream_action(&ranges, 100, 99).unwrap_err().0,
+		"TRANSFER_RANGE_LENGTH_MISMATCH"
+	);
+	assert_eq!(
+		range_stream_action(&ranges, 200, 10).unwrap_err().0,
+		"TRANSFER_RANGE_UNEXPECTED"
+	);
 }
 
 /// 控制器：稳定期探针 +1；有收益继续 +1；无收益回退并置 ceiling。

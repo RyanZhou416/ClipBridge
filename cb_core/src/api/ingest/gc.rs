@@ -126,11 +126,18 @@ impl Core {
 					// 时误判为“已够小”。
 					// 删除报错（如 Windows 上视图被占用）时本轮直接放弃：不做第二次
 					// 整树重算，下一次完整核算（启动或再次接近上限）会重新核准。
+					//
+					// B5/D2（§4.5.1 不变量「present=1 ⇒ blob 存在」）：**先**写回
+					// `present=0`，**再**删 blob。旧顺序是“先删 blob、再写回”：写回
+					// 失败就留下 `present=1` 但 blob 已不存在的行——账实相反，读路径
+					// 会认为内容仍在缓存里，而且没有任何后续维护能把它改回来。交换
+					// 之后失败方向变成安全侧：`present=0` 但 blob 还在，不破坏不变量
+					// （代价只是那份 blob 继续占空间，直到 `clear_cache` / 引用清理）。
+					self.inner.store().mark_cache_missing(sha.clone(), now)?;
 					let Ok(freed) = self.inner.cas().remove_blob(&sha) else {
 						break;
 					};
 					cache_evicted = true;
-					self.inner.store().mark_cache_missing(sha.clone(), now)?;
 					if freed <= 0 {
 						// 账实漂移：blob 已不存在（或为空），没有可扣减的字节。
 						// 不猜、不重算，交给下一次完整核算。

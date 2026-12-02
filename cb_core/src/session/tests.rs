@@ -1,7 +1,10 @@
 use super::*;
+// S2：控制面写超时（见文件末尾的 socket-free 回归）。
+use super::actor::{write_ctrl_frame, CtrlWriteFailure};
 use crate::api::{AppConfig, CoreConfig, CoreEventSink};
 use crate::cas::Cas;
 use crate::logs::LogStore;
+use crate::proto::{CBFrame, CtrlMsg};
 use crate::store::Store;
 use crate::transport::{Connection, Transport};
 use crate::util::now_ms;
@@ -56,12 +59,26 @@ impl TestSink {
 			"Should NOT receive {event_type}"
 		);
 	}
+
+	/// 一条事件里的 `device_id`（`PEER_ONLINE` / `PEER_OFFLINE` 等）。
+	///
+	/// **形状（不要写成 `payload.device_id`）**：本文件把 `TestSink` **直接**交给
+	/// `SessionActor`，绕过了 `api::sink::EventSinkProxy`。会话层用
+	/// `serde_json::to_string(&CoreEvent)` 投递**扁平的 CoreEvent JSON**
+	/// （`{"type":"PEER_ONLINE","device_id":"cli_ok"}`，见 `session/events.rs`）；
+	/// 统一信封 `{instance_id, seq, ts_ms, type, payload}` 是 api 层代理在把事件投给
+	/// 外壳前才补上的（`api/events.rs::EventEnvelope`、`api/sink.rs` 的模块文档）。
+	/// 因此这里读**顶层** `device_id`。若将来把本夹具改成经代理投递（信封形态），
+	/// 这条断言会失败并打印整条事件，届时按信封读 `payload.device_id` 即可。
+	fn event_device_id(event: &serde_json::Value) -> Option<&str> {
+		event.get("device_id").and_then(serde_json::Value::as_str)
+	}
 }
 
 impl CoreEventSink for TestSink {
 	fn emit(&self, event_json: String) {
 		let v: serde_json::Value = serde_json::from_str(&event_json).unwrap();
-		// println!("Sink received: {}", v); // 调试时打开
+		// println!("Sink received: {v}"); // 调试时打开（配合 `-- --nocapture`）
 		self.events.lock().unwrap().push(v);
 		self.notify.notify_waiters();
 	}
@@ -145,6 +162,65 @@ async fn link_peers(server: &TestContext, client: &TestContext) -> (Connection, 
 
 // --- 2. 单元测试用例 ---
 
+/// S1（P0）端到端回归：客户端在 Hello 里自称**服务端**的 device_id 时必须被拒。
+///
+/// 需要真 socket（与下面同类用例一致，故 `#[ignore]`）；常规 CI 跑的 socket-free
+/// 版本在 `handshake::auth_gate_tests::hello_device_id_cannot_impersonate_local_device`，
+/// 这条补的是"闸门真的接在 Hello 分支上"的端到端证据。
+#[ignore = "binds real sockets (QUIC); run with --ignored, needs a firewall rule"]
+#[tokio::test]
+async fn test_impersonated_device_id_is_rejected_end_to_end() {
+	let srv_ctx = setup("srv_imp", "tag_secret");
+	// 冒充者：配置里的 device_id 故意设成与受害者相同（唯一区别是证书）。
+	let mut cli_ctx = setup("cli_imp", "tag_secret");
+	cli_ctx.config.device_id = "srv_imp".to_string();
+
+	let (srv_conn, cli_conn) = link_peers(&srv_ctx, &cli_ctx).await;
+
+	let _srv_handle = SessionActor::spawn(
+		SessionRole::Server,
+		srv_conn,
+		srv_ctx.config.clone(),
+		srv_ctx.sink.clone(),
+		srv_ctx.store.clone(),
+		srv_ctx.cas.clone(),
+		None,
+		srv_ctx.log_store.clone(),
+	);
+	let _cli_handle = SessionActor::spawn(
+		SessionRole::Client,
+		cli_conn,
+		cli_ctx.config.clone(),
+		cli_ctx.sink.clone(),
+		// 夹具修正：Client 端必须用**自己的** store/cas（生产里每个 Core 各有一份）。
+		// 旧夹具把 srv_ctx 的句柄给了 Client actor，于是 TOFU/peer_rule 全写进服务端
+		// 的 core.db：`test_handshake_success` 读客户端库永远拿不到 pin，
+		// `test_tofu_reject_changed_fingerprint` 预埋的错误指纹也根本不会被读到。
+		cli_ctx.store.clone(),
+		cli_ctx.cas.clone(),
+		Some("srv_imp".to_string()),
+		cli_ctx.log_store.clone(),
+	);
+
+	// 走完"本该失败"的握手窗口：冒充者最多能把 Hello 发过来，之后必须被拒绝。
+	let _ = srv_ctx
+		.sink
+		.wait_for_event("PEER_ONLINE", Duration::from_millis(800))
+		.await;
+	srv_ctx.sink.assert_no_event("PEER_ONLINE");
+	cli_ctx.sink.assert_no_event("PEER_ONLINE");
+	// 关键后果：冒充者的指纹**绝不能**被 TOFU 固定到本机 id 上（否则后续
+	// ItemDelete 的属主判定会把冒名者当成本机）。
+	let store = Store::open(&srv_ctx.config.data_dir).unwrap();
+	assert!(
+		store
+			.get_peer_fingerprint("test_uid", "srv_imp")
+			.unwrap()
+			.is_none(),
+		"冒充本机 id 的对端不允许被固定进 trusted_peers"
+	);
+}
+
 #[ignore = "binds real sockets (QUIC/mDNS); run with --ignored, needs multicast + a firewall rule"]
 #[tokio::test]
 async fn test_handshake_success() {
@@ -172,8 +248,9 @@ async fn test_handshake_success() {
 		cli_conn,
 		cli_ctx.config.clone(),
 		cli_ctx.sink.clone(),
-		srv_ctx.store.clone(),
-		srv_ctx.cas.clone(),
+		// 夹具修正：Client 端用自己的 store/cas（见 `test_impersonated_device_id_...` 的说明）。
+		cli_ctx.store.clone(),
+		cli_ctx.cas.clone(),
 		Some("srv_ok".to_string()),
 		cli_ctx.log_store.clone(),
 	);
@@ -183,16 +260,24 @@ async fn test_handshake_success() {
 	let srv_evt = srv_ctx
 		.sink
 		.wait_for_event("PEER_ONLINE", Duration::from_secs(2))
-		.await;
-	assert!(srv_evt.is_some(), "Server should emit PEER_ONLINE");
-	assert_eq!(srv_evt.unwrap()["payload"]["device_id"], "cli_ok");
+		.await
+		.expect("Server should emit PEER_ONLINE");
+	assert_eq!(
+		TestSink::event_device_id(&srv_evt),
+		Some("cli_ok"),
+		"Server 侧的 PEER_ONLINE 必须报告对端（客户端）的设备ID；实际事件={srv_evt}"
+	);
 
 	let cli_evt = cli_ctx
 		.sink
 		.wait_for_event("PEER_ONLINE", Duration::from_secs(2))
-		.await;
-	assert!(cli_evt.is_some(), "Client should emit PEER_ONLINE");
-	assert_eq!(cli_evt.unwrap()["payload"]["device_id"], "srv_ok");
+		.await
+		.expect("Client should emit PEER_ONLINE");
+	assert_eq!(
+		TestSink::event_device_id(&cli_evt),
+		Some("srv_ok"),
+		"Client 侧的 PEER_ONLINE 必须报告对端（服务端）的设备ID；实际事件={cli_evt}"
+	);
 
 	// 验证状态句柄
 	assert!(srv_handle.is_online());
@@ -230,8 +315,9 @@ async fn test_auth_fail_tag_mismatch() {
 		cli_conn,
 		cli_ctx.config.clone(),
 		cli_ctx.sink.clone(),
-		srv_ctx.store.clone(),
-		srv_ctx.cas.clone(),
+		// 夹具修正：Client 端用自己的 store/cas（见 `test_impersonated_device_id_...` 的说明）。
+		cli_ctx.store.clone(),
+		cli_ctx.cas.clone(),
 		Some("srv_diff".to_string()),
 		cli_ctx.log_store.clone(),
 	);
@@ -284,8 +370,10 @@ async fn test_tofu_reject_changed_fingerprint() {
 		cli_conn,
 		cli_ctx.config.clone(),
 		cli_ctx.sink.clone(),
-		srv_ctx.store.clone(),
-		srv_ctx.cas.clone(),
+		// 夹具修正：Client 端用自己的 store/cas（见 `test_impersonated_device_id_...` 的说明）。
+		// 这条用例依赖它：预埋的错误指纹在**客户端**库里，必须由 Client actor 读到。
+		cli_ctx.store.clone(),
+		cli_ctx.cas.clone(),
 		Some("srv_hack".to_string()),
 		cli_ctx.log_store.clone(),
 	);
@@ -298,4 +386,128 @@ async fn test_tofu_reject_changed_fingerprint() {
 
 	// 断言：Client 绝对不能 Online
 	cli_ctx.sink.assert_no_event("PEER_ONLINE");
+}
+
+// --- 3. S2：控制面写超时（socket-free） ---
+//
+// 为什么不用真实 QUIC 连接：本文件上面那些会话用例都要绑真 socket + 组播，因此
+// 全部 `#[ignore]`（常规 CI 一条都不跑）。写超时是 P0，必须有**默认就跑**的回归，
+// 所以这里把一个 `poll_ready` 永远 `Pending` 的 Sink 喂给 `write_ctrl_frame` ——
+// 它等价于"对端不读控制流、QUIC 发送窗口打满"，能精确复现主循环分支体被永久
+// 挂住的那条路径。
+
+/// 永不 ready 的 Sink：`send()`（= `feed` + `flush`）永远不完成。
+///
+/// 模拟"对端不读控制流"：quinn 的 `SendStream::poll_write` 在发送窗口/流控用尽后
+/// 一直返回 `Pending`，`FramedWrite::send` 因此永久挂起 —— 旧实现正是这样把
+/// `select!` 的分支体卡死，64 个入站控制槽位逐个作废。
+struct NeverReadySink;
+
+impl futures::Sink<CBFrame> for NeverReadySink {
+	type Error = std::io::Error;
+
+	fn poll_ready(
+		self: std::pin::Pin<&mut Self>,
+		_cx: &mut std::task::Context<'_>,
+	) -> std::task::Poll<Result<(), Self::Error>> {
+		std::task::Poll::Pending
+	}
+
+	fn start_send(self: std::pin::Pin<&mut Self>, _item: CBFrame) -> Result<(), Self::Error> {
+		Ok(())
+	}
+
+	fn poll_flush(
+		self: std::pin::Pin<&mut Self>,
+		_cx: &mut std::task::Context<'_>,
+	) -> std::task::Poll<Result<(), Self::Error>> {
+		std::task::Poll::Pending
+	}
+
+	fn poll_close(
+		self: std::pin::Pin<&mut Self>,
+		_cx: &mut std::task::Context<'_>,
+	) -> std::task::Poll<Result<(), Self::Error>> {
+		std::task::Poll::Ready(Ok(()))
+	}
+}
+
+/// S2（P0）回归：对端不读控制流时，写必须在预算内返回 Err（而不是永久挂住）。
+///
+/// `send_ctrl` 把这个 Err 一路传回 `run_actor`（分支体 `handle_frame(..).await` →
+/// `return Err(e)`），会话因此退出、`Terminated`、句柄被 `maintain_sessions` 回收 ——
+/// 入站控制槽位才不会泄漏。本用例锁住这条链的**起点**：超时确实发生，且被明确
+/// 标注成"写超时"。
+#[tokio::test]
+async fn ctrl_write_times_out_instead_of_hanging_forever() {
+	let mut sink = NeverReadySink;
+	// 预算故意取小值：测试要快，且 `write_ctrl_frame` 的语义与预算大小无关。
+	let deadline = Duration::from_millis(25);
+	let started = std::time::Instant::now();
+	let failure = write_ctrl_frame(
+		&mut sink,
+		CtrlMsg::Ping {
+			msg_id: None,
+			ts: 0,
+		},
+		Some(deadline),
+	)
+	.await
+	.expect_err("对端不读流时必须写超时，绝不能返回 Ok");
+
+	// 必须是 Timeout 变体（而不是被当成普通连接错误吞掉）。
+	assert!(
+		matches!(failure, CtrlWriteFailure::Timeout { deadline: d } if d == deadline),
+		"必须是写超时: {failure:?}"
+	);
+	assert!(
+		started.elapsed() >= deadline,
+		"不能提前放弃: elapsed={:?}",
+		started.elapsed()
+	);
+	assert!(
+		started.elapsed() < Duration::from_secs(2),
+		"超时必须在上限附近返回，不能挂在 write 上: elapsed={:?}",
+		started.elapsed()
+	);
+
+	// 日志/错误文案必须写清是"写超时"：排障时要能与普通连接错误区分。
+	let text = failure.to_string();
+	assert!(
+		text.contains("write timeout"),
+		"错误文案未写清是写超时: {text}"
+	);
+	assert!(
+		text.contains("terminating session"),
+		"错误文案必须说明后果是结束会话: {text}"
+	);
+}
+
+/// S2：对端可写时写路径不受影响（超时不能误伤正常帧），并且 `None`（显式关闭）
+/// 仍保持旧的无界语义。
+#[tokio::test]
+async fn ctrl_write_succeeds_when_peer_reads() {
+	// `futures::sink::drain` = 永远 ready、丢弃所有 item 的 Sink（等价"对端在读"）。
+	let mut drain = futures::sink::drain::<CBFrame>();
+	write_ctrl_frame(
+		&mut drain,
+		CtrlMsg::Pong {
+			reply_to: None,
+			ts: 1,
+		},
+		Some(Duration::from_secs(5)),
+	)
+	.await
+	.expect("对端可写时必须成功");
+
+	// `CB_CTRL_WRITE_TIMEOUT_MS=0` 的显式关闭路径（无预算）仍然正常写出。
+	write_ctrl_frame(
+		&mut drain,
+		CtrlMsg::ContentEnd {
+			req_id: "t-1".to_string(),
+		},
+		None,
+	)
+	.await
+	.expect("无界路径也必须能写出正常帧");
 }
