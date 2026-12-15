@@ -11,6 +11,8 @@
 - 参考实现：`docs/windows-distribution-practices.md`、PowerToys 安装器源码、VS Code/Git/Python 的 winget 清单、Files 的 MSIX manifest
 - 范围：**仅 Windows 壳**；本文不含实现。
 
+> **v4 范围限定（2026-12-15）**：Windows 分发渠道与安装包决策保持有效；文中提及的 `core.db`/`tls`/`logs`/`Core_DeviceId` 导入路径属于 v3 数据布局，v4 切代后由 Profile 隔离目录与 `cb_migrate_v3` 承接（见 [ADR-012](012-architecture-v4-reset.md) 与 [architecture-v4.md](../architecture-v4.md) §5.1、§8.2）。安装包代码签名证书相关内容不受影响。本注记中的 v4 指 ADR-012 的架构切代，与本文标题的 v4.1 设计稿版本号无关。
+
 ## 0. 争议点的成熟答案（不再自行推演）
 
 这些问题是行业里反复解决过的，直接采用成熟项目的做法：

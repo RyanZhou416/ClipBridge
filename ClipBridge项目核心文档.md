@@ -1,8 +1,14 @@
+> **⚠️ 冻结声明（v3 实现态，2026-12-15）**
+>
+> 本文档已**冻结为 v3 现行代码实现态事实记录**，**不再作为下一代架构目标**。
+> 全部 v4 目标架构以 [docs/architecture-v4.md](docs/architecture-v4.md) 与 [ADR-012](docs/adr/012-architecture-v4-reset.md) 为**唯一权威**；本文档与 v4 冲突之处，**一律以 v4 为准**。
+> 本文档后续仅用于查证 v3 已落地实现与历史实证（§4.10 / §4.11）；标注 `【已被 v4 取代】` 的章节不得作为 v4 设计或验收依据。
+
 # 4) Rust核心
 
 ## 4.0 Core 文档权威与约定
 
-**本章（第 4 章）是 ClipBridge Core 的唯一权威规范。** 其它文档中关于 Core 架构的描述若与本章冲突，以本章为准；`ClipBridge项目文档.md` 的第 4 章已改为一页指针，不再承载内容（避免第二处事实源）。
+**本章（第 4 章）是 v3 现行代码实现的唯一事实记录，不是 v4 目标架构规范。** 全部 v4 目标架构以 [docs/architecture-v4.md](docs/architecture-v4.md) 与 [ADR-012](docs/adr/012-architecture-v4-reset.md) 为唯一权威；两者冲突时一律以 v4 为准。其它文档中关于 v3 Core 实现的描述若与本章冲突，按 v3 事实以本章为准；`ClipBridge项目文档.md` 的第 4 章已改为一页指针，不再承载内容（避免第二处事实源）。
 
 ### 文档口径标记
 
@@ -13,6 +19,8 @@
 | `【目标态】` | 本章定稿的目标结构；实现状态与已知限制以 §4.11.6 / §4.11.7 F 为准 |
 | `【现状】` | 与仓库当前实现一致，可直接对照代码 |
 | `【已否决】` | 经评估明确不采用的备选，见 4.11.3；不得重新提出而不先推翻记录 |
+| `【v3 实现态】` | v3 当前代码的测试/性能实证与实现事实，**非 v4 验收结果**；v4 切代后需按 v4 验收重新验证 |
+| `【已被 v4 取代】` | 该节所述 v3 架构决策已被 v4 取代，见对应 `docs/architecture-v4.md` 章节；仅保留供查现行 v3 代码，冲突一律以 v4 为准 |
 
 ### 设计轴
 
@@ -34,7 +42,9 @@
 
 ---
 
-## 4.2 Core v1 范围与里程碑（实现可交付定义）
+## 4.2 Core v1 范围与里程碑（实现可交付定义）【已被 v4 取代 → 见 docs/architecture-v4.md §0 / §3.2 / §4 / §6.4】
+
+> **【已被 v4 取代】** 下方“仅 LAN、不做断点续传、不做定向传输、软限制经 `cb_init(config_json)` 传入”等均为 **v3 现行实现**口径。v4 目标见 [architecture-v4.md](docs/architecture-v4.md)：剪贴板同步 + 定向文件传输为双一等场景（§0）、LAN 直连 + NAT 打洞/自托管 Relay（§3.2）、`BLAKE3 + bao-tree` 全路径断点续传（§4）、领域策略由 Core 唯一持久化并热更新（§6.4）。原文仅供对照 v3 代码，冲突以 v4 为准。
 
 本节用于把“v1”从愿景变成**可实现、可验收**的交付定义。  
 只要 v1 达到本节的验收条件，Core 就已经具备“可写代码并能稳定迭代”的基础。
@@ -156,7 +166,9 @@
 
 
 
-## 4.3 Core 模块与文件结构
+## 4.3 Core 模块与文件结构【已被 v4 取代 → 见 docs/architecture-v4.md §1.3】
+
+> **【已被 v4 取代】** 下方 crate 布局（`platforms/*/core-ffi`）、三份手写 `clipbridge_core.h` 与 L0–L3 旧目录结构均为 **v3 实现**。v4 统一为 `crates/cb_core_ffi`（UniFFI 控制面 + 零拷贝 C 数据面），并新增 `cb_log_store`、`cb_migrate_v3`，见 [architecture-v4.md](docs/architecture-v4.md) §1.3。原文仅供对照 v3 代码。
 
 本节固定 **Core（Rust）与 C ABI 层的文件结构与模块边界**，目的有三个：
 - 任何人打开仓库就知道“该把代码写到哪”，且**只有一个正确答案**；
@@ -505,7 +517,9 @@ New ──init() 失败（路径/DB）──► Failed
 
 ---
 
-## 4.5 Core 公共 API
+## 4.5 Core 公共 API【已被 v4 取代 → 见 docs/architecture-v4.md §6.1–§6.3 & §8.1】
+
+> **【已被 v4 取代】** 下方 API 形态依托的 34 函数 JSON C ABI、三份手写 `clipbridge_core.h` 头文件规范与“不做跨语言 async”契约均为 **v3 FFI 设计**。v4 切换为 `UniFFI` 自动生成的 C# / Swift / Kotlin 强类型异步绑定 + 极窄零拷贝 C 数据面，并剥离日志查询接口，见 [architecture-v4.md](docs/architecture-v4.md) §6.1–§6.3 与 §8.1。原文仅供对照 v3 代码，冲突以 v4 为准。
 
 本节定义 **Core 对外的“唯一可调用入口”**（Rust API + C ABI FFI 的等价映射）。
 目标是：Shell 只要按这章写，就能把 v1 跑通（M1~M3）。
@@ -734,7 +748,9 @@ C ABI 只做“薄镜像”：
   - 依赖：`ensure_content_cached` + `CONTENT_CACHED/FAILED/PROGRESS` + 本地落盘引用（local_ref）
 
 
-## 4.6 数据模型（Core DTO / Domain / 表行映射）
+## 4.6 数据模型（Core DTO / Domain / 表行映射）【已被 v4 取代 → 见 docs/architecture-v4.md §4.2 & §5】
+
+> **【已被 v4 取代】** 下方单 SHA-256 `content_cache`、`core.db`/`logs.db` 共置、无 Profile 隔离的旧模型均为 **v3 存储模型**。v4 改用 `BLAKE3 + bao-tree` 内容寻址、`<data_root>/profiles/<profile_id>/` 物理隔离、多表示数据模型（`item_representations`）与 E2EE `oplog`，见 [architecture-v4.md](docs/architecture-v4.md) §4.2 与 §5。原文仅供对照 v3 代码，冲突以 v4 为准。
 
 本节把 Core 的数据模型写成“字段级规格”，用于：
 - Rust 内部实现（Domain / 表行映射）
@@ -1155,7 +1171,9 @@ pub enum ErrorCode {
 
 ---
 
-### 4.7.4 版本策略（v1）
+### 4.7.4 版本策略（v1）【已被 v4 取代 → 见 docs/architecture-v4.md §3.3】
+
+> **【已被 v4 取代】** 下方“严格单 `PROTOCOL_VERSION` 相等”的 v3 版本闸门已被 v4 取代：`Hello` 携带 `(min_protocol_version, max_protocol_version, capabilities)`，协商交集版本与共同能力位，未知非关键扩展字段平滑忽略，见 [architecture-v4.md](docs/architecture-v4.md) §3.3。原文仅供对照 v3 代码。
 
 v1 至少需要管理 3 类版本：
 
@@ -1207,7 +1225,9 @@ v1 至少需要管理 3 类版本：
 
 
 
-## 4.8 FFI（C ABI）合约与头文件
+## 4.8 FFI（C ABI）合约与头文件【已被 v4 取代 → 见 docs/architecture-v4.md §6.1–§6.3 & §8.1】
+
+> **【已被 v4 取代】** 下方 34 函数 JSON C ABI、三份手写 `clipbridge_core.h` 头文件规范与“不做跨语言 async”均为 **v3 FFI 契约**。v4 切换为 `UniFFI` 控制面（自动生成强类型异步绑定）+ 极窄零拷贝 C 数据面，并具备 `shutdown` 物理静默回调闸门，见 [architecture-v4.md](docs/architecture-v4.md) §6.1–§6.3 与 §8.1。原文仅供对照 v3 代码，冲突以 v4 为准。
 
 本节定义 Windows Shell（C#）调用 Rust Core 的 **C ABI 边界**：
 - 采用“全 JSON 入参/出参 + 单一事件回调”的薄封装（路线 A）
@@ -1797,7 +1817,9 @@ Network 返回（示例）：
 
 
 
-## 4.9 存储与缓存（SQLite + CAS）
+## 4.9 存储与缓存（SQLite + CAS）【已被 v4 取代 → 见 docs/architecture-v4.md §4.2 & §5】
+
+> **【已被 v4 取代】** 下方单 SHA-256 `content_cache`、`core.db`/`logs.db` 共置、无 Profile 隔离与旧表结构均为 **v3 存储实现**。v4 采用 Profile 目录物理隔离 + `blobs` / `item_representations` / `oplog` 模型，并将 `logs.db` 剥离出 Core 主边界，见 [architecture-v4.md](docs/architecture-v4.md) §4.2 与 §5。原文仅供对照 v3 代码，冲突以 v4 为准。
 
 本章定义 Core 的**本地持久化与缓存**：SQLite（权威元数据 / 历史 / 策略）+ CAS（正文/文件内容）。
 目标：做到 M0/M2 能闭环——写库、查历史、Lazy Fetch 命中/回源、并且可清理、可迁移、可并发。
@@ -2101,7 +2123,9 @@ Lazy Fetch 的执行结果，Core 仅通过事件形式向 Shell 交付 `LocalCo
 备份：`cb_export_backup` 成功时 `data` 为 `BackupInfo`（`dest` / `core_db_bytes` / `logs_db_bytes` / `content_bytes` / `items` / `history` / `created_at_ms`，`api/core/backup.rs`）；`core.db` 由 `VACUUM INTO` 生成，行数快照与之一致。
 
 
-## 4.10 测试与验收用例（v1）
+## 4.10 测试与验收用例（v1）【v3 实现态】
+
+> **【v3 实现态】** 以下为 v3 当前代码的测试与性能实证，**非 v4 验收结果**。v4 验收门禁见 [architecture-v4.md](docs/architecture-v4.md) §7.3 / §9.2。
 
 本章把 v1 的 M0~M3 里程碑转成“可验证的测试与验收用例”，用于：
 - Core 开发期间作为回归标准（CI 可跑）
@@ -2328,7 +2352,9 @@ Lazy Fetch 的执行结果，Core 仅通过事件形式向 Shell 交付 `LocalCo
 
 **当前口径**：每类能力只有一个出处（清单见 §4.11.2）。出现第 2 份实现时，先改 API 形状（把能力放对层）再加门禁，而不是加守卫把两份实现粘起来。
 
-### 4.11.2 能力分类与归属清单（唯一出处）
+### 4.11.2 能力分类与归属清单（唯一出处）【已被 v4 取代 → 见 docs/architecture-v4.md §1.2 / §4.2 / §9.1】
+
+> **【已被 v4 取代】** 下方以 SHA-256（`util/hash.rs` 与编译期禁 `sha2::Sha256`）和 Core 内置 `logs.db` 为唯一出处的归属清单是 **v3 实现**。v4 将哈希唯一出口升级为 `BLAKE3`（`util::hash` / `blake3`），并把 `logs.db` 剥离至独立轻量日志层（Core 仅输出结构化日志流），见 [architecture-v4.md](docs/architecture-v4.md) §1.2 / §4.2 / §9.1。能力唯一归属与分层纪律在 v4 继续沿用。
 
 | 类 | 定义 | 实现形式 | 例子 |
 |---|---|---|---|
@@ -2375,7 +2401,7 @@ pub fn is_sha256_hex(s: &str) -> bool;                              // 唯一校
 | 备选 | 业界做法 | 否决理由 |
 |---|---|---|
 | **Transactional Outbox** | DB 提交与事件发布必须原子，否则“DB 成功但通知失败 → 下游不知道” `[AWS](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html)` | Core 是**进程内库**，与外壳同生共死；崩溃窗口对两侧同时生效，重启后由 `instance_id` + 启动全量对齐兜底。加 outbox 表 + 发布游标 = 多一表多一循环，换不来可用性。只取其两个便宜果实：`instance_id` 与 `seq` 水位 |
-| **uniffi 替换手写 C ABI** | uniffi 有原生 async 与生产级 Swift/Kotlin 生成 `[对比](https://github.com/weavefoundry/weaveffi/blob/5731932f1162a5876fdf1079f4b5fef9ae679ba2/docs/src/comparison.md)` | 我们要的正是“**一种 ABI + JSON envelope**”：三平台共享一份实现、契约可单测、外壳不必学 Rust 类型系统。uniffi 会把契约绑到它的类型系统并引入 build 复杂度，与“薄壳”目标相反。**但采纳 uniffi 的 Safety-First 验收标准**（见 4.8.4） |
+| **uniffi 替换手写 C ABI** **【已被 ADR-012 推翻】**（[ADR-012](docs/adr/012-architecture-v4-reset.md)） | uniffi 有原生 async 与生产级 Swift/Kotlin 生成 `[对比](https://github.com/weavefoundry/weaveffi/blob/5731932f1162a5876fdf1079f4b5fef9ae679ba2/docs/src/comparison.md)` | **（v3 历史否决记录，已失效）** 我们要的正是“**一种 ABI + JSON envelope**”：三平台共享一份实现、契约可单测、外壳不必学 Rust 类型系统。uniffi 会把契约绑到它的类型系统并引入 build 复杂度，与“薄壳”目标相反。**但采纳 uniffi 的 Safety-First 验收标准**（见 4.8.4）。**2026 年实测后该否决已被 [ADR-012](docs/adr/012-architecture-v4-reset.md) 推翻**：v4 采用 `UniFFI` 自动生成 C# / Swift / Kotlin 强类型异步绑定 + 极窄零拷贝 C 数据面（见 [architecture-v4.md](docs/architecture-v4.md) §6.1）。 |
 | **插件/能力注册框架**（KDE Connect 的 plugin 模型） | 电池/通知/剪贴板各自是 plugin `[KDE Connect](https://github.com/kde/kdeconnect-kde)` | 当前只有一个域（剪贴板）。加 seam 属过度设计；扩域时再引入 |
 | **`Repo` trait 抽象层** | 无文献支持“单一后端抽 trait” | 只有 SQLite 一个实现；`Transaction<'_>` 难以对象化。改为**物理拆分**：`impl Store` 分散到 `store/*.rs` 多个 `impl` 块 |
 | **两段式启动 `cb_prepare`/`cb_start`** | 无 | 外壳已用“先出窗口 + 后台线程 init”解决；再拆一层是重复解决同一问题 |
@@ -2383,6 +2409,8 @@ pub fn is_sha256_hex(s: &str) -> bool;                              // 唯一校
 | **句柄“泄漏 Box 换安全”** | — | 世代句柄表已能同时做到安全与不泄漏（4.8.4） |
 | **`Plane` trait + `Box<dyn>` 注册表** | — | 只有 4 个实现、顺序固定；用具体字段 + 固定顺序函数即可，保留编译期检查 |
 | **手写 `InMemoryStore`** | — | 用 SQLite `:memory:` + 同一份 DDL，零新代码且语义一致 |
+
+> **v4 更新**：[ADR-012](docs/adr/012-architecture-v4-reset.md) 已显式推翻本表中 **“uniffi 替换手写 C ABI”** 一条。其余条目（Transactional Outbox、插件/能力注册框架、`Repo` trait 抽象、两段式启动、rayon 第二线程池、句柄 Box 换安全、`Plane` trait 注册表、手写 `InMemoryStore`）仍被 v4 保持否决，见 [architecture-v4.md](docs/architecture-v4.md) §0.3 / §1.2。
 
 ### 4.11.4 机械门禁（架构即代码，不靠自觉）
 
@@ -2436,8 +2464,10 @@ disallowed-methods = [
 | 架构规则机器化 | [clippy.toml disallowed-*](https://raw.githubusercontent.com/intigraph/seeds/main/clippy.toml)、[cargo-bylaw](https://github.com/danielgerlag/cargo-bylaw) |
 | 域内先例 | [KDE Connect 核心架构](https://github.com/kde/kdeconnect-kde)、[LocalSend/SyncClipboard/ClipCascade 对比](https://www.pistack.xyz/posts/2026-10-18-clipboard-sync-clipcascade-syncclipboard-localsend/) |
 
-### 4.11.6 实现状态与验证证据
+### 4.11.6 实现状态与验证证据【v3 实现态】
 
+> **【v3 实现态】** 以下为 v3 当前代码的测试与性能实证，**非 v4 验收结果**。
+>
 > 本节给出 §4.0–§4.11 的**可复现**验证证据：表中命令均在仓库根执行，任一非 0 即视为未通过。
 
 #### A. 硬门禁（全绿，可复现）
@@ -2471,8 +2501,10 @@ disallowed-methods = [
 2. **任务契约的 `inScope` 必须覆盖全部产物**：目录化拆分（`net.rs → net/`、`cas.rs → content/`、`session.rs → session/`）会把产物放到原声明之外，导致完成时被判 `undeclared`。派单前用符号 grep（如 `grep -rn 'fn outbound_share_allowed' cb_core/src`）校准真实位置。
 3. **“完成”必须包含编译验证**：`rustfmt --check` 不能替代 `cargo check`；交付证据必须包含 `cargo check --workspace --all-targets`。
 
-### 4.11.7 执行体与存储的行为契约
+### 4.11.7 执行体与存储的行为契约【v3 实现态】
 
+> **【v3 实现态】** 以下为 v3 当前代码的测试与性能实证，**非 v4 验收结果**。
+>
 > §4.11.4 的门禁抓的是**结构**（分层、行长、能力唯一出处、spawn 归属）。本节给出结构之外必须成立的运行期契约——它们由门禁、端到端测试与 `arch.rs` 断言共同锁住。核心原则不变：**改 API 形状优先于加守卫，外部工具优先于改代码，门禁驱动优先于一次性大改**。
 
 #### A. 单写者有明确 deadline 与过载策略
@@ -2524,8 +2556,10 @@ disallowed-methods = [
   5. `Inner` 仍有 `test_transfer_registry` 一个测试专用字段（不可 `cfg(test)`，因集成测试经公开钩子访问；已私有 + 具名方法）。
   6. **网络端点死亡后的自愈**（F1，已落地）：`NetSupervisor` 在同一 `cb-net-manager` 线程里重建**整个平面**（新 Transport + 新 mDNS + 新会话），指数退避 1s→60s（±20% 抖动），连续失败 10 次放弃并保持 `Degraded`；`instance_id`/事件 `seq`/store-CAS/`trusted_peers` 跨重建保留。**已知限制**：只由“driver 丢失”触发，不做网卡/地址变化监听（`if-watch` 类依赖留到有真实案例时再评估）；放弃后需重启应用才能恢复网络。
 
-### 4.11.8 性能基线
+### 4.11.8 性能基线【v3 实现态】
 
+> **【v3 实现态】** 以下为 v3 当前代码的测试与性能实证，**非 v4 验收结果**。
+>
 > 全部数据来自 `--release` 探针，**同一机器、同一会话、交错 A/B**。判据优先 **p50**——`mean` 会被离群值带偏（本会话见过单次 217ms）。
 
 #### A. 基线
@@ -2597,4 +2631,3 @@ disallowed-methods = [
 | 小文本内联进 DB（省 ~50%） | **待专门设计** | 动「内容统一住 CAS」不变量（去重/GC/导出/对端拉取/备份均依赖） |
 
 **测量方法学**（防止再犯）：按常规"改前 N 轮 / 改后 N 轮"测会得出误导结论（会话中期有 ±8% 漂移）；正确做法是保存两份 release 二进制、**同会话交错 A/B**、逐轮对比取中位数。已固化进 `api/ingest/tests.rs` 模块注释。
-

@@ -7,6 +7,8 @@
 - 关系：本文是 [ADR-004](004-windows-distribution-channels.md)（v4.1 设计稿）的实现记录与差异说明。004 的争议答案、评审历史继续有效；**具体行为以本文为准**，004 中与本文冲突处（HKMU、ProductSearch、默认保留数据、MSIX 状态等）按本文执行。
 - 范围：Windows 壳的 MSI / Burn EXE / 便携 ZIP / winget 已落地；MSIX 构建/旧数据导入/StoreUpload/本地验收已落地，Partner Center 提交待做。
 
+> **v4 范围限定（2026-12-15）**：本文的 Windows 分发渠道与安装包实现记录保持有效；文中 `core.db`/`tls`/`logs`/`Core_DeviceId` 相关路径属于 v3 数据布局，v4 切代后由 Profile 隔离目录与 `cb_migrate_v3` 承接（见 [ADR-012](012-architecture-v4-reset.md) 与 [architecture-v4.md](../architecture-v4.md) §5.1、§8.2）。安装包代码签名证书相关内容不受影响。本注记中的 v4 指 ADR-012 的架构切代，与本文标题的 v4.2 版本号无关。
+
 ## 1. 与 v4.1 的差异（实现修正）
 
 | 项 | v4.1 设计稿 | 实际实现 | 原因 |

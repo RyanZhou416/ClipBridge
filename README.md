@@ -1,6 +1,8 @@
 # ClipBridge
 
-跨平台剪贴板同步项目；当前实现状态见 [`STATUS.md`](STATUS.md)。
+跨平台个人多设备数据交换项目（剪贴板实时同步 + 定向文件传输）；当前代码实现状态（v3）见 [`STATUS.md`](STATUS.md)，下一代 **v4 目标架构**（`iroh 1.x`、`BLAKE3 + bao-tree`、`UniFFI` 控制面 + 零拷贝数据面 + 剥离 `logs.db`）见 [ClipBridge v4 目标架构设计](<docs/architecture-v4.md>) 与 [ADR-012](<docs/adr/012-architecture-v4-reset.md>)。
+
+> 下文构建前置记录的是当前仓库 **v3 代码基线**的实操命令；v4 切代完成后将统一收敛为 `crates/cb_core_ffi`（`UniFFI` 生成多端绑定 + 零拷贝数据面）。
 
 ## 开发与版本流程
 

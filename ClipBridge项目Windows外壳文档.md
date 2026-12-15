@@ -1,5 +1,16 @@
 # 5) Windows 外壳
 
+> **v4 状态（2026-12-15）**
+>
+> 本文档的 **UI 交互、托盘、全局热键、QuickPaste 体验规格继续有效**，仍是 Windows 外壳的产品与交互规格来源。**FFI 边界、日志存储归属、策略/设置真相源、内容/身份模型**已按 [docs/architecture-v4.md](docs/architecture-v4.md) 与 [ADR-012](docs/adr/012-architecture-v4-reset.md) 升级为 v4 口径：
+>
+> * 控制面：`UniFFI`（`uniffi-bindgen-cs` 自动生成的强类型 `Task<T>` 异步绑定）；数据面：极窄零拷贝字节/路径通道；回调静默闸门（`shutdown` 返回后零回调）；禁止用全局粗锁串行化 FFI。
+> * 日志：Core 仅经单一结构化日志流回调输出，`logs.db` 的落盘与查询由独立轻量日志层（`cb_log_store` 或宿主日志组件）承接，保留 Monaco 日志页与常驻回收体验。
+> * 策略：采集/共享开关、软硬限额、设备规则权威全归 Core（热更新 + UDF）；Shell 不维护影子业务开关，只管宿主 UI 偏好与 UX 确认弹窗；系统剪贴板读写与自写防回环唯一收口于 `ClipboardAdapter`。
+> * 内容/存储：数据根对齐 Profile 物理隔离目录；内容模型为 `Item → Representations/Files → Blobs`（`BLAKE3 + bao-tree`）；恢复与身份迁移遵循 v4 §2.3。
+>
+> 正文残留的 v3 `cb_*` 函数名、`clipbridge_core.h`、`CONTENT_CACHED` 等符号仅作切代前对照；凡与上述 v4 口径冲突之处，以 v4 文档为准。当前仓库仍处于 v3 运行态（v4 尚未开始代码迁移），本横幅描述的 v4 契约为目标口径而非已实现事实。
+
 ## 5.0 Windows 外壳开发计划总览
 
 ### 5.0.1 目标
@@ -23,28 +34,36 @@ Windows 外壳在 v1 的职责是把 Core 的“网络/同步/历史/日志”�
 
 #### A. 进程与边界
 
-* **Shell（WinUI 3 / .NET）**：UI、系统交互（托盘/热键/剪贴板/自启）、策略与体验层、日志展示
-* **Core（Rust DLL / FFI）**：权威数据与状态（历史、CAS/缓存、传输、会话、日志库），对外提供 C ABI 与事件回调
+* **Shell（WinUI 3 / .NET）**：UI、系统交互（托盘/热键/自启）、宿主 UI 偏好、UX 确认弹窗、独立日志查看；系统剪贴板读写与自写防回环唯一收口于 `ClipboardAdapter`
+* **Core（Rust DLL / FFI）**：唯一业务权威（历史、多表示内容、CAS/缓存、传输、会话、设备信任、采集/共享策略与限额）；经 `UniFFI` 控制面 + 极窄零拷贝数据面 + 单一结构化日志流对外，不再提供 `logs.db` 查询/统计，也不持有 Shell 专属的宿主 UI 偏好
+
+**v4 FFI 边界（取代 v3 “C ABI + JSON 回调 + P/Invoke `cb_*`”）**
+
+* 控制面：`UniFFI`（`uniffi-bindgen-cs` 自动生成强类型 `Task<T>` 异步绑定与强类型错误），禁止手写 `P/Invoke` 胶水。
+* 数据面：极窄零拷贝字节/路径通道承载大文本、大图、文件列表与目录句柄；**严禁大图/大文本走 JSON/Base64** 跨 FFI。
+* 回调静默闸门：`shutdown` 返回后物理保证零回调触达宿主内存。
+* 并发：Core 对象线程安全，允许宿主并发调用；**禁止用一把全局粗锁串行化所有 FFI**。
+* 日志：Core 仅通过单一结构化日志流回调输出。
 
 #### B. 外壳内部三层
 
 1. **Integration Layer（系统集成层）**
 
-* ClipboardWatcher/ClipboardWriter
+* `ClipboardAdapter`（唯一系统剪贴板适配器：读/写/自写防回环；页面/VM 禁止直接调用系统剪贴板 API）
 * HotKeyService
 * TrayService
 * StartupService（开机自启）
 * AppLifecycle（关窗驻留、单实例等）
 2. **Core Bridge Layer（核心桥接层）**
 
-* CoreHost（负责 DLL 加载、cb_init/cb_shutdown、FFI API 封装）
-* EventPump（把 Core 事件变成 .NET 可消费流）
-* LoggerBridge（Shell ILogger → Core 权威日志库）
+* CoreHost（托管 `UniFFI` 生成的强类型绑定与零拷贝数据面句柄，负责生命周期、错误映射与回调静默闸门，不再手写 `cb_init/cb_shutdown` P/Invoke）
+* EventPump（把 Core 强类型事件/结构化日志流转成 .NET 可消费流）
+* LoggerBridge（Shell `ILogger` 与 Core 日志流统一汇入独立轻量日志层；不再写 Core）
 3. **Projection + UX Layer（投影与体验层）**
 
-* Stores（HistoryStore/PeerStore/TransferStore/LogStore/StatusStore）
+* Stores（HistoryStore/PeerStore/TransferStore/StatusStore；日志投影来自独立日志层）
 * ViewModels（页面/小窗）
-* 策略模块（limits、lazy fetch、超限提示、自动拉取、重试与取消）
+* 策略/体验模块（消费 Core 权威策略与热更新事件；仅做 lazy fetch、超限提示、UX 确认、自动拉取、重试与取消）
 
 ---
 
@@ -72,7 +91,7 @@ Windows 外壳在 v1 的职责是把 Core 的“网络/同步/历史/日志”�
 
 **交付物**
 
-* `CoreHost`：封装 DLL 加载、`Init(config_json)`、`Shutdown()`、错误码映射
+* `CoreHost`：封装原生库加载、`UniFFI` 强类型 `Init`/`Shutdown`、错误映射与回调静默闸门（返回后零回调）
 * “Core 不可用”降级：UI 仍可启动，明确提示不可用原因（路径/版本/加载失败码），并禁用依赖 Core 的功能按钮
 
 **验收**
@@ -82,7 +101,7 @@ Windows 外壳在 v1 的职责是把 Core 的“网络/同步/历史/日志”�
 
 **测试点**
 
-* 单元：错误码映射、JSON config 生成
+* 单元：错误码映射、强类型配置构建
 * 集成：Smoke Test（加载 DLL + init + shutdown）
 
 ---
@@ -112,17 +131,16 @@ Windows 外壳在 v1 的职责是把 Core 的“网络/同步/历史/日志”�
 
 ---
 
-#### M5.3 ClipboardWatcher + Ingest 策略层（limits/提示/本机仅存）
+#### M5.3 ClipboardAdapter + Ingest UX（Core 权威策略/提示/本机仅存）
 
 **交付物**
 
-* ClipboardWatcher：捕获系统剪贴板变化 → 生成 snapshot → 调用 `cb_ingest_local_copy`
-* 策略层（入口）：
+* `ClipboardAdapter`：捕获系统剪贴板变化 → 生成 snapshot → 经 `UniFFI` 强类型命令（v3 名 `cb_ingest_local_copy`）提交 Core；读写系统剪贴板与自写防回环仅在此适配器内实现
+* 策略/UX 层（入口）：采集/共享开关、软硬限额、设备规则与“记住选择”均以 Core 为唯一真相源（热更新 + UDF）；Shell 不维护影子开关
 
-  * 根据 `limits` 判断是否超限
-  * 超限提示：仅本机保存（local_only）/仍然同步（force）/取消
-  * 可记住选择（按类型）
-* 回环防护：Shell 写回剪贴板不会导致再次 ingest（短期指纹忽略）
+  * 按 Core 返回的限额与策略弹出确认：仅本机保存（local_only）/仍然同步（force）/取消
+  * 用户选择回写为 Core 命令，“记住选择”属于 Core 策略（不含 Shell 影子副本）
+* 回环防护：Shell 写回剪贴板不会导致再次 ingest（由 `ClipboardAdapter` 短期指纹抑制，写失败即回滚登记）
 
 **验收**
 
@@ -140,9 +158,9 @@ Windows 外壳在 v1 的职责是把 Core 的“网络/同步/历史/日志”�
 * `QuickPasteService`：热键 toggle、定位（鼠标/前台窗口）、焦点恢复
 * `QuickPasteViewModel`：
 
-  * 最近 N 条历史展示（来自 HistoryStore，必要时调用 `cb_list_history` 补页）
-  * Enter 执行：必要时调用 `cb_ensure_content_cached`，等待 `CONTENT_CACHED` → ClipboardWriter 写入
-  * 显示下载进度、允许取消（`cb_cancel_transfer`）
+  * 最近 N 条历史展示（来自 HistoryStore，必要时调用 v4 强类型分页/FTS 查询补页，v3 名 `cb_list_history`）
+  * Enter 执行：必要时调用 v4 强类型“确保就绪”命令（v3 名 `cb_ensure_content_cached`），等待 `CONTENT_CACHED` → `ClipboardAdapter` 写入
+  * 显示下载进度、允许取消（v3 名 `cb_cancel_transfer`）
 * 体验策略（出口）：
 
   * 写剪贴板失败（占用）重试（短退避，上限 2 秒）后提示用户重试
@@ -172,22 +190,23 @@ Windows 外壳在 v1 的职责是把 Core 的“网络/同步/历史/日志”�
 
 ---
 
-#### M5.6 统一日志系统（Core 权威库 + Shell 统一入口）
+#### M5.6 统一日志系统（Core 结构化日志流 + 独立轻量日志层）
 
 **交付物**
 
-* **Core 为权威日志库**：持久化 + range 查询 + after_id tail + 清理 + stats
+* **Core 只输出单一结构化日志流**：经日志流回调输出 `ts/level/module/trace_id/结构化字段`；不再提供日志查询/分页/删除/统计 API
+* **独立轻量日志层**（`cb_log_store` 或宿主日志组件）：承接 `logs.db` 落盘 + range 查询 + after_id tail + 清理 + stats
 * Shell 侧：
 
-  * `CoreLoggerProvider`（或 Serilog Sink）：把 `ILogger<T>` 写入 Core 日志库
+  * `CoreLoggerProvider`（或 Serilog Sink）与 Core 日志流统一汇入日志层
   * `CoreLogDispatcher`：异步队列写入（避免 UI 阻塞与回调递归）
-  * LogsPage：按时间范围查询、关键字过滤、tail、导出、按保留期清理（UI 控制 → 调 Core API）
-* 保留期策略：启动时/每天一次执行 `delete_before(now - retention)`
+  * LogsPage：按时间范围查询、关键字过滤、tail、导出、按保留期清理（UI 控制 → 调日志层 API）
+* 保留期策略：启动时/每天一次由日志层执行 `delete_before(now - retention)`
 
 **验收**
 
 * Shell/核心日志统一出现在同一日志页，可按时间段与关键字检索
-* 高日志量下 UI 不冻结
+* 高日志量下 UI 不冻结（保留 Monaco 日志页与 ADR-010 的常驻/空闲回收体验）
 * 删除 N 天前日志可重复执行且统计正确
 
 ---
@@ -224,7 +243,7 @@ Windows 外壳在 v1 的职责是把 Core 的“网络/同步/历史/日志”�
   * Core init/shutdown
   * 剪贴板 ingest
   * QuickPaste 粘贴链路
-  * 日志查询/清理
+  * 日志层查询/清理（Core 结构化日志流 + Shell 日志）
   * 托盘/热键/自启
 
 **验收**
@@ -255,28 +274,32 @@ Windows 外壳在 v1 的职责是把 Core 的“网络/同步/历史/日志”�
 * **所有 UI 功能必须依赖 CoreState** 决定可用性（禁用而不是崩溃）
 * Degraded 时仍允许：设置/语言主题/托盘/退出
 
-### 5.1.2 目录与数据位置（必须统一）
+### 5.1.2 目录与数据位置（必须统一，v4 Profile 物理隔离）
 
-统一由 Shell 生成并注入 CoreConfig（你已把 limits 等打包在 config_json，这里继续沿用）：
+统一由 Shell 生成并注入 Core 的启动配置（v4 不再把业务策略/限额打包进 `config_json`，策略以 Core `profile_policy` 为唯一真相源）：
 
-* `app_data_dir`（Shell 自己的设置与缓存）
-* `core_data_dir`（Core DB/CAS/日志根目录）
-* `log_dir`（可作为 core_data_dir 子目录，也可显式传入）
+* `app_data_dir`（Shell 自己的宿主 UI 偏好与缓存）
+* `data_root`（Core 数据根；其下为 `<data_root>/profiles/<profile_id>/` 一账号一目录，见 [docs/architecture-v4.md](docs/architecture-v4.md) §5.1）
+* `log_dir`（独立轻量日志层的落盘目录，可为 `app_data_dir` 子目录，但**不属于 Core 数据根**）
+
+Profile 目录内对齐 v4 布局：`state.db (+ -wal/-shm)`、`blobs/`、`outboard/`、`previews/`、`staging/`、`exports/`，由 Core 独占管理；内容模型为 `Item → Representations/Files → Blobs`（`BLAKE3 + bao-tree`）。
 
 约束：
 
-* **Core 只能写 core_data_dir/log_dir**，不允许写当前工作目录
-* 删除与清理操作（Prune/Retention）必须只作用于 core_data_dir 内部
+* **Core 只能写 `data_root/profiles/<profile_id>/`**，不写当前工作目录；日志层只能写 `log_dir`
+* 删除与清理操作（Prune/Retention/GC）必须只作用于各自根目录内部；Shell 不得代为删除或重建 Profile 内的证书/密钥/信任目录
+* 恢复与身份迁移遵循 v4 §2.3：数据备份恢复到新机视为新 `DeviceKey` 身份；加密身份迁移包才延续原 `EndpointId` 信任关系
 
-### 5.1.3 CoreHost：FFI 封装原则
+### 5.1.3 CoreHost：v4 FFI 封装原则
 
-* Shell 内部禁止直接到处 P/Invoke；统一走 `CoreHost`（或 `CoreApi`）
+* Shell 内部禁止手写 `P/Invoke` 或直接散落调用原生符号；统一走 `CoreHost` + `UniFFI` 自动生成的强类型 C# 绑定
 * `CoreHost` 必须提供：
 
-  * `Init(CoreConfig cfg)`：返回 Result（错误码、错误信息、可诊断字段）
-  * `Shutdown()`
-  * API 组：History、Transfer、Peers、Logs（按模块分 partial class/接口）
-* 所有 FFI 返回的指针内存释放必须在一处集中管理（避免泄漏与重复 free）
+  * `Init(CoreConfig cfg)`：通过生成的强类型 API 返回 Result（错误码、错误信息、可诊断字段），不以 JSON 字符串为 control-plane 载体
+  * `Shutdown()`：返回前必须通过回调静默闸门；返回后保证零回调
+  * API 组：History、Transfer、Peers、Policy、LogStream（按模块分 partial class/接口）；**不再暴露 Logs 查询/统计 API**
+* 数据面使用极窄零拷贝字节/路径通道（大文本、大图、文件列表严禁走 JSON/Base64）；缓冲区所有权、释放与失效顺序集中在 `CoreHost` 的薄封装中
+* **禁止**用全局粗锁串行化所有 FFI 调用；Core 对象线程安全，并发查询/摄入/长操作应允许并行
 
 ### 5.1.4 降级与诊断（“可解释失败”）
 
@@ -284,7 +307,7 @@ Windows 外壳在 v1 的职责是把 Core 的“网络/同步/历史/日志”�
 
 * DLL 路径、版本（如可读）、加载错误码
 * 最近一次 init 错误摘要
-* 当前 core_data_dir/log_dir
+* 当前 `data_root`（含 `profiles/<profile_id>/`）与独立日志层 `log_dir`
 * “复制诊断信息”按钮（便于发 Issue）
 
 ---
@@ -293,23 +316,25 @@ Windows 外壳在 v1 的职责是把 Core 的“网络/同步/历史/日志”�
 
 > 目标：UI 不直接消费“回调”，而是消费“稳定的数据投影 + 可订阅的事件流”。
 
-### 5.2.1 事件接入与线程模型
+### 5.2.1 事件接入与线程模型（v4 强类型回调）
 
 约束必须写死：
 
 * Core 回调线程 ≠ UI 线程
 * 回调里禁止做耗时工作（IO/JSON 大解析/调用回 Core 的同步 API）
+* `shutdown` 返回后不得再有任何回调进入宿主（回调静默闸门）
+* 数据面零拷贝缓冲区/路径句柄不得在回调后继续持有裸指针
 
 推荐实现：
 
 * 回调函数只做三件事：
 
-  1. 复制原始 json 字符串（或复制字节）
-  2. push 到 `Channel<string>` / lock-free queue
+  1. 接收 `UniFFI` 生成的强类型事件（或结构化日志记录）；如需跨线程排队，复制其轻量字段（v3 的原始 JSON 字符串排队仅作过渡）
+  2. push 到有界 `Channel<CoreEvent>` / lock-free queue
   3. 返回
 * 后台 `EventPumpWorker` 负责：
 
-  * JSON 解析（可分级：关键事件优先）
+  * 解析/校验（v4 由强类型绑定消除字段漂移，未知事件与字段默认忽略）
   * 写入 Stores（投影更新）
   * 触发 UI Dispatcher 通知（ObservableCollection/INotifyPropertyChanged）
 
@@ -349,59 +374,59 @@ Windows 外壳在 v1 的职责是把 Core 的“网络/同步/历史/日志”�
 提供一个 `CoreAwaiter`（或 `TransferAwaiter`）帮助 VM 写出可控流程：
 
 * `Task<LocalContentRef> WaitContentCachedAsync(transfer_id, timeout, cancellationToken)`
-* 内部监听 `CONTENT_CACHED` 与 `TRANSFER_FAILED`
-* 支持取消：用户点取消 → 调用 `cb_cancel_transfer` + 取消等待任务
+* 内部监听强类型 `ContentReady` 与 `TransferFailed`（v3 事件名 `CONTENT_CACHED` / `TRANSFER_FAILED`）
+* 支持取消：用户点取消 → 调用 v4 强类型取消命令（v3 名 `cb_cancel_transfer`）+ 取消等待任务
 
 这样 QuickPaste/详情页的“确保内容可用”就不需要自己写一堆事件匹配逻辑。
 
 
 -----
 
-## 5.3 剪贴板采集与入口策略层（ClipboardWatcher + Ingest Policy）
+## 5.3 剪贴板采集与入口策略层（ClipboardAdapter + Core 权威策略）
 
 ### 5.3.1 目标
 
-把系统剪贴板变化转化为 Core 可同步的“本地复制事件”，并在 **进入 Core 之前**完成所有 UX/策略决策（limits、提示、local_only/force、忽略规则、节流）。
+把系统剪贴板变化转化为 Core 可同步的“本地复制事件”。**策略真相源在 Core**：采集/共享开关、软硬限额、设备规则与“记住选择”由 Core 持久化、热更新并以事件回推；Shell 只负责 UX 确认（提示、local_only/force/取消）与渲染，**严禁维护影子业务开关或第二份策略**。系统剪贴板读写与自写防回环唯一收口于 `ClipboardAdapter`，页面/ViewModel 严禁直接调用系统剪贴板 API。
 
 ### 5.3.2 组件与职责边界
 
-* **ClipboardWatcher（监听）**
+* **`ClipboardAdapter`（唯一系统剪贴板适配器）**
 
-  * 监听系统剪贴板变化事件
-  * 异步读取剪贴板数据（文本/图片/文件列表）
-  * 生成 `ClipboardSnapshot`（含 kind、size、preview、payload 引用）
-  * 调用 `IngestPolicy.Decide(snapshot)` 产出 `IngestDecision`
-  * 若决策允许：调用 `CoreHost.IngestLocalCopy(decision.snapshot_json)`
-* **IngestPolicy（策略层）**
+  * 监听系统剪贴板变化事件（原 ClipboardWatcher 职责）
+  * 异步读取剪贴板数据（文本/图片/文件列表，按多表示捕获）
+  * 生成 `ClipboardSnapshot`（含 kind/size/preview/payload 引用；大载荷经零拷贝数据面传递）
+  * 向 Core 提交摄入命令，由 Core 依据权威策略决定允许/限额/是否询问；Shell 不得自行做最终业务裁决
+  * 把已准备好的本地内容写入系统剪贴板（原 ClipboardWriter 职责）
+  * 读写共用回环防护（短期指纹登记，写失败即回滚）；页面/VM 不得绕过它直接调用系统剪贴板 API
+* **Ingest UX / 确认层（不再是业务策略源）**
 
-  * 依据 Settings + limits + 上下文（前一次写回、最近重复等）做决策
-  * 输出三类结果：Allow（default/force/local_only）、AskUser、Deny
-* **ClipboardWriter（写回）**
-
-  * 把已准备好的本地内容写入系统剪贴板
-  * 与 Watcher 共享回环防护机制（短期指纹忽略）
+  * 消费 Core 的限额与策略状态（热更新），仅在需要时弹出 UX 确认
+  * 输出三类交互结果：Allow（default/force/local_only）、AskUser、Deny，并把用户选择回写为 Core 命令（“记住选择”属于 Core 策略）
+  * 不再读取本地 Settings 维护独立的 limits/开关副本
 
 ### 5.3.3 输入数据模型
 
-`ClipboardSnapshot`（Shell 内部模型，供策略层决策）应至少包含：
+`ClipboardSnapshot`（Shell 内部模型，随命令提交 Core 并由 Core 裁决策略）应至少包含：
 
 * `Kind`: Text | Image | Files
 * `EstimatedSizeBytes`
 * `PreviewText`（文本截断/文件名摘要/图片尺寸）
 * `Fingerprint`（用于去重与回环防护：hash/路径集合 hash 等）
 * `CapturedAtUtc`
-* `RawPayloadRef`（可选：图片临时编码路径、文件路径列表、文本本体）
+* `RawPayloadRef`（可选：图片字节引用/临时路径句柄、文件路径列表、文本字节引用；大载荷避免 JSON/Base64）
 
-### 5.3.4 策略输出模型
+### 5.3.4 策略与 UX 结果模型
 
-`IngestDecision`：
+以下结果由 Core 权威裁决返回；Shell 的 UX 确认只能在其上进行（`IngestDecision`）：
 
 * `Action`: Allow | AskUser | Deny
 * `ShareMode`: default | local_only | force（仅当 Allow/AskUser 选择后）
 * `Reason`: OverLimit | Duplicate | SelfWriteback | Unsupported | UserDenied
 * `RememberKey`（用于“记住选择”按类型/大小档位）
 
-### 5.3.5 limits 与超限提示策略（必须落地）
+### 5.3.5 limits 与超限提示策略（Core 权威 + Shell 确认）
+
+软硬限额、采集/共享开关与设备规则全部持久化在 Core `profile_policy`，支持运行时热更新；Shell 仅通过 Command 修改、从 State 渲染。
 
 #### 策略规则（默认值可调）
 
@@ -421,28 +446,28 @@ Windows 外壳在 v1 的职责是把 Core 的“网络/同步/历史/日志”�
   * “取消”（Deny，不 ingest）
 * 可选勾选：
 
-  * “记住对此类型的选择”（写入 Settings）
+  * “记住对此类型的选择”（回写 Core 权威策略；Shell 不落影子副本）
 
-> 约束：提示不阻塞消息线程；Watcher 只发起 UI 请求，决策通过异步回调返回。
+> 约束：提示不阻塞消息线程；`ClipboardAdapter` 只发起 UI 请求，决策通过异步回调/强类型事件返回。
 
-### 5.3.6 去重与节流（必须写死的规则）
+### 5.3.6 去重与节流（Core 权威 + 适配器防回环）
 
-* **去重窗口**：同 fingerprint 在 `DedupWindowMs` 内重复出现 → Deny（Reason=Duplicate）
-* **节流**：剪贴板变化过于频繁时（如 1 秒 > N 次）：
+* **去重窗口**：同 fingerprint 在 `DedupWindowMs` 内重复出现由 Core 判为 Duplicate 并拒绝入库（策略持久化在 Core）
+* **节流**：剪贴板变化过于频繁时（如 1 秒 > N 次），Core 侧：
 
   * 先只保留最后一次事件
   * 或对 progress/频繁类型进行降采样
-* **回环防护**（与 Writer 协作）
+* **回环防护**（唯一在 `ClipboardAdapter` 内）
 
-  * Writer 写回后记录 `lastWriteFingerprint + lastWriteAt`
-  * Watcher 在短窗口内若命中 fingerprint → Deny（Reason=SelfWriteback）
+  * 写回后记录 `lastWriteFingerprint + lastWriteAt`（写失败即回滚）
+  * 监听侧在短窗口内若命中 fingerprint → 本地抑制、不提交 ingest（Reason=SelfWriteback）
 
 ### 5.3.7 Unsupported 类型的处理
 
 当剪贴板内容不属于 v1 支持类型：
 
 * Deny（Reason=Unsupported）
-* 可选：写一条 Warn 日志（统一进入 Core 权威日志库）
+* 可选：写一条 Warn 日志（经 Core 日志流或 Shell 日志汇入独立轻量日志层）
 
 ### 5.3.8 验收标准与测试
 
@@ -454,21 +479,21 @@ Windows 外壳在 v1 的职责是把 Core 的“网络/同步/历史/日志”�
 ---
 ## 5.4 读取内容与写入系统剪贴板
 
-本节定义 **平台外壳（Shell）如何基于 `ItemMeta` 获取正文内容，并将其写入系统剪贴板**。
+本节定义 **平台外壳（Shell）如何基于条目/多表示元数据获取内容，并将其写入系统剪贴板**。
 该流程是所有 UI 行为（主页、历史列表、Quick Paste 小窗）的底层依赖。
 
 ### 5.4.1 设计目标与约束
 
-* Shell 不直接处理网络、去重或缓存一致性；
+* Shell 不直接处理网络、去重、限额或缓存一致性；
 * Shell 不解析或拼装远端协议数据；
-* Shell 只通过 Core 提供的接口与事件获取内容；
-* Shell 写入系统剪贴板的输入 **必须是 `LocalContentRef`**。
+* 内容模型遵循 v4 `Item → Representations/Files → Blobs`（`BLAKE3 + bao-tree`）；Shell 只经 Core 强类型查询与零拷贝数据面读取表示/文件；
+* Shell 写入系统剪贴板的输入 **必须是 Core 管理的表示/文件句柄（`LocalContentRef` 的 v4 形态）**，且只能经 `ClipboardAdapter` 写入。
 
 ---
 
 ### 5.4.2 Shell 侧内容状态模型（实现级）
 
-对于每一条 `ItemMeta`，Shell 在本地维护如下状态之一：
+对于每一个条目（`Item`）及其 `Representations/Files`，Shell 在本地维护如下状态之一：
 
 * **MetaOnly**
 
@@ -501,7 +526,7 @@ Shell 在以下情况下可以或必须触发正文读取：
 2. **用户即将执行粘贴 / 保存 / 导出**
 
 * 若状态非 Ready，必须先拉取正文
-3. **Shell 收到远端 ItemMeta**
+3. **Shell 收到远端条目元数据**
 
 * 仅进入 MetaOnly 状态
 * 不自动拉取正文
@@ -512,18 +537,16 @@ Shell 在以下情况下可以或必须触发正文读取：
 
 当 Shell 决定读取正文时，执行以下流程：
 
-1. 根据 `ItemMeta.kind` 判断类型：
+1. 根据条目的表示列表（`Representations / Files`）确定目标：
 
-* `text / image`：调用
-  `ensure_content_cached(item_id, mime, mode)`
-* `file`：对 `files[]` 中的每个 `file_id` 调用
-  `ensure_file_cached(item_id, file_id, mode)`
+* `text / image` 等多表示：对所需 `mime` 调用 v4 强类型“确保表示就绪”命令（v3 名 `ensure_content_cached`）
+* `file_list`：对 `files[]` 中的每个子文件按表示/文件索引调用就绪命令（v3 名 `ensure_file_cached`）
 
 2. Shell 将该条目状态置为 **Fetching**；
 
-3. Shell 不阻塞 UI，不轮询，不假定同步返回；
+3. Shell 不阻塞 UI，不轮询，不假定同步返回；大载荷不进入控制面负载，经零拷贝数据面（字节缓冲区/受控本地路径句柄）交付；
 
-4. Shell 等待 Core 通过事件回调返回 `LocalContentRef`。
+4. Shell 等待 Core 通过强类型事件返回 `LocalContentRef`（v3 事件名 `CONTENT_CACHED`）。
 
 ---
 
@@ -537,9 +560,9 @@ Shell 在以下情况下可以或必须触发正文读取：
 
 ---
 
-### 5.4.6 写入系统剪贴板
+### 5.4.6 写入系统剪贴板（唯一经 `ClipboardAdapter`）
 
-当条目状态为 **Ready** 时，Shell 按类型写入系统剪贴板：
+当条目状态为 **Ready** 时，由 `ClipboardAdapter` 按类型写入系统剪贴板（页面/VM 不得直接调用系统剪贴板 API）：
 
 * **text**
 
@@ -552,12 +575,16 @@ Shell 在以下情况下可以或必须触发正文读取：
 
   * 将 `LocalContentRef.local_path`（或路径列表）
     写入系统剪贴板文件列表格式
+* **多表示**：从 `Representations` 中选择目标应用可消费的 `mime`，尽量一次性写入同一 `Item` 的多种表示
 
 Shell **不得**：
 
 * 在未 Ready 时写入占位数据；
 * 使用非 Core 管理的外部路径；
-* 直接复用远端来源路径。
+* 直接复用远端来源路径；
+* 绕过 `ClipboardAdapter` 直接调用系统剪贴板 API。
+
+> 演进方向（v4 预留，[docs/architecture-v4.md](docs/architecture-v4.md) §7.2）：桌面端未来可向系统宣告延迟渲染（Delayed Rendering）格式占位，在目标应用真正执行 `Ctrl+V` 时再触发 Core 交互直通拉取，实现“无感跨设备直接粘贴大图与文件”；该能力同样只能经 `ClipboardAdapter` 实现。
 
 ---
 
@@ -609,11 +636,11 @@ Shell **不得**：
 ### 5.5.4 数据源策略（快开窗 + 可搜索）
 
 * 打开瞬间：使用 `HistoryStore` 的“最近 N 条”立即渲染（避免阻塞）
-* 后台刷新：调用 `cb_list_history` 拉取补齐（可分页）
+* 后台刷新：调用 v4 强类型分页/FTS 查询拉取补齐（v3 名 `cb_list_history`，可分页）
 * 搜索：
 
   * 输入变化后 debounce（例如 200ms）
-  * 调用 `cb_list_history(query_json)` 进行过滤
+  * 调用 v4 强类型查询进行过滤（v3 名 `cb_list_history`；不再拼 `query_json`）
   * 搜索结果与 Store 结果合并规则必须明确（建议：搜索态只显示查询结果）
 
 ### 5.5.5 粘贴链路（EnsureCached → 写剪贴板）
@@ -628,18 +655,18 @@ QuickPaste 的执行链路不得单独实现，和历史页面一样（见 5.4�
 
 #### 执行流程（Enter）
 
-1. 若 Ready：ClipboardWriter 写入 → 成功后（可选）关闭小窗
+1. 若 Ready：`ClipboardAdapter` 写入 → 成功后（可选）关闭小窗
 2. 若 NeedsDownload：
 
-* 调用 `cb_ensure_content_cached(req_json)` 得到 transfer_id
+* 调用 v4 强类型“确保就绪”命令（v3 名 `cb_ensure_content_cached`）得到 transfer_id
 * 进入 Downloading，订阅 TransferStore 的进度
 * 等待 `CONTENT_CACHED(transfer_id)`：
 
-  * 成功：ClipboardWriter 写入
+  * 成功：`ClipboardAdapter` 写入
   * 失败：Failed（显示原因）
 3. 取消：
 
-* 调用 `cb_cancel_transfer(transfer_id)`
+* 调用 v4 强类型取消命令（v3 名 `cb_cancel_transfer`）
 * UI 状态回到 NeedsDownload 或标记 Cancelled（v1 可并入 Failed/NeedsDownload）
 
 #### 写剪贴板失败处理（占用/冲突）
@@ -668,17 +695,17 @@ QuickPasteWindow 建议拆为三块区域：
 
 ---
 
-## 5.6 统一日志系统（Core 权威库 + Shell 统一入口）
+## 5.6 统一日志系统（Core 结构化日志流 + 独立轻量日志层）
 
 ### 5.6.1 目标
 
-* Core 作为日志权威库：持久化、查询、tail、清理、统计
-* Shell 统一使用 `ILogger` 写日志，最终落入 Core 日志库
-* Logs 页面提供“排障级”管理能力：时间段检索、关键字过滤、导出、保留期清理
+* **Core 只输出单一结构化日志流**（日志回调/异步批量流），不再持有 `logs.db`，也不再暴露日志查询/分页/删除/统计 API
+* **独立轻量日志层**（`cb_log_store` 或宿主日志组件）承接 `logs.db` 落盘、查询、tail、清理与统计，并同时消费 Core 日志流与 Shell `ILogger`
+* Logs 页面提供“排障级”管理能力：时间段检索、关键字过滤、导出、保留期清理；保留现有 Monaco 日志页与常驻/空闲回收体验（[ADR-009](docs/adr/009-windows-log-monaco-host.md)、[ADR-010](docs/adr/010-windows-logs-page-residency.md)）
 
 ### 5.6.2 统一日志事件模型（Schema）
 
-最少字段：
+最少字段（Core 日志流与 Shell 日志共用；由独立日志层落盘）：
 
 * `id`（单调递增）
 * `ts_utc`
@@ -689,18 +716,18 @@ QuickPasteWindow 建议拆为三块区域：
 * `exception`（可空）
 * `props_json`（可空：transfer_id、item_id、peer_id、窗口状态等）
 
-### 5.6.3 Shell 写入路径（ILogger → Core）
+### 5.6.3 写入路径（Shell ILogger + Core 日志流 → 独立日志层）
 
-* 提供 `CoreLoggerProvider`（或 Serilog Sink）作为唯一入口
+* 提供 `CoreLoggerProvider`（或 Serilog Sink）作为 Shell 日志唯一入口
 * Provider 内部必须：
 
   * 物化消息与异常（避免对象生命周期问题）
   * 入队到 `CoreLogDispatcher`（有界队列，丢弃策略仅允许丢 Trace/Debug）
-  * 后台批量调用 `cb_logs_write`
-* Core 不可用时的策略（v1 必须定死其一）：
+  * 后台批量写入独立日志层（**不再调用 `cb_logs_write`**）
+* Core 日志经 `LogSinkCallback` 结构化日志流汇入同一日志层；Core 不可用时的策略（v1 必须定死其一）：
 
   * 方案 A：丢弃 Shell 日志但记录计数并提示（简单）
-  * 方案 B（推荐）：写一个 Shell fallback rolling file，仅用于 Core 未加载阶段排障
+  * 方案 B（推荐）：写一个 Shell fallback rolling file，仅用于日志层不可用阶段排障
 
 ### 5.6.4 Logs 页面能力（管理功能）
 
@@ -712,9 +739,11 @@ QuickPasteWindow 建议拆为三块区域：
   * 关键字 like（message/category/exception 统一语义）
 * 管理：
 
-  * 删除 N 天前日志（调用 `delete_before`）
+  * 删除 N 天前日志（调用日志层 `delete_before`）
   * 导出 CSV（对当前查询结果）
-  * Stats：总条数、磁盘占用（如核心提供）
+  * Stats：总条数、磁盘占用（由日志层提供）
+
+> 以上能力均由独立日志层提供，不经过 Core 跨端主契约。
 
 ### 5.6.5 保留期策略（Retention）
 
@@ -723,7 +752,7 @@ QuickPasteWindow 建议拆为三块区域：
 
   * 应用启动后执行一次清理
   * 之后每日执行一次（或每次启动足够，v1 可选）
-* 约束：清理必须只作用于 core_log_dir，不影响其它数据
+* 约束：清理必须只作用于独立日志层目录 `log_dir`，不影响 Core 数据根和其它数据
 
 ### 5.6.6 验收
 
@@ -775,7 +804,7 @@ QuickPasteWindow 建议拆为三块区域：
   * 同一轮降级只发一条；`Show()` 返回 false 或抛异常（非打包模式下 `Register()` 失败是常态）→ 静默降级为首页已有的应用内 Toast，**绝不**把异常抛回事件泵；
   * 通知激活（冷启动 `AppNotificationActivationHandler` 与已运行 `AppNotificationService.OnNotificationInvoked`）共用 `Helpers/NotificationActionRouter`：只认 `action=settings`，未知 action 静默忽略（不再弹 TODO 对话框）。
 
-* 备份恢复（F3）的入口在设置页“从备份恢复”：选目录 → 明确确认“将覆盖当前数据并重启核心” → 关 Core → `cb_restore_backup`（pre-init 原子替换）→ 重新 `cb_init`；失败时原数据保持不变（恢复本身是原子的）。
+* 备份恢复（F3）的入口在设置页“从备份恢复”：选目录 → 明确确认“将覆盖当前数据并重启核心” → 关 Core → 经 v4 恢复命令/独立导入器完成 Profile 级原子恢复（v3 过渡名 `cb_restore_backup`，pre-init 原子替换）→ 重新初始化 Core；失败时原数据保持不变。**数据备份恢复到新机视为新 `DeviceKey` 身份**；需要延续原 `EndpointId` 信任关系时使用“加密身份迁移包”（[docs/architecture-v4.md](docs/architecture-v4.md) §2.3），Shell 严禁自行删除/重建证书或密钥目录。
 
 ### 5.7.3 后台留存（Close-to-tray）状态机
 
@@ -862,10 +891,10 @@ QuickPasteWindow 建议拆为三块区域：
 退出流程顺序（固定）：
 
 1. 关闭 QuickPasteWindow（若打开）
-2. 停止 ClipboardWatcher（避免退出时仍 ingest）
+2. 停止 `ClipboardAdapter`（避免退出时仍 ingest）
 3. 注销 HotKey
 4. Flush 并停止日志写入队列（CoreLogDispatcher 停止接收）
-5. `CoreHost.Shutdown()`（确保写盘收尾）
+5. `CoreHost.Shutdown()`（确保写盘收尾；返回后回调静默闸门生效、零回调）
 6. 释放托盘资源并退出进程
 
 验收：
@@ -880,7 +909,7 @@ QuickPasteWindow 建议拆为三块区域：
   * CoreState（Ready/Degraded）
   * StartupState（Enabled/Disabled/DisabledByUser…）
   * HotkeyState（Registered/Conflict/Disabled）
-  * 当前 data_dir/log_dir（只读）
+  * 当前 `data_root`（含 `profiles/<profile_id>/`）与独立日志层 `log_dir`（只读）
 * 提供“复制诊断信息”按钮：
 
   * 包含版本、路径、状态、最近错误摘要
@@ -1017,7 +1046,7 @@ v1 最小落地要求：
 * 更新选中视觉效果（Selected 状态）
 * 触发“写剪贴板链路”（详见 5.7.3.3.6）
 
-##### 5.8.3.3.6 写剪贴板链路（复用 QuickPaste：EnsureCached → ClipboardWriter）
+##### 5.8.3.3.6 写剪贴板链路（复用 QuickPaste：EnsureCached → ClipboardAdapter）
 
 主页卡片条写剪贴板必须复用 QuickPaste 的同一套命令与等待机制，避免逻辑分叉。
 
@@ -1025,10 +1054,10 @@ v1 最小落地要求：
 
 执行规则：
 
-1. 若条目状态为 `Ready`：直接调用 `ClipboardWriter.Write(item)` 写入系统剪贴板。
+1. 若条目状态为 `Ready`：直接调用 `ClipboardAdapter.Write(item)` 写入系统剪贴板。
 2. 若状态为 `NeedsDownload`：
 
-* 调用 Core：`cb_ensure_content_cached(item_id)` 获取 `transfer_id`
+* 调用 Core：v4 强类型“确保就绪”命令（v3 名 `cb_ensure_content_cached`）获取 `transfer_id`
 * UI 状态进入 Downloading，并从 `TransferStore` 订阅进度
 * 等待 `CONTENT_CACHED(transfer_id)`：
 
@@ -1036,13 +1065,13 @@ v1 最小落地要求：
   * 失败：条目状态变为 Failed，保留“重试”入口（再次选中即可重试）
 3. 若用户在 Downloading 过程中切换选中到另一个条目：
 
-* 若 Core 支持取消：调用 `cb_cancel_transfer(old_transfer_id)`，再对新条目执行 ensure
+* 若 Core 支持取消：调用 v4 强类型取消命令（v3 名 `cb_cancel_transfer`），再对新条目执行 ensure
 * 若不支持取消：允许旧 transfer 在后台完成，但 UI 仅跟随当前选中条目展示进度（避免混乱）
 
 写入失败处理（剪贴板被占用）：
 
 * 自动重试（短退避，上限 2 秒）
-* 仍失败：在中部文字区显示非阻塞提示（如“剪贴板被占用，稍后重试或再次选择”），并记录日志（进入 Core 权威日志库）。
+* 仍失败：在中部文字区显示非阻塞提示（如“剪贴板被占用，稍后重试或再次选择”），并记录日志（汇入独立轻量日志层）。
 
 ##### 5.8.3.3.7 新元数据到达时的自动写剪贴板规则
 
@@ -1065,12 +1094,14 @@ v1 最小落地要求：
   * 共享模式说明：v1 为“设备 allowlist（默认圈子 Default 的子集）”；vNext 支持 Sharing Circles（伏笔）
 * Local Resources（本机资源）
 
-  * Cache 当前大小（来自 Core stats）
+  * Cache 当前大小（来自 Core 权威缓存统计）
   * Active transfers 数量（来自 TransferStore）
 * Toggles（全局开关）
 
   * Clipboard Capture：ON/OFF（是否读取系统剪贴板并生成元数据）
   * Clipboard Sharing：ON/OFF（是否接受与广播元数据）
+
+> 权威口径（v4）：Sharing/采集开关、软硬限额与设备规则的状态全部来自 Core（由 `CoreEvent::PolicyUpdated` / `CoreEvent::PeerUpdated` 驱动渲染）；Shell 不得维护影子字段。Toggles 只发 Command，状态以 Core 回推为准。
 
 > 主页不展示日志统计与最近错误；相关信息仅在 Logs 页面查看。
 
@@ -1080,11 +1111,12 @@ v1 最小落地要求：
 
 1. **Pause/Resume Clipboard Capture（停止/继续管理剪贴板）**
 
-* OFF：停止 ClipboardWatcher；不再从系统复制生成元数据
-* ON：恢复 ClipboardWatcher
+* 通过 Core 命令切换采集开关（权威在 Core，热更新）；Core 进入 OFF 后 `ClipboardAdapter` 停止上报新元数据
+* Shell 不直接启停自身影子开关；按钮状态由 Core 状态事件驱动
 
 2. **Pause/Resume Clipboard Sharing（停止/继续分享剪贴板）**
 
+* 通过 Core 命令切换分享开关（权威在 Core，热更新）
 * OFF：
 
   * 不广播本机新元数据
@@ -1107,6 +1139,8 @@ v1 最小落地要求：
 主页 Share Targets 区域仅展示摘要与列表，不提供额外按钮（符合你的要求），管理通过右键菜单进行：
 
 对每个 peer 的右键菜单（v1）：
+
+> 权威口径（v4）：以下操作均通过 Core Command 修改 Core `trusted_peers`（`share_to` / `accept_from` / `trust_state`）并等待 `CoreEvent::PeerUpdated` 回推；Shell 不保存影子开关。信任状态机为 `Unknown → PendingTrust → Trusted/Revoked`。
 
 * Toggle：**Share to this device（Outbound allow）**
 * Toggle：**Accept from this device（Inbound allow）**
@@ -1133,7 +1167,7 @@ v1 最小落地要求：
 * X 轴：时间
 * Y 轴：数据量（bytes per bucket 或 bytes/sec）
 
-Network 占用图数据必须由 Core 提供权威统计接口（示例：`cb_net_stats_query(start_ts, end_ts, bucket_sec)` 返回按时间桶的 `bytes_sent/bytes_recv`），Shell 仅负责拉取与渲染，不做推断统计。
+Network 占用图数据必须由 Core 提供权威统计接口（v4 经 `UniFFI` 强类型查询；v3 示例名 `cb_net_stats_query(start_ts, end_ts, bucket_sec)` 返回按时间桶的 `bytes_sent/bytes_recv`），Shell 仅负责拉取与渲染，不做推断统计。
 
 3. **设备连接列表**
 
@@ -1148,11 +1182,11 @@ Network 占用图数据必须由 Core 提供权威统计接口（示例：`cb_ne
 
 * 横轴：时间（从24小时前到现在，后期可以做一个下拉框选择横轴时间）
 * 纵轴：过去 24 小时新增元数据数（三个折线：text/image/files）
-##### 5.8.3.5.2 数据来源（必须由 Core 提供）
+##### 5.8.3.5.2 数据来源（Core 权威查询，经 UniFFI）
 
 图表数据必须来自 Core（权威数据源），Shell 不做推断统计，以保证跨平台一致与准确性。
 
-建议 Core 提供接口（示例契约，最终以核心实现为准）：
+建议 Core 提供接口（v4 经 `UniFFI` 强类型查询；下列 v3 示例契约名仅作切代前对照，最终以核心实现为准）：
 
 * `cb_cache_stats_query(start_ts, end_ts, bucket_sec) -> series[]`
 * `cb_net_stats_query(start_ts, end_ts, bucket_sec) -> series[]`
@@ -1169,7 +1203,7 @@ Shell 仅负责：
 
 #### 5.8.3.6 依赖与实现约束（工程落地要求）
 
-* 主页所有业务动作不得直接调用 P/Invoke；必须通过 Service/Command（CoreHost/Stores/Policy）层完成。
+* 主页所有业务动作不得直接手写 `P/Invoke`/裸 FFI；必须通过 `UniFFI` 强类型绑定与 Service/Command（CoreHost/Stores/Policy）层完成。
 * 主页写剪贴板链路必须复用 QuickPaste 同一套命令与 awaiter（EnsureCached/TransferStore/CONTENT_CACHED）。
 * 主页卡片条在高频更新（新元数据持续进入）时不允许卡顿：
 
@@ -1291,6 +1325,8 @@ v1 采用每设备 allowlist 的最小落地模型，对每个 peer 维护两个
 * `ShareToPeer`（Outbound allow）：为 false 时，本机不向该 peer 广播元数据/内容
 * `AcceptFromPeer`（Inbound allow）：为 false 时，本机不接收/落库/展示来自该 peer 的元数据
 
+> 权威口径（v4）：上述每设备 Inbound/Outbound 与信任规则唯一持久化在 Core `trusted_peers`（`share_to` / `accept_from` / `trust_state`），变更走 Core Command 并触发 `CoreEvent::PeerUpdated`；Shell 只做渲染，不得保存影子副本。信任状态机为 `Unknown → PendingTrust → Trusted / Revoked`，v3 的纯 allowlist 语义由 v4 的 `trust_policy` 与设备规则承接。
+
 管理方式（v1）：
 
 * Devices 页面对每个 peer 提供右键菜单切换 Outbound/Inbound 开关（主页仅展示摘要，不提供按钮）。
@@ -1349,12 +1385,11 @@ vNext 预留：Sharing Circles（分享圈）
 
 #### 5.8.6.1 目标
 
-Settings 页面集中管理所有“策略性开关与阈值”，并明确区分：
+Settings 页面集中管理“策略性开关与阈值”的 UI，但**真相源分层**：
 
-* 采集（Capture）：是否从系统剪贴板读取并生成元数据
-* 分享（Sharing）：是否接收/广播元数据（网络层）
-* limits：超限提示与默认动作
-* 快捷键/后台留存/自启：系统集成行为
+* **Core 权威**：采集（Capture）、分享（Sharing）、软硬限额与超限默认动作、设备规则；Settings 只能发 Core Command，状态由 `CoreEvent::PolicyUpdated` 等驱动渲染，**严禁维护影子开关**
+* **Shell 宿主 UI 偏好**：快捷键、后台留存、自启、主题/语言、窗口布局；不进入 Core 数据库与跨设备同步
+* limits 的“询问弹窗”属于 UX，但限额数值与最终裁决归 Core
 
 #### 5.8.6.2 必要分组（v1）
 
@@ -1362,7 +1397,7 @@ Settings 必须提供两个互相独立的全局开关，并与主页中部按�
 
 1. `Clipboard Capture`（采集开关）
 
-* OFF：停止从系统剪贴板读取并生成元数据（停止 ClipboardWatcher）
+* OFF：停止从系统剪贴板读取并生成元数据（Core 下发停采后 `ClipboardAdapter` 停止上报）
 * ON：恢复采集
 
 2. `Clipboard Sharing`（分享开关）
@@ -1373,6 +1408,7 @@ Settings 必须提供两个互相独立的全局开关，并与主页中部按�
 约束：
 
 * 两个开关必须相互独立（允许“只采集不分享”或“只分享但不采集”——后者通常用于只接收）
+* 两个开关的唯一状态源是 Core（持久化于 `profile_policy` 并热更新）；Shell 只是“发出 Command + 从 State/Event 渲染”的单向数据流，不得本地保留第二份业务开关
 
 
 * **Limits / Policy**
@@ -1392,7 +1428,7 @@ Settings 必须提供两个互相独立的全局开关，并与主页中部按�
   * Prune 策略（保留期/最大占用）
 * **Diagnostics（只读）**
 
-  * CoreState、版本号、data_dir/log_dir、复制诊断信息
+  * CoreState、版本号、`data_root`（含 `profiles/<profile_id>/`）/`log_dir`、复制诊断信息
 
 ---
 
@@ -1402,7 +1438,7 @@ Settings 必须提供两个互相独立的全局开关，并与主页中部按�
 
 #### 5.8.7.1 目标
 
-提供 Core 权威日志库的查询、tail、过滤、导出与保留期清理能力；Shell 通过 ILogger 写入同一库（见 5.6 与日志系统章节）。
+提供独立轻量日志层的查询、tail、过滤、导出与保留期清理能力；Core 仅经单一结构化日志流回调供给日志，Shell `ILogger` 与 Core 日志流统一汇入该日志层（见 5.6 与日志系统章节）；保留 Monaco 日志页与 ADR-010 的常驻/空闲回收体验。
 
 #### 5.8.7.2 核心能力（v1）
 
@@ -1412,6 +1448,8 @@ Settings 必须提供两个互相独立的全局开关，并与主页中部按�
 * after_id tail（增量追加）
 * 删除 N 天前（retention）
 * 导出 CSV（当前查询结果）
+
+> 以上能力由独立日志层提供，不要求 Core 暴露任何 `cb_logs_*` 查询/统计接口。
 
 ---
 
@@ -1436,8 +1474,8 @@ Settings 必须提供两个互相独立的全局开关，并与主页中部按�
 
 语义（必须一致）：
 
-1. Ready → ClipboardWriter.Write
-2. NeedsDownload → Core.EnsureCached → 等 CONTENT_CACHED → ClipboardWriter.Write
+1. Ready → `ClipboardAdapter.Write`
+2. NeedsDownload → Core.EnsureCached → 等 `CONTENT_CACHED` → `ClipboardAdapter.Write`
 3. 写入失败（剪贴板占用）→ 短退避重试（<=2 秒）→ 非阻塞提示
 
 #### 5.8.8.3 统一锁定语义
@@ -1463,7 +1501,7 @@ Settings 必须提供两个互相独立的全局开关，并与主页中部按�
   * 设备名、状态（Online/Offline/Backoff）、最后见到
 * 详情（可选）：
 
-  * device_id、版本、tag
+  * `EndpointId`（v4 `DeviceId`；v3 名为 device_id）、版本、tag
   * 信任状态与操作（若核心支持）
 * 操作：
 
@@ -1471,6 +1509,8 @@ Settings 必须提供两个互相独立的全局开关，并与主页中部按�
   * 复制设备信息（用于支持）
 
 ### 5.8.6 Settings 页面规格（策略集中地）
+
+> 权威口径（v4）：Sync Policy / Privacy 中的采集/分享开关、软硬限额与设备规则均以 Core 为唯一真相源（热更新 + UDF）；Settings 只发 Core Command 并从 State 渲染。General 与 Logs 的宿主偏好由 Shell / 独立日志层持久化。
 
 Settings 分组：
 
@@ -1495,6 +1535,8 @@ Settings 分组：
 
 ### 5.8.7 Logs 页面规格（统一日志中心）
 
+> 权威口径（v4）：以下查询/清理/统计由独立轻量日志层承接（消费 Core 结构化日志流 + Shell `ILogger`）；Core 不再暴露 `cb_logs_*` 查询/统计接口。
+
 #### 查询
 
 * 时间范围 start/end
@@ -1507,7 +1549,7 @@ Settings 分组：
 
 * 清理：删除 N 天前
 * 导出：CSV（当前查询结果）
-* 统计：总条数、磁盘占用（若核心提供）
+* 统计：总条数、磁盘占用（由独立日志层提供）
 * 跳转联动：
 
   * 从状态条/错误提示点击进入 Logs 并预填时间范围（例如最近 10 分钟）
@@ -1536,8 +1578,8 @@ Settings 分组：
 
 语义固定为：
 
-1. 若 `Ready`：调用 `ClipboardWriter.Write(item)` 写入系统剪贴板
-2. 若 `NeedsDownload`：调用 Core `cb_ensure_content_cached(item_id)` 得到 `transfer_id`，进入 `Downloading` 并订阅 `TransferStore`；等待 `CONTENT_CACHED(transfer_id)` 后再写入剪贴板
+1. 若 `Ready`：调用 `ClipboardAdapter.Write(item)` 写入系统剪贴板
+2. 若 `NeedsDownload`：调用 Core v4 强类型“确保就绪”命令（v3 名 `cb_ensure_content_cached`）得到 `transfer_id`，进入 `Downloading` 并订阅 `TransferStore`；等待 `CONTENT_CACHED(transfer_id)` 后再写入剪贴板
 3. 写入失败（剪贴板被占用）：短退避重试（总时长不超过 2 秒），仍失败则给出**非阻塞提示**并允许用户再次触发
 
 约束：
@@ -1594,7 +1636,7 @@ Settings 分组：
 * Shell 版本号与 Core 版本号均应展示在 About/Diagnostics
 * 兼容性策略：
 
-  * Shell 检测 Core ABI 版本（或导出符号版本）不匹配时进入 Degraded 并提示升级
+  * Shell 检测 `UniFFI` 生成绑定与 Core 版本不一致时进入 Degraded 并提示升级（v3 的 ABI/导出符号探测仅作过渡）
 
 ### 5.9.4 发布工件
 
@@ -1624,7 +1666,7 @@ Settings 分组：
 
 #### 日志
 
-* Shell ILogger 写入 → LogsPage 可检索
+* Core 结构化日志流 + Shell `ILogger` 汇入独立日志层 → LogsPage 可检索
 * 时间范围查询/关键字过滤
 * 清理 N 天前日志 + stats 正确
 

@@ -1,13 +1,22 @@
 # ClipBridge 项目文档
 
+> **架构权威声明（v4，2026-12-15）**
+>
+> 本文档中 **§5 / §7 的产品与 UI 交互规格继续作为 UX 参考**；但**系统架构、网络、安全、协议、FFI、存储、日志归属与工程规范一律以 [docs/architecture-v4.md](docs/architecture-v4.md) 与 [ADR-012](docs/adr/012-architecture-v4-reset.md) 为唯一权威**。
+> 文中与 v4 冲突的 v3 历史设计（TCP fallback、自签证书 + `BlindVerifier`、单 SHA-256、JSON C ABI、严格单版本号、`logs.db` 归 Core 等）仅保留供查 **v3 现行实现**，冲突时一律以 v4 为准。v3 现行代码实现事实见 [ClipBridge项目核心文档.md](ClipBridge项目核心文档.md) 第 4 章。
+
 # 0) 项目简介
 
 - **名称**：ClipBridge（简称 **CB**）
-- **定位**：跨平台剪贴板同步工具，先 **局域网 (LAN)**，后期支持 **跨外网 (WAN)**。
+- **定位**：个人多设备点对点数据交换节点（**Personal P2P Data Exchange Node**），以**剪贴板实时同步 + 定向文件传输**为**双一等场景**，支持 **LAN 直连 + NAT 打洞 / 自托管 Relay**（v4 目标；v3 现行实现仍为纯 LAN，见 [architecture-v4.md](docs/architecture-v4.md) §0 / §3.2）。
 - **核心卖点**：**Lazy Fetch**——复制时只广播**元数据**；正文按需拉取并落入本机缓存（CAS）。外壳可在收到元数据后对“小文本”主动发起 `ensure_content_cached` 作为体验优化（v1 默认开启，触发点仍由外壳控制）。
 - **目标平台**：Windows（先做外壳 MVP）→ Android（外壳）→ v1 核心（剪贴板历史与同步）→ macOS / Linux（外壳）。
+- **架构权威**：系统架构 / 网络 / 安全 / 协议 / FFI / 存储 / 日志归属 / 工程规范一律以 [docs/architecture-v4.md](docs/architecture-v4.md) 与 [ADR-012](docs/adr/012-architecture-v4-reset.md) 为唯一权威；本文 §5 / §7 的产品与 UI 交互规格保留作 UX 参考。
 
 ## 0.1 Core FFI 构建命令规范
+
+> **【v3 现状 → v4 切代】** 本节记录的 `core-ffi-windows` / `core-ffi-android` 构建命令与产物属 **v3 现行实现**。v4 切代后统一为 `crates/cb_core_ffi`（`UniFFI` 控制面 + 零拷贝 C 数据面），由 `uniffi` / `uniffi-bindgen-cs` 生成跨端绑定；CI 锁死 `uniffi` 与 `uniffi-bindgen-cs` 版本配对并做绑定门禁，见 [architecture-v4.md](docs/architecture-v4.md) §6.1 / §9.1 与 [ADR-012](docs/adr/012-architecture-v4-reset.md)。下文保留供 v3 构建溯源。
+
 本节记录 ClipBridge Core 在 **Windows** 与 **Android** 平台上的标准导出（FFI）构建方式，用于外壳（Shell）与核心（Core）之间的 ABI 通信。
 
 ### 0.1.1 Windows 平台（Windows Shell 使用）
@@ -128,6 +137,8 @@ adb shell appops set com.ryan416.clipbridgeshellandroid SYSTEM_ALERT_WINDOW allo
 
 # 1) 功能与阶段目标
 
+> **路线口径（v4 起生效）**：下面 v1 / v2 / 未来是 v3 产品阶段的历史划分，保留作回溯；**v4 起统一采用 `v4.0 / v4.x / v5+` 阶段与 `M0–M4` 里程碑**（见 [architecture-v4.md](docs/architecture-v4.md) §0.2 / §9.2），冲突时一律以 v4 路线为准。
+
 ## v1（Windows MVP + 基础核心）
 
 - 局域网自动发现
@@ -150,11 +161,23 @@ adb shell appops set com.ryan416.clipbridgeshellandroid SYSTEM_ALERT_WINDOW allo
 - macOS / Linux 外壳
 - 同账号内设备分组共享
 
+### v4 路线对齐（唯一现行口径）
+
+| 阶段 | 核心形态 | 对应里程碑 |
+|---|---|---|
+| **v4.0** | LAN 直连 + NAT 打洞 / 自托管 Relay、剪贴板多格式（文本/图片/文件）、定向文件传输、Windows 主力壳 | M0–M3 |
+| **v4.x** | Android 通知栏手动发送（ADR-006）、macOS / Linux 外壳、QuickPaste 与系统级延迟渲染粘贴 | M3 及之后 |
+| **v5+** | 云端 E2EE 账号与离线同步、同账号设备分组共享（Space） | M4 |
+
+> 里程碑 M0–M4 的交付与验收门禁见 [architecture-v4.md](docs/architecture-v4.md) §9.2；上文 v1 / v2“未来”条目如与 v4 路线冲突，以本表为准。
+
 ------
 
 # 2) 功能细节
 
 ## 2.1 Core / Shell 分工
+
+> **【v4 取代说明】** 下方“Core 负责网络 / 协议 / 数据权威，Shell 负责系统集成”的分工继续成立；但文中的 **TCP fallback、自签证书 + `BlindVerifier`、单 SHA-256、JSON C ABI、严格单版本号** 以及 `logs.db` 归 Core、自研 `quinn + mDNS` 等均为 **v3 历史设计**。v4 的分工与能力唯一归属、网络 / 安全 / 存储 / FFI 形态见 [architecture-v4.md](docs/architecture-v4.md) §1–§6，冲突以 v4 为准；本小节其余 UX 描述仍可参考。
 
 ### 2.1.1 Rust 内核（Core）——“网络 + 协议 + 数据权威层”
 
@@ -258,6 +281,8 @@ Shell 负责所有**强依赖平台 API / 权限 / UI 交互**的能力，不直
 ---
 
 ## 2.2 网络与安全（功能细节）
+
+> **【v4 取代说明】** 下方“连接层 / 安全传输层 / 账号证明层 / 权限与策略层”的分层思路保留，但文中的 **TCP fallback、自签证书 + `BlindVerifier` / TOFU pinning、`account_tag` 过滤器、单 SHA-256、JSON C ABI、严格单版本号** 等均为 **v3 历史设计**。v4 改用 `iroh 1.x`（RFC 7250 Raw Public Key 双向 TLS 1.3，Ed25519 公钥即 `EndpointId`）+ TLS EKM 信道绑定 + OPAQUE 账号证明 + `Unknown / PendingTrust / Trusted / Revoked` 准入状态机 + 版本区间 / 能力位协商，见 [architecture-v4.md](docs/architecture-v4.md) §1–§6。冲突以 v4 为准。
 
 本节从**功能与行为视角**描述 ClipBridge 的网络与安全模型，重点说明“系统如何工作”，而非具体代码实现。
 
@@ -611,6 +636,8 @@ ClipBridge 将“连接”分为两层抽象：
 ------
 
 # 3) 技术实现
+
+> **【v4 取代说明】** 本章的 FFI / 网络 / 安全 / Wire Format / 协议实现均记录 **v3 设计**：JSON C ABI（34 函数）、`CBFrame` JSON 分帧、TCP fallback、自签证书 + `BlindVerifier` / TOFU、单 SHA-256 整文件校验、严格单 `PROTOCOL_VERSION`。v4 目标以 [architecture-v4.md](docs/architecture-v4.md) §1–§6 为唯一权威：`crates/cb_core_ffi`（UniFFI 控制面 + 零拷贝 C 数据面）、`iroh 1.x` + `cb/ctrl/4` / `cb/blob/4` ALPN、`BLAKE3 + bao-tree` 16 KiB 边收边验、版本区间 + 能力位协商。文中旧设计仅保留供查 v3 现行实现，冲突以 v4 为准。
 
 ## 3.1 语言/框架
 
@@ -1757,10 +1784,14 @@ ClipBridge 使用 **mDNS / DNS-SD** 在局域网内广播服务实例。
 
 > **本节已迁移，请勿在此维护。**
 >
-> Core（Rust 内核 + C ABI + 执行模型 + 生命周期 + 文件结构 + 能力归属）的唯一权威规范是
-> [`ClipBridge项目核心文档.md`](ClipBridge项目核心文档.md) 的第 4 章（4.0–4.11）。
+> **v4 目标架构（唯一权威）**：Core 的目标形态（网络 / 传输 / 存储 / FFI / 协议 / 日志归属）以
+> [`docs/architecture-v4.md`](docs/architecture-v4.md) 与 [ADR-012](docs/adr/012-architecture-v4-reset.md) 为准
+> （`crates/cb_core` + `crates/cb_core_ffi`：UniFFI 控制面 + 零拷贝 C 数据面）。
 >
-> 本文件不保留 §4 副本；改 Core 契约只改核心文档，避免第二处事实源。
+> **v3 现行实现事实记录**：[`ClipBridge项目核心文档.md`](ClipBridge项目核心文档.md) 的第 4 章（4.0–4.11）
+> 已冻结为 **v3 实现态**，仅用于查证现行代码与历史实证，不再作为 v4 规范。
+>
+> 本文件不保留 §4 副本；两者冲突一律以 v4 为准，避免第二处事实源。
 
 # 5) Windows 外壳
 
@@ -1783,12 +1814,14 @@ Windows 外壳在 v1 的职责是把 Core 的“网络/同步/历史/日志”�
 
 ### 5.0.3 总体架构与分层（必须固定，后续按此迭代）
 
+> **【v4 对齐说明】** “Integration / Core Bridge / Projection+UX”分层继续有效；但 v3 的 `CoreHost` + `clipbridge_core.h` JSON C ABI 在 v4 切换为 **UniFFI 自动生成的强类型异步绑定 + 极窄零拷贝 C 数据面**，`LoggerBridge` 改为消费 Core 的**结构化日志流**（`logs.db` 移出 Core 主边界，由独立轻量日志层承接），Core 不再暴露日志查询 FFI。详见 [architecture-v4.md](docs/architecture-v4.md) §6.1–§6.3。
+
 外壳采用“**服务化（Services）+ 数据投影（Stores）+ 视图模型（VM）**”的结构，避免 UI 直接耦合 FFI 与线程细节。
 
 #### A. 进程与边界
 
 * **Shell（WinUI 3 / .NET）**：UI、系统交互（托盘/热键/剪贴板/自启）、策略与体验层、日志展示
-* **Core（Rust DLL / FFI）**：权威数据与状态（历史、CAS/缓存、传输、会话、日志库），对外提供 C ABI 与事件回调
+* **Core（Rust DLL / FFI）**：权威数据与状态（历史、CAS/缓存、传输、会话；v3 含日志库，v4 将日志存储剥离出 Core），对外提供 C ABI 与事件回调（v4：UniFFI 控制面 + 零拷贝数据面，见下方 v4 对齐说明）
 
 #### B. 外壳内部三层
 
@@ -2034,12 +2067,14 @@ Windows 外壳在 v1 的职责是把 Core 的“网络/同步/历史/日志”�
 
 ### 5.1.3 CoreHost：FFI 封装原则
 
+> **【v4 对齐说明】** `CoreHost` 作为 Shell 侧唯一 FFI 封装入口继续保留；但 v4 下 P/Invoke 手写绑定改为 **UniFFI 自动生成的强类型异步绑定**，大载荷改走零拷贝 C 数据面，日志 API 组迁出 Core（由独立日志层承接）。见 [architecture-v4.md](docs/architecture-v4.md) §6.1–§6.3 与 [ADR-012](docs/adr/012-architecture-v4-reset.md)。
+
 * Shell 内部禁止直接到处 P/Invoke；统一走 `CoreHost`（或 `CoreApi`）
 * `CoreHost` 必须提供：
 
   * `Init(CoreConfig cfg)`：返回 Result（错误码、错误信息、可诊断字段）
   * `Shutdown()`
-  * API 组：History、Transfer、Peers、Logs（按模块分 partial class/接口）
+  * API 组：History、Transfer、Peers、Logs（按模块分 partial class/接口；`Logs` 仅 v3，v4 迁出 Core）
 * 所有 FFI 返回的指针内存释放必须在一处集中管理（避免泄漏与重复 free）
 
 ### 5.1.4 降级与诊断（“可解释失败”）
@@ -2122,6 +2157,8 @@ Windows 外壳在 v1 的职责是把 Core 的“网络/同步/历史/日志”�
 -----
 
 ## 5.3 剪贴板采集与入口策略层（ClipboardWatcher + Ingest Policy）
+
+> **【v4 对齐说明 · 策略真相源归 Core】** 下方“进入 Core 之前完成所有 UX / 策略决策”是 v3 口径。v4 要求**采集/共享开关、软硬限额、设备规则、GC 配额、首连信任策略等业务策略唯一持久化在 Core（`profile_policy` / `trusted_peers`）并支持运行时热更新**；Shell 的 `ClipboardWatcher` / `IngestPolicy` 只负责**系统剪贴板适配与交互呈现 / 提示**，不得保存业务影子开关，UI 通过 Command 修改、从 State / Event 渲染（单向数据流）。见 [architecture-v4.md](docs/architecture-v4.md) §6.4 与 §1.2。交互规格（§5.3.5–§5.3.8）仍作为 UX 参考。
 
 ### 5.3.1 目标
 
@@ -2433,6 +2470,8 @@ QuickPasteWindow 建议拆为三块区域：
 ---
 
 ## 5.6 统一日志系统（Core 权威库 + Shell 统一入口）
+
+> **【v4 对齐说明 · `logs.db` 剥离 Core】** 下方“Core 作为日志权威库”是 v3 现状。v4 将 `logs.db` 剥离出 Core 主边界至**独立轻量日志层 / 宿主侧**（如 `cb_log_store`）；Core 仅通过单一结构化日志流回调输出日志，**不再暴露日志查询 / 分页 / 删除 / 统计 API**。本节的日志页能力（检索、Tail、过滤、保留期、导出）继续作为 UX 参考，由独立日志层承接。见 [architecture-v4.md](docs/architecture-v4.md) §6.3 与 §1.2。
 
 ### 5.6.1 目标
 
@@ -3448,32 +3487,25 @@ ClipBridge 采用 **分组件版本管理**，而不是全仓库单一版本号�
 * 自动决定版本 bump（major / minor / patch）
 * 自动生成变更日志（changelog）
 
+> **现状**：Conventional Commits 仍作为提交信息约定，但**不再驱动自动版本 bump / 自动 changelog**（`release-please` 已移除，见 §6.1.3）；版本与 changelog 由维护者人工维护。
+
 ---
 
-### 6.1.3 自动发版（release-please）
+### 6.1.3 自动发版（release-please）—— 已按现行 CI 决策移除
 
-ClipBridge 使用 **release-please（manifest mode）** 进行自动版本管理：
+`release-please` 及其元数据已按显式决策**移除**，**不得重新引入**（即使作为手动辅助）。当前做法：
 
-* 监听 `main` 分支的提交历史
-* 按组件路径与 commit scope 生成 **Release PR**
-* 在 Release PR 中：
+* CI **不创建分支或 PR**；普通 push / PR 只验证受影响组件（见 [docs/ci-architecture.md](docs/ci-architecture.md)）
+* 版本号与 changelog 由维护者**人工编辑并提交**；支持直接提交 / 推送到 `main`
+* 不做自动 Release PR、不自动打组件 tag；发布仅由显式手动发布流程触发（§6.2.4）
 
-  * 自动更新组件版本号
-  * 自动生成 changelog
-* 合并 Release PR 后：
-
-  * 自动创建 **组件级 tag**
-  * 触发对应组件的发布流程
-
-**示例 tag：**
-
-* `cb_core-0.2.0`
-* `platforms/windows/core-ffi-0.1.3`
-* `platforms/windows/ClipBridgeShell_CS-0.4.0`
+> **v3 历史记录（已废弃）**：曾用 release-please（manifest mode）监听 `main` 提交历史，按组件路径与 commit scope 生成 Release PR、自动更新组件版本号 / changelog、自动创建 `cb_core-0.2.0` 等组件级 tag 并触发发布。该机制已废弃，不再作为工作流依据。
 
 ---
 
 ## 6.2 CI / CD（持续集成与发布）
+
+> **【现行 CI 决策】** CI 以 [docs/ci-architecture.md](docs/ci-architecture.md) 为准：日常为 `schemaVersion=2` 的 7 个 job / 5 个固定任务，普通 push / PR **不构建任何 Windows 安装器**；`release-please` 与自动 PR 发版已移除，**CI 不创建分支或 PR**，普通 push 仅验证受影响组件。v4 目标另需在 CI 中锁死 `uniffi` / `uniffi-bindgen-cs` 版本并做绑定门禁（见 [architecture-v4.md](docs/architecture-v4.md) §9.1）。
 
 ### 6.2.1 CI 的职责（Pull Request 阶段）
 
@@ -3500,6 +3532,8 @@ Rust 相关组件在 CI 中执行以下检查：
 * `cargo test`（单元 / 集成测试）
 * `cargo deny`（依赖安全与许可证审计）
 
+> **v4 增补门禁（[architecture-v4.md](docs/architecture-v4.md) §9.1）**：CI 必须锁死 `uniffi` 与 `uniffi-bindgen-cs` 的版本配对，检查自动生成绑定的差异，并在 Windows / Android / macOS 流水线中编译与冒烟验证生成绑定；版本不匹配或绑定过期即失败。Rust 侧仍需保证 `cb_core` 零 `logs.db` 依赖、`transfer` 零业务表 / 业务模块依赖等依赖方向 DAG 约束。
+
 ---
 
 ### 6.2.3 C# CI（Windows Shell）
@@ -3516,21 +3550,23 @@ Windows Shell 在 CI 中执行：
 
 ---
 
-### 6.2.4 CD（基于 Tag 的发布）
+### 6.2.4 CD（发布触发）
 
-发布不依赖分支，而**只由 tag 触发**：
+发布**不依赖自动版本机器人**；当前由显式的**手动发布工作流**按指定提交与版本触发：
 
-* release-please 创建 tag
-* CI 根据 tag 前缀判断发布哪个组件
-* 只构建并上传对应组件的产物
+* `release-please` 及其自动 PR / 自动 tag 已移除（见 [docs/ci-architecture.md](docs/ci-architecture.md)）
+* 普通 push / PR 不构建任何 Windows 安装器；安装器仅由独立手动发布流程按选择构建（见 [docs/windows-release.md](docs/windows-release.md)）
+* 发布前需核对所选提交、版本与证据，不接受未经信任的 PR 自动取得待签名产物
 
-**当前发布策略：**
+**当前发布产物范围（按渠道，以发布规范为准）：**
 
 | 组件            | 发布产物                |
 | ------------- | ------------------- |
-| Core          | 源码 + 可选构建产物         |
-| Windows FFI   | `.dll` / `.pdb`     |
-| Windows Shell | `.zip`（后续可升级为 MSIX） |
+| Core          | 源码；无独立 SDK 发行约定         |
+| Windows FFI   | Rust cdylib（随 Windows 应用构建，不单独发版） |
+| Windows Shell | MSI / user EXE / portable ZIP（仅手动发布构建）；MSIX / StoreUpload、winget 为本地渠道 |
+
+> **v3 历史（已废弃）**：曾由 tag 前缀决定发布组件，并由 `release-please` 自动创建组件级 tag、触发自动构建发布；该入口已移除。
 
 ---
 
@@ -3613,18 +3649,17 @@ ClipBridge 使用 **cargo-deny** 进行供应链检查：
 
   * `docs: update architecture notes`
 
-**重点：scope 要稳定**（`core / win-ffi / win-shell`），这样 release-please 的 changelog 才清晰。
+**重点：scope 要稳定**（`core / win-ffi / win-shell`），便于 CI 路径感知与维护者人工维护 changelog。
 
 
 ### 6.4.3 发版流程
 
-1. 合并功能 PR 到 `main`
-2. release-please 自动创建 Release PR
-3. 审核并合并 Release PR
-4. 自动打 tag
-5. 自动构建并发布对应组件产物
+1. 直接提交 / 推送或合并功能改动到 `main`
+2. 维护者人工编辑版本号与 changelog 并提交
+3. 由显式的手动发布工作流按指定提交与版本触发构建与发布
+4. 发布前核对所选提交、版本与构建 / 验收证据，按发布规范上传产物
 
-**开发者不需要手动修改版本号或打 tag。**
+**当前不做**：不创建 Release PR、不自动打 tag、不让 CI 自动创建分支或 PR。`release-please` 已移除，见 §6.1.3 与 [docs/ci-architecture.md](docs/ci-architecture.md)。
 
 ---
 
@@ -3658,13 +3693,15 @@ ClipBridge 使用 **cargo-deny** 进行供应链检查：
 
 ## 7.2 技术栈定稿
 
+> **【v4 对齐说明】** 下方“Core 互操作：Rust `cdylib` + C ABI + 统一 `clipbridge_core.h`”为 **v3 现状**；v4 以 **UniFFI 自动生成的 Swift 强类型绑定（async/throws）+ 极窄零拷贝 C 数据面** 取代 `clipbridge_core.h` JSON C ABI，并将日志存储移出 Core。见 [architecture-v4.md](docs/architecture-v4.md) §6.1–§6.3。
+
 * **UI 层**：SwiftUI
 * **系统集成层**：AppKit（`NSStatusItem` / `NSPanel` / `NSPasteboard` / `NSEvent`）
 * **并发模型**：Swift Concurrency（`async/await`）为主，必要时 Combine 辅助事件发布
-* **Core 互操作**：Rust `cdylib` + C ABI + 统一 `clipbridge_core.h`
+* **Core 互操作**：v4 为 UniFFI 自动生成的 Swift 强类型绑定 + 极窄零拷贝 C 数据面；v3 现状为 Rust `cdylib` + C ABI + 统一 `clipbridge_core.h`（JSON C ABI，已被 v4 取代）
 * **配置与本地设置**：`UserDefaults` + app sandbox 路径
 * **密钥与敏感信息**：macOS Keychain（保存账号密码；Core 不落盘，见 3.3.4.1）
-* **日志**：Shell 本地 `OSLog` + Core 权威日志库（双通道，Core 为业务权威）
+* **日志**：Shell 本地 `OSLog` + 独立轻量日志层（v3 为 Core 权威日志库；v4 将 `logs.db` 剥离出 Core，见 §5.6 与 [architecture-v4.md](docs/architecture-v4.md) §6.3）
 * **发布**：`.app`（后续可扩展 `.dmg`），标准 codesign + notarization 流程
 
 ---
@@ -3718,9 +3755,11 @@ ClipBridge 使用 **cargo-deny** 进行供应链检查：
 
 ## 7.5 Core FFI 与线程契约（实现级）
 
+> **【v4 取代】** 下方 envelope 与 `clipbridge_core.h` JSON C ABI 属于 **v3 现状**；v4 以 **UniFFI 自动生成的 Swift 强类型绑定（async/throws）+ 零拷贝 C 数据面** 取代手写 C ABI 与 JSON envelope，且 `shutdown` 具备物理静默回调闸门。见 [architecture-v4.md](docs/architecture-v4.md) §6.1–§6.3 与 [ADR-012](docs/adr/012-architecture-v4-reset.md)。下文保留供查 v3 现行实现。
+
 ### 7.5.1 ABI 契约
 
-* 继续使用统一 envelope：
+* 继续使用统一 envelope（v3 现状）：
 
   * 成功：`{"ok":true,"data":...}`
   * 失败：`{"ok":false,"error":{"code":"...","message":"..."}}`

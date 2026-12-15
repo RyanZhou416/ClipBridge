@@ -6,4 +6,5 @@
 - macOS：Xcode 目标的 `CoreBridge` 通过 `dlopen` 加载 `Native/libcore_ffi_macos.dylib`，是实际实现路径；SwiftPM 包内的同名 `CoreBridge` 仍是 `notImplemented` 桩，`swift build`/`swift run` 只会跑这个桩。
 - CI：日常契约为 `schemaVersion=2` 的 **7 个 job / 5 个固定任务**（`changes`、`ci-config`、`rust`、`windows`、`android`、`macos`、`ci-result`）：普通 push/PR 只编译/测试受影响平台，**不构建 Windows 安装器**；MSI/用户 EXE/便携 ZIP 只在手动发布工作流中构建。版本机器人及其工作流/配置/生成清单不存在，CI 不创建分支或 PR，日常及版本修改直接推 main。契约与验收状态见 [CI 架构](<docs/ci-architecture.md>)。
 - Windows 启动耗时测量脚本位于 `scripts/measure-startup.ps1`，方法学见 `scripts/README.md`；当前性能基线（启动/空闲/滚动帧口径）、测量方法与待办见 [Windows 外壳性能](<docs/windows-performance.md>)。
-- 架构设计：Core 的 **v3 目标架构**（生命周期 / 执行模型 / 文件结构 / 能力归属）见 `ClipBridge项目核心文档.md` §4；验证证据见 §4.11.6，执行体与存储的行为契约见 §4.11.7，性能基线见 §4.11.8。已知限制集中在 §4.11.7 F（不自动重建 Transport、`cargo-perf` 未接入等）。`ClipBridge项目文档.md` §4 是一页指针，不再承载内容（消除双事实源）。
+- 架构设计（当前代码实现态）：仓库现行代码处于 **v3 实现态**，其生命周期 / 执行模型 / 文件结构 / 能力归属与验证证据记录见 `ClipBridge项目核心文档.md` §4（§4.11.6–4.11.8）；`ClipBridge项目文档.md` §4 是一页指针，不再承载正文。
+- **v4 目标架构（已拍板定稿，尚未开始代码迁移）**：无历史包袱的下一代终态设计（`iroh 1.x` 传输底座、`BLAKE3 + bao-tree` 流式校验、`UniFFI` 控制面 + 零拷贝数据面 + 剥离 `logs.db`、E2EE OpLog + 多表示 `Item→Blobs` + `space_id`、Profile 物理隔离与一次性 v3 导入）见 [ClipBridge v4 目标架构设计](<docs/architecture-v4.md>) 与 [ADR-012](<docs/adr/012-architecture-v4-reset.md>)。

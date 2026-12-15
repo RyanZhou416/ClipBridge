@@ -4,6 +4,8 @@
 - 范围：Windows 外壳日志页（`LogsPage` / `LogsViewModel` / `LogDocumentHost`）。不改变 Rust `cb_logs_*` 契约、日志保留策略与 ADR-007/008/009 的读取/渲染/选区决策。
 - 关系：ADR-009 在“离开页面后释放宿主/浏览器进程”这一点上被本 ADR 取代；其余不变量继续有效。
 
+> **v4 架构注记（2026-12-15）**：Monaco 实时日志页体验、选区与常驻回收策略均被 v4 保留；但按 [ADR-012](012-architecture-v4-reset.md) 与 [architecture-v4.md](../architecture-v4.md) §6.3，v4 将 `logs.db` 与 `cb_logs_*` 查询面剥离出 `cb_core`，改由独立轻量日志层 `cb_log_store` / 宿主日志组件消费 Core 结构化日志流。本文以 v3 `cb_logs_*` 契约为前提的约束在 v4 切代后由该日志层承接。
+
 ## 1. 背景与实测
 
 每次进入日志页都要新建 `CoreWebView2Environment`、再加载 2.84 MB 离线 Monaco 文档。生产页实测（2026-11-30，R2R publish）：

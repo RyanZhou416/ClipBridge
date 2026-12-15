@@ -4,6 +4,8 @@
 - 日期：2026-11-05
 - 背景来源：依赖风险盘点（`cargo deny` + `cargo tree -d`）
 
+> **v4 架构注记（2026-12-15）**：本文"保留 OPAQUE"的结论继续成立，并由 [ADR-012](012-architecture-v4-reset.md) 与 [architecture-v4.md](../architecture-v4.md) 承接并升级：v4 在 `iroh 1.x` 的 RFC 7250 RPK 双向 TLS 1.3 之上，通过 EKM（TLS 导出密钥材料）与 OPAQUE `KeyConfirmation` 完成信道绑定；不再使用自签证书与 `PROTOCOL_VERSION += 1` 的协议版本闸门。本文中的依赖告警与 `Argon2id KSF` 实测属于 v3 历史记录。
+
 ## 1. 原始问题（仍然成立）
 
 `opaque-ke` 是整棵依赖树里**唯一**的"旧一代密码学栈"来源，一家造成四项负担：

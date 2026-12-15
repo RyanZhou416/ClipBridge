@@ -6,6 +6,8 @@
 - 实现参照：KDE Connect 的通知按钮、透明浮动 Activity 与窗口焦点回调，源码版本固定见 §8。
 - 本记录仅确定产品与实现边界，不代表功能已完成，不恢复已暂停的 Android 开发、CI、打包或发布工作。
 
+> **v4 架构注记（2026-12-15）**：本通知栏透明 Activity 设计被 v4 Mobile 宿主模式完整承接（见 [architecture-v4.md](../architecture-v4.md) §7.1）；v4 切代后底层调用迁至 UniFFI Kotlin 绑定（见 [ADR-012](012-architecture-v4-reset.md)），交互与权限边界保持不变。
+
 ## 1. 背景
 
 Android 10 起，普通后台应用不能仅凭常驻通知或前台服务读取系统剪贴板。读取资格与窗口焦点、默认输入法或系统特权有关；用户点击普通通知 Receiver，并不自动获得剪贴板读取权。

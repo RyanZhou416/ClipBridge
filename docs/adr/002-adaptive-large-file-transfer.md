@@ -1,9 +1,11 @@
 # ADR-002：大文件传输的自适应设计（体积 × 网络）
 
-- 状态：**待决策**（本文件只做方案与取舍，不含实现）
+- 状态：**已落地于 v3（阶段 A / B1 / B2 / C1）；v4 已升级替代**
 - 日期：2026-11-06
 - 前置数据：本文所有"实测"均来自本机（Ryzen 9 9950X3D / 32 逻辑核 / NVMe / 回环），
   release 构建，见 `hub_concurrency_probe`、`perf_probe` 与 ETW/微基准归因。
+
+> **v4 架构注记（2026-12-15）**：多流自适应与控制/数据分离思想被 v4 承接，但底座升级为 `iroh 1.x`（`noq`）+ `BLAKE3 + bao-tree`（16 KiB 验证组边收边验、全路径安全续传）；原 `quinn`、SHA-256、C1 与 `PROTOCOL_VERSION = 6` 相关实测仅作为 v3 历史实证记录。v4 的传输、校验与续传规则以 [ADR-012](012-architecture-v4-reset.md) 与 [architecture-v4.md](../architecture-v4.md) 为准。
 
 ## 1. 问题陈述
 

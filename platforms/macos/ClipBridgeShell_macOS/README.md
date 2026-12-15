@@ -1,6 +1,8 @@
 # ClipBridgeShell macOS
 
-This directory contains two Swift entry points with different status. Only the Xcode target loads the real Rust bridge.
+This directory contains two Swift entry points with different status (v3 codebase). Only the Xcode target loads the real Rust bridge.
+
+> **v4 Architecture Note**: Per [docs/architecture-v4.md](../../../docs/architecture-v4.md) and [ADR-012](../../../docs/adr/012-architecture-v4-reset.md), v4 replaces the hand-written `dlopen` C ABI bridge and SwiftPM stub with generated **UniFFI Swift async bindings** (control plane) plus a narrow zero-copy data plane. The instructions below describe the current v3 build path until v4 migration begins.
 
 ## Working path: Xcode target (dlopen bridge)
 

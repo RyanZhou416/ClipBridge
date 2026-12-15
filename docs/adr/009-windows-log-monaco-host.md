@@ -4,6 +4,8 @@
 - 日期：2026-11-18。
 - 范围：[ADR-008 的连续选区](<008-windows-log-document-selection.md>)在 Windows 的控件和承载方式。[ADR-007](<007-windows-live-log-view.md>)的日志存储、后台合批、ID 分页、排序及 5,000 条窗口不变。
 
+> **v4 架构注记（2026-12-15）**：Monaco 实时日志页体验、选区与常驻回收策略均被 v4 保留；但按 [ADR-012](012-architecture-v4-reset.md) 与 [architecture-v4.md](../architecture-v4.md) §6.3，v4 将 `logs.db` 与 `cb_logs_*` 查询面剥离出 `cb_core`，改由独立轻量日志层 `cb_log_store` / 宿主日志组件消费 Core 结构化日志流。本文的日志存储与 C# 读取前提在 v4 切代后由该日志层承接。
+
 ## 1. 决策
 
 使用 **WinUI WebView2 承载本地 Monaco 只读编辑器**作为原型，不移植 IntelliJ 编辑器或自行实现鼠标选区。原型固定使用已发布的 [Monaco 0.57.0](<https://www.npmjs.com/package/monaco-editor/v/0.57.0>)，许可和第三方声明一并核对。只取所需的 ESM 编辑器、纯文本功能及必须的 worker，不加载 HTML、JSON、TypeScript 等语言服务。Monaco 的 `readOnly`／`domReadOnly` 限制用户输入，后台通过 [文本模型 API](<https://microsoft.github.io/monaco-editor/typedoc/modules/editor_editor_api.html>)作有界增量。API 存在不等于黏贴、IME、无障碍或性能已验收。

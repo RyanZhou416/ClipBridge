@@ -4,6 +4,8 @@
 - 日期：2026-11-06
 - 关联：ADR-001（OPAQUE / Argon2id KSF）、安全审计 F3 / F9 / F13
 
+> **v4 架构注记（2026-12-15）**：高熵口令与 160-bit 生成器结论被 v4 承接，并作为 `AccountRootKey` 的密码学根源（见 [architecture-v4.md](../architecture-v4.md) §2.1）。原 §4 的开放项 F9（首连 MITM）与 F13（KEK 存 OS Keystore）已在 v4 通过 OPAQUE + EKM 信道绑定、`PendingTrust` 状态机与 OS 原生密钥库闭合（见 [ADR-012](012-architecture-v4-reset.md) 与 [architecture-v4.md](../architecture-v4.md) §2.2–§2.3）。
+
 ## 1. 背景与问题
 
 审计 F3 指出：OPAQUE 的 `ServerSetup` 由共享账号密码确定性派生。攻击者只要观察到

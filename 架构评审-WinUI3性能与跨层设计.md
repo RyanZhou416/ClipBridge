@@ -1,5 +1,13 @@
 # ClipBridge 架构评审
 
+> **历史状态（v3 时代评审快照）**
+>
+> 本文是 **v3 代码基线**（手写 C ABI + Core 内 `logs.db` + 单 SHA-256 缓存）上的历史架构评审与证据记录，**正文不再随 v4 更新**。其中 FFI 统计口径为当时的三平台导出数 **33 / 12**（Windows / macOS 33、Android 12），随后已收敛为三平台一致的 **34 函数**（Windows / macOS / Android 均 34，共用同一 `cb_core_ffi` 导出面；本文 §3.1、§4 关于“三份复制/未合并”的描述属于更早时点，当前仓库事实见 [STATUS.md](STATUS.md)）。
+>
+> 本文 §1、§3、§4 暴露的架构级问题——TLS 盲信与 TOFU 固化 `"unknown"`、OPAQUE `session_key` 未做信道绑定、FFI 漂移与手写 C ABI、策略双轨（Core 与 Shell 各自持有业务策略）、`logs.db` 归属 Core、单 SHA-256 缓存与整文件校验——已由 [docs/architecture-v4.md](docs/architecture-v4.md) 与 [ADR-012](docs/adr/012-architecture-v4-reset.md) 在架构层面统一重构解决（`iroh 1.x` 双向 TLS 1.3 + OPAQUE 信道绑定、`UniFFI` 控制面 + 零拷贝数据面、Core 唯一策略源 + UDF、日志流剥离至独立轻量日志层、`BLAKE3 + bao-tree` 多表示模型）。
+>
+> 因此，**旧 §3.1 的 `cbindgen` 三合一合并路线与 §6 的 v3 修复路线不再作为 v4 实施计划**；v4 的分阶段实施以 [docs/architecture-v4.md](docs/architecture-v4.md) §9 为准。下文**正文、代码证据与行号引用均原样保留，仅作历史证据**，不得据其判定当前实现。
+
 **评审方式**：通读 `cb_core`(17 模块) / 三个 `core-ffi` / WinUI3 外壳(145 文件) / Android / macOS / CI，未做运行时采样（但每条结论都能被一次 trace 验证，见 §7）。
 **所有关键结论我都回到代码里核实过**，带 `文件:行`；标注"待实测"的是建议先测量再动手的部分。
 

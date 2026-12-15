@@ -13,9 +13,10 @@ Primary components:
 - `platforms/macos/ClipBridgeShell_macOS`: macOS SwiftUI/Xcode shell; the Xcode target contains the `dlopen` bridge, while the SwiftPM package is a stub.
 
 Current status from `STATUS.md`:
-- One Rust core (`cb_core`) plus one shared C ABI implementation (`crates/cb_core_ffi`); the Windows, Android, and macOS `core-ffi` crates re-export the same 34-function surface.
-- The Windows shell is complete and its MSTest suite runs in CI.
-- The Android APK needs a cross-compiled `libcore_ffi_android.so`; the macOS Xcode target uses the `dlopen` bridge while the SwiftPM package remains a stub.
+- Current codebase (v3): one Rust core (`cb_core`) plus one shared C ABI implementation (`crates/cb_core_ffi`); the Windows, Android, and macOS `core-ffi` crates re-export the same 34-function surface.
+- Target architecture (v4, finalized in [docs/architecture-v4.md](<docs/architecture-v4.md>) and [ADR-012](<docs/adr/012-architecture-v4-reset.md>), code migration not yet started): `iroh 1.x` transport (`mDNS` + QNT NAT traversal + self-hosted Relay), `BLAKE3 + bao-tree` verified streaming, `UniFFI` (with pinned `uniffi-bindgen-cs`) control plane + zero-copy data plane, `logs.db` decoupled from Core, and Profile-isolated storage with E2EE OpLog.
+- The Windows shell is complete (v3) and its MSTest suite runs in CI.
+- The Android APK needs a cross-compiled `libcore_ffi_android.so`; the macOS Xcode target uses the `dlopen` bridge while the SwiftPM package remains a stub (to be replaced by UniFFI Swift bindings in v4).
 
 ## Repository Layout
 - `Cargo.toml`: Rust workspace root.
@@ -89,7 +90,7 @@ There are several large Chinese project documents in the repository root. Do not
 
 ## Agent Guidelines
 - Prefer focused, minimal diffs.
-- Check for related headers or shell consumers when changing FFI signatures.
+- While on the v3 codebase, check related headers (`platforms/*/include/clipbridge_core.h`) and shell consumers when changing FFI signatures; for v4 architecture work, follow [docs/architecture-v4.md](<docs/architecture-v4.md>) (`UniFFI` generated bindings + narrow zero-copy data plane, and CI-enforced binding diff checks).
 - Do not assume the Windows shell and Android shell expose identical capabilities.
 - Use CI workflow commands as the default source of truth for verification.
 - If a change affects public interfaces, mention follow-up work needed in the platform shells.

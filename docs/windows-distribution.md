@@ -166,7 +166,7 @@
 
 - **不做**单文件自解压（启动慢、每次解压）。
 - **不把 MSIX 当默认**：没有签名证书前，自签名 MSIX 的用户体验比"未签名 MSI"更差（要手动导入证书）。
-- **保持数据目录 `%LOCALAPPDATA%\ClipBridge` 不变**，直到决定上 MSIX 时再做一次性迁移。
+- **保持数据根目录 `%LOCALAPPDATA%\ClipBridge` 不变**，直到决定上 MSIX 时再做一次性迁移；v4 架构将在该根目录下启用按账号隔离的 `profiles/<profile_id>/` 目录结构与一次性 `cb_migrate_v3` 只读导入（见 [architecture-v4.md](<architecture-v4.md>) §5.1 / §8.2）。
 
 ---
 
