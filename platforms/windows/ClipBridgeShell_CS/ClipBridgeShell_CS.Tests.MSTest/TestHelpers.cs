@@ -1,0 +1,155 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using ClipBridgeShell_CS.Core.Models;
+using ClipBridgeShell_CS.Core.Services;
+
+namespace ClipBridgeShell_CS.Tests.MSTest;
+
+internal static class TestData
+{
+    public const string AccountPassword = "correct-horse-battery-staple";
+
+    public const string RecoveryKey = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+    public const string DeviceName = "mstest-device";
+
+    public const string AccountUid = "mstest-account";
+}
+
+internal sealed class TempDirectory : IDisposable
+{
+    public TempDirectory()
+    {
+        Root = Path.Combine(
+            Path.GetTempPath(),
+            "ClipBridgeTests",
+            Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Root);
+    }
+
+    public string Root
+    {
+        get;
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            if (Directory.Exists(Root))
+            {
+                Directory.Delete(Root, recursive: true);
+            }
+        }
+        catch (IOException)
+        {
+            // Best-effort cleanup; a failed delete must not fail the test result.
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // Best-effort cleanup; a failed delete must not fail the test result.
+        }
+    }
+}
+
+internal sealed class InMemoryHostKeyStore : IHostKeyStore
+{
+    private readonly ConcurrentDictionary<string, byte[]> _keys = new(StringComparer.Ordinal);
+
+    public byte[]? LoadDeviceKey(string profileId) =>
+        _keys.TryGetValue(profileId, out var key) ? key.ToArray() : null;
+
+    public void StoreDeviceKey(string profileId, byte[] key) =>
+        _keys[profileId] = key.ToArray();
+
+    public void DeleteDeviceKey(string profileId) => _keys.TryRemove(profileId, out _);
+}
+
+internal sealed class CoreCallbackRecorder
+{
+    private int _events;
+    private int _logs;
+    private int _runningPhases;
+    private int _coreLogs;
+
+    public int EventCount => Volatile.Read(ref _events);
+
+    public int LogCount => Volatile.Read(ref _logs);
+
+    public int RunningPhaseCount => Volatile.Read(ref _runningPhases);
+
+    public int CoreLogCount => Volatile.Read(ref _coreLogs);
+
+    public void OnEvent(CoreEventEnvelope envelope)
+    {
+        Interlocked.Increment(ref _events);
+        if (envelope.Event is CoreEvent.PhaseChanged { Phase: CorePhase.Running })
+        {
+            Interlocked.Increment(ref _runningPhases);
+        }
+    }
+
+    public void OnLogBatch(LogRecord[] records)
+    {
+        foreach (var record in records)
+        {
+            Interlocked.Increment(ref _logs);
+            if (record.Source == LogSource.Core)
+            {
+                Interlocked.Increment(ref _coreLogs);
+            }
+        }
+    }
+}
+
+internal static class ProbeHost
+{
+    public static CoreLifecycleHost Create(
+        TempDirectory temp,
+        IHostKeyStore keyStore,
+        CoreCallbackRecorder? recorder = null)
+    {
+        var dataRoot = Path.Combine(temp.Root, "data");
+        var logDir = Path.Combine(temp.Root, "app_data", "logs");
+        Action<CoreEventEnvelope>? onEvent = null;
+        Action<LogRecord[]>? onLogBatch = null;
+        if (recorder is not null)
+        {
+            onEvent = recorder.OnEvent;
+            onLogBatch = recorder.OnLogBatch;
+        }
+
+        return new CoreLifecycleHost(dataRoot, logDir, keyStore, onEvent, onLogBatch, () => true);
+    }
+
+    public static string NewProfileId() => "probe-" + Guid.NewGuid().ToString("N")[..16];
+
+    public static CoreProfileOpenRequest CreateProfile(string profileId) => new(
+        profileId,
+        TestData.DeviceName,
+        TestData.AccountUid,
+        new CoreAuthMode.CreateProfile(TestData.AccountPassword, TestData.RecoveryKey));
+
+    public static CoreProfileOpenRequest Unlock(string profileId, string? password = null) => new(
+        profileId,
+        TestData.DeviceName,
+        TestData.AccountUid,
+        new CoreAuthMode.Unlock(password ?? TestData.AccountPassword));
+}
+
+internal static class TestWait
+{
+    public static void Until(Func<bool> condition, string description, int timeoutMs = 10_000)
+    {
+        var stopwatch = Stopwatch.StartNew();
+        while (!condition())
+        {
+            if (stopwatch.ElapsedMilliseconds >= timeoutMs)
+            {
+                Assert.Fail($"Timed out after {timeoutMs} ms waiting for {description}.");
+            }
+
+            Thread.Sleep(10);
+        }
+    }
+}

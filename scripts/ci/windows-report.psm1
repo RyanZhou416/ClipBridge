@@ -5,7 +5,8 @@
     These functions are intentionally pure (input text/directory -> structured evidence) so the
     failure contract can be tested offline without a Windows toolchain:
       - MSTest TRX: report present, discovered > 0, executed > 0, mandatory suites executed.
-      - NuGet JSON: real package graph (direct + transitive) and High/Critical/unknown severity blocks.
+      - NuGet JSON: real package graph (direct + transitive), verified zero-dependency projects and
+        High/Critical/unknown severity blocks.
 #>
 
 Set-StrictMode -Version Latest
@@ -22,6 +23,10 @@ function Get-NuGetScanSummary {
     <#
       Parse a `dotnet package list --include-transitive --format json --output-version 1` document.
       Throws when the restore graph is absent/empty so an unscanned project can never look clean.
+      A project with zero resolved packages is accepted only when its .csproj is readable, parses
+      safely (no DTD/entities) and declares no <PackageReference> elements. A project that declares
+      PackageReference entries but still resolves zero packages is rejected; an unreadable project
+      file is also rejected, so a broken scan can never look clean.
     #>
     param(
         [Parameter(Mandatory = $true)]$Json,
@@ -57,8 +62,18 @@ function Get-NuGetScanSummary {
         }
     }
 
-    if ($frameworkCount -eq 0 -or ($topLevelCount + $transitiveCount) -eq 0) {
-        throw "NuGet scan for '$Project' resolved no packages; refusing to treat an empty scan as clean."
+    if ($frameworkCount -eq 0) {
+        throw "NuGet scan for '$Project' resolved no packages and reported no target frameworks; refusing to treat an incomplete scan as clean."
+    }
+
+    if (($topLevelCount + $transitiveCount) -eq 0) {
+        $declaresPackageReferences = $true
+        if (-not [string]::IsNullOrWhiteSpace($Project)) {
+            $declaresPackageReferences = Test-ProjectDeclaresPackageReference -ProjectPath $Project
+        }
+        if ($declaresPackageReferences) {
+            throw "NuGet scan for '$Project' resolved no packages although the project declares PackageReference entries; refusing to treat an empty scan as clean."
+        }
     }
 
     return [pscustomobject]@{
@@ -68,6 +83,45 @@ function Get-NuGetScanSummary {
         packages               = @($packages)
         transitivePackages     = @($transitivePackages)
     }
+}
+
+function Test-ProjectDeclaresPackageReference {
+    <#
+      Return $true when a readable .csproj declares at least one <PackageReference>.
+      Throws when the project file cannot be inspected (missing/non-.csproj/invalid XML),
+      so callers fail closed instead of treating an unverified zero-package scan as clean.
+      XML is parsed with DTD processing prohibited and no external resolver.
+    #>
+    param([Parameter(Mandatory = $true)][string]$ProjectPath)
+
+    if ([System.IO.Path]::GetExtension($ProjectPath) -ine '.csproj') {
+        throw "NuGet zero-package scan for '$ProjectPath' cannot be verified: the project path is not a .csproj file."
+    }
+    if (-not (Test-Path -LiteralPath $ProjectPath -PathType Leaf)) {
+        throw "NuGet zero-package scan for '$ProjectPath' cannot be verified: the project file is not readable."
+    }
+
+    $settings = [System.Xml.XmlReaderSettings]::new()
+    $settings.DtdProcessing = [System.Xml.DtdProcessing]::Prohibit
+    $settings.XmlResolver = $null
+    $stream = $null
+    $reader = $null
+    $document = [System.Xml.XmlDocument]::new()
+    try {
+        $stream = [System.IO.File]::OpenRead($ProjectPath)
+        $reader = [System.Xml.XmlReader]::Create($stream, $settings)
+        $document.Load($reader)
+    }
+    catch {
+        throw "NuGet zero-package scan for '$ProjectPath' cannot be verified: $($_.Exception.Message)"
+    }
+    finally {
+        if ($null -ne $reader) { $reader.Dispose() }
+        if ($null -ne $stream) { $stream.Dispose() }
+    }
+
+    $nodes = $document.SelectNodes("//*[local-name()='PackageReference']")
+    return ($null -ne $nodes -and $nodes.Count -gt 0)
 }
 
 function Get-NuGetVulnerabilitySummary {

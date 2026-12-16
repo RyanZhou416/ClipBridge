@@ -19,7 +19,7 @@
 
     构建流程（所有选中的格式共享一次 publish/stage）：
       1. 版本来自 scripts/version.ps1（Version.props 不变）
-      2. cargo 构建 core-ffi（显式 --locked；可用 -SkipRust 跳过，但跳过不证明 DLL 来自本次源码）
+      2. cargo 构建 cb_core_ffi（显式 --locked；可用 -SkipRust 跳过，但跳过不证明 DLL 来自本次源码）
       3. dotnet publish 到独立 stage（每次运行一次；显式禁用 MSIX 自动出包目标）
       4. 如启用证书签名：先签项目自有 EXE/DLL 载荷，再 heat（需要 MSI 时一次）
       5. 按选择构建 machine MSI / 内部 user MSI；签名后再构建 Burn bundle
@@ -63,7 +63,7 @@
     仅选择 portable-zip 时不需要 WiX；此时该参数被忽略。
 
 .PARAMETER SkipRust
-    跳过 cargo 构建（要求 target 里的 core_ffi_windows.dll 已存在）。复用 DLL 不能作为
+    跳过 cargo 构建（要求 target 里的 cb_core_ffi.dll 已存在）。复用 DLL 不能作为
     本次源码已验证的证据；正式发布不应使用。
 
 .PARAMETER KeepStage
@@ -84,7 +84,7 @@
     不会下载或安装。
 
 .PARAMETER ExpectedCoreDllSha256
-    可选的 64 位十六进制 SHA256。提供时在 publish 前校验 target 里实际 core_ffi_windows.dll
+    可选的 64 位十六进制 SHA256。提供时在 publish 前校验 target 里实际 cb_core_ffi.dll
     的 hash；不匹配立即失败。与 -SkipRust 一起使用时，只有匹配才会在 package-summary 的
     nativeEvidence.sourceReusedVerified 标为 true，供 release 证明打包使用了刚验证过的同一 DLL。
     不提供时保持普通 CI 的显式 cargo 构建行为；非法格式在构建前失败。
@@ -236,7 +236,7 @@ function Invoke-AppPublish {
         Remove-ItemSafely -Path $file.FullName -AllowedRoot $StageDir
     }
 
-    foreach ($required in @('ClipBridgeShell_CS.exe', 'core_ffi_windows.dll')) {
+    foreach ($required in @('ClipBridgeShell_CS.exe', 'cb_core_ffi.dll')) {
         if (-not (Test-Path -LiteralPath (Join-Path $StageDir $required) -PathType Leaf)) {
             throw [System.IO.FileNotFoundException]::new("publish 后 stage 缺少必需载荷：$required（$StageDir）")
         }
@@ -490,10 +490,10 @@ try {
 
     # ---------- Rust ----------
     if (-not $SkipRust) {
-        Write-Step 'cargo build core-ffi-windows（--locked）'
+        Write-Step 'cargo build cb_core_ffi（--locked）'
         Push-Location $repoRoot
         try {
-            & cargo build -p core-ffi-windows --release --locked --target x86_64-pc-windows-msvc
+            & cargo build -p cb_core_ffi --release --locked --target x86_64-pc-windows-msvc
             if ($LASTEXITCODE -ne 0) {
                 throw [System.InvalidOperationException]::new("cargo 构建失败（exit $LASTEXITCODE）")
             }
@@ -503,7 +503,7 @@ try {
     else {
         Write-Warning '已跳过 cargo build：复用已有 DLL，不能作为“本次源码已验证”的证据。'
     }
-    $rustDll = Join-Path $repoRoot 'target\x86_64-pc-windows-msvc\release\core_ffi_windows.dll'
+    $rustDll = Join-Path $repoRoot 'target\x86_64-pc-windows-msvc\release\cb_core_ffi.dll'
     if (-not (Test-Path -LiteralPath $rustDll -PathType Leaf)) {
         throw [System.IO.FileNotFoundException]::new("缺少 $rustDll")
     }
@@ -517,7 +517,7 @@ try {
     # ---------- publish / stage（一次） ----------
     Write-Step 'dotnet publish → 独立 stage（一次）'
     Invoke-AppPublish -StageDir $stageDir
-    $stageDllPath = Join-Path $stageDir 'core_ffi_windows.dll'
+    $stageDllPath = Join-Path $stageDir 'cb_core_ffi.dll'
     $stageDllSha256 = Get-FileSha256 -Path $stageDllPath
     if ($stageDllSha256 -ine $inputDllSha256) {
         throw [System.InvalidOperationException]::new(

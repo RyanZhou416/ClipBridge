@@ -93,10 +93,12 @@ $script:CiRules = @(
     @{ Name = 'report-contract-fixture'; Pattern = '^scripts/ci/(?:test-rust-report|test-windows-report)\.ps1$'; Tasks = @(); Reason = 'report contract fixture only'; Context = 'report contract fixture is executed by the always-on ci-config job; no platform rebuild is required' }
     @{ Name = 'rust-ci-entry'; Pattern = '^scripts/ci/(?:rust\.ps1|rust-report\.psm1)$'; Tasks = @('rust'); Reason = 'Rust CI entry/report producer is validated by the rust job' }
     @{ Name = 'windows-ci-entry'; Pattern = '^scripts/ci/(?:windows\.ps1|windows-report\.psm1)$'; Tasks = @('windows'); Reason = 'Windows CI entry/report producer is validated by the windows job' }
+    @{ Name = 'windows-bindings-script'; Pattern = '^scripts/generate-bindings\.ps1$'; Tasks = @('windows'); Reason = 'UniFFI C# binding generator/zero-diff gate is executed by the windows job' }
     @{ Name = 'android-ci-entry'; Pattern = '^scripts/ci/android\.sh$'; Tasks = @('android'); Reason = 'Android CI entry is executed by the android job' }
     @{ Name = 'android-production-python'; Pattern = '^scripts/ci/android/(?:verify_apk|osv_policy)\.py$'; Tasks = @('android'); Reason = 'Android APK/policy verifier is executed by the android job' }
     @{ Name = 'macos-ci-entry'; Pattern = '^scripts/ci/macos\.sh$'; Tasks = @('macos'); Reason = 'macOS CI entry is executed by the macos job' }
     @{ Name = 'macos-production-script'; Pattern = '^scripts/ci/macos/(?:probe_ffi\.c|validate_xcodebuild_list\.py|verify_embedded_dylib\.sh)$'; Tasks = @('macos'); Reason = 'macOS build/probe helper is executed by the macos job' }
+    @{ Name = 'arch-gates-script'; Pattern = '^scripts/ci/arch-gates\.ps1$'; Tasks = @(); Reason = 'architecture gates are executed by the always-on ci-config job'; Context = 'architecture gate is executed by the always-on ci-config job; no platform rebuild is required' }
     # ---- 纯打包/发布输入：日常 CI 不构建安装器，真实构建只在手动发布入口 ----
     @{ Name = 'packaging-ci-script'; Pattern = '^scripts/ci/(?:ClipBridge\.Packaging\.psm1|setup-wix\.ps1|sign-windows\.ps1|test-packaging\.ps1|test-release-[^/]+\.ps1)$'; Tasks = @(); Reason = 'packaging/release-only input'; Context = 'packaging/release-only change; real package builds run only through the explicit release workflow' }
     @{ Name = 'packaging-release-script'; Pattern = '^scripts/release/'; Tasks = @(); Reason = 'release orchestration only'; Context = 'release-orchestration change; real package builds run only through the explicit release workflow' }
@@ -104,24 +106,19 @@ $script:CiRules = @(
     @{ Name = 'packaging-wix-project'; Pattern = '^platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS\.(?:Installer|Bundle)/'; Tasks = @(); Reason = 'WiX installer/bundle project only'; Context = 'WiX installer/bundle project change; real package builds run only through the explicit release workflow' }
     @{ Name = 'scripts-readme'; Pattern = '^scripts/README\.md$'; Tasks = @(); Reason = 'documentation only'; Context = 'documentation-only change; no build is required' }
     # ---- 共享 Rust / ABI：所有平台消费者 ----
-    @{ Name = 'shared-c-abi'; Pattern = '^crates/cb_core_ffi/'; Tasks = @('rust', 'windows', 'android', 'macos'); Reason = 'shared C ABI implementation is consumed by every platform' }
-    @{ Name = 'shared-rust-core'; Pattern = '^cb_core/'; Tasks = @('rust', 'windows', 'android', 'macos'); Reason = 'shared Rust core (cb_core) is a build input of every platform' }
+    @{ Name = 'shared-c-abi'; Pattern = '^crates/cb_core_ffi/'; Tasks = @('rust', 'windows', 'android', 'macos'); Reason = 'shared native delivery library (UniFFI namespaces + cb_data_* data plane) is consumed by every platform' }
+    @{ Name = 'shared-rust-core'; Pattern = '^crates/cb_core/'; Tasks = @('rust', 'windows', 'android', 'macos'); Reason = 'shared Rust core (crates/cb_core) is a build input of every platform' }
+    @{ Name = 'shared-rust-log-store'; Pattern = '^crates/cb_log_store/'; Tasks = @('rust', 'windows', 'android', 'macos'); Reason = 'shared log store (crates/cb_log_store) is linked into the single native delivery library and built by every platform' }
     @{ Name = 'shared-rust-crates'; Pattern = '^crates/'; Tasks = @('rust', 'windows', 'android', 'macos'); Reason = 'shared Rust crates are a build input of every platform' }
     @{ Name = 'root-rust-manifest'; Pattern = '^(?:Cargo\.toml|Cargo\.lock)$'; Tasks = @('rust', 'windows', 'android', 'macos'); Reason = 'root Rust manifest/lockfile changes dependency resolution for every platform build' }
     @{ Name = 'cargo-config'; Pattern = '^\.cargo/'; Tasks = @('rust', 'windows', 'android', 'macos'); Reason = 'cargo configuration affects every Rust build' }
     @{ Name = 'rust-toolchain'; Pattern = '^rust-toolchain(?:\.toml)?$'; Tasks = @('rust', 'windows', 'android', 'macos'); Reason = 'Rust toolchain pin changes every Rust build' }
     @{ Name = 'rust-policy'; Pattern = '^(?:rustfmt\.toml|deny\.toml)$'; Tasks = @('rust'); Reason = 'Rust formatting/dependency policy is enforced by the rust job' }
-    @{ Name = 'ffi-surface-gate'; Pattern = '^scripts/verify-ffi-surface\.ps1$'; Tasks = @('rust'); Reason = 'shared FFI surface gate is executed by the rust job' }
+    @{ Name = 'ffi-surface-gate'; Pattern = '^scripts/verify-ffi-surface\.ps1$'; Tasks = @('rust', 'windows'); Reason = 'shared FFI surface gate is executed by the rust job and by the windows binary export check' }
     # ---- 工具链 / 编辑器配置 ----
     @{ Name = 'dotnet-toolchain'; Pattern = '^global\.json$'; Tasks = @('windows'); Reason = '.NET SDK pin is consumed by the Windows build' }
     @{ Name = 'editorconfig'; Pattern = '^\.editorconfig$'; Tasks = @('windows'); Reason = '.editorconfig drives the dotnet format gate' }
-    # ---- 单平台 FFI 实现 / 头文件：rust + 对应消费者，不自动扩大 ----
-    @{ Name = 'windows-core-ffi'; Pattern = '^platforms/windows/core-ffi/'; Tasks = @('rust', 'windows'); Reason = 'Windows FFI implementation is consumed by the rust and windows jobs' }
-    @{ Name = 'android-core-ffi'; Pattern = '^platforms/android/core-ffi/'; Tasks = @('rust', 'android'); Reason = 'Android FFI implementation is consumed by the rust and android jobs' }
-    @{ Name = 'macos-core-ffi'; Pattern = '^platforms/macos/core-ffi/'; Tasks = @('rust', 'macos'); Reason = 'macOS FFI implementation is consumed by the rust and macos jobs' }
-    @{ Name = 'windows-abi-header'; Pattern = '^platforms/windows/include/'; Tasks = @('rust', 'windows'); Reason = 'Windows C ABI header is checked by the shared rust gate and the windows consumer' }
-    @{ Name = 'android-abi-header'; Pattern = '^platforms/android/include/'; Tasks = @('rust', 'android'); Reason = 'Android C ABI header is checked by the shared rust gate and the android consumer' }
-    @{ Name = 'macos-abi-header'; Pattern = '^platforms/macos/include/'; Tasks = @('rust', 'macos'); Reason = 'macOS C ABI header is checked by the shared rust gate and the macos consumer' }
+    # ---- 平台目录内嵌套 Cargo 清单：rust + 对应消费者，不自动扩大 ----
     @{ Name = 'windows-manifest'; Pattern = '^platforms/windows/.*(?:Cargo\.toml|Cargo\.lock)$'; Tasks = @('rust', 'windows'); Reason = 'nested Windows Rust manifest changes the rust and windows builds' }
     @{ Name = 'android-manifest'; Pattern = '^platforms/android/.*(?:Cargo\.toml|Cargo\.lock)$'; Tasks = @('rust', 'android'); Reason = 'nested Android Rust manifest changes the rust and android builds' }
     @{ Name = 'macos-manifest'; Pattern = '^platforms/macos/.*(?:Cargo\.toml|Cargo\.lock)$'; Tasks = @('rust', 'macos'); Reason = 'nested macOS Rust manifest changes the rust and macos builds' }

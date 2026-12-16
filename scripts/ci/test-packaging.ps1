@@ -27,6 +27,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
 $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $modulePath = Join-Path $PSScriptRoot 'ClipBridge.Packaging.psm1'
 $mainScript = Join-Path $repoRoot 'scripts/build-windows-installers.ps1'
@@ -155,7 +156,7 @@ function New-MsiProbeFixture {
     $parent = if ($PSBoundParameters.ContainsKey('InstallParent')) { $InstallParent }
     else { if ($Kind -eq 'machine-msi') { 'ProgramFiles64Folder' } else { 'ProgramsFolder' } }
     $files = if ($PSBoundParameters.ContainsKey('FileNames')) { [string[]]$FileNames }
-    else { [string[]]@('short|ClipBridgeShell_CS.exe', 'core_ffi_windows.dll') }
+    else { [string[]]@('short|ClipBridgeShell_CS.exe', 'cb_core_ffi.dll') }
 
     if ($PSBoundParameters.ContainsKey('Sequences')) {
         $sequenceRows = [System.Collections.Generic.List[object]]::new()
@@ -291,7 +292,7 @@ function New-ZipFixture {
     $top = $sourceRoot
     if (-not $NoMarker) { New-TestFile -Path (Join-Path $top 'ClipBridge.portable') -Content '' | Out-Null }
     New-TestFile -Path (Join-Path $top 'version.txt') -Content 'ClipBridge fixture' | Out-Null
-    if (-not $MissingCore) { New-TestFile -Path (Join-Path $top 'core_ffi_windows.dll') -Content 'fixture-rust-dll' | Out-Null }
+    if (-not $MissingCore) { New-TestFile -Path (Join-Path $top 'cb_core_ffi.dll') -Content 'fixture-rust-dll' | Out-Null }
     New-TestFile -Path (Join-Path $top 'ClipBridgeShell_CS.exe') -Content 'fixture-app-exe' | Out-Null
     if ($WithPdb) { New-TestFile -Path (Join-Path $top 'bad.pdb') -Content 'pdb' | Out-Null }
 
@@ -306,8 +307,8 @@ function New-ZipFixture {
     $hashes = @{}
     $exe = Join-Path $top 'ClipBridgeShell_CS.exe'
     if (Test-Path -LiteralPath $exe) { $hashes["$TopDirectory/ClipBridgeShell_CS.exe"] = Get-FileSha256 -Path $exe }
-    $core = Join-Path $top 'core_ffi_windows.dll'
-    if (Test-Path -LiteralPath $core) { $hashes["$TopDirectory/core_ffi_windows.dll"] = Get-FileSha256 -Path $core }
+    $core = Join-Path $top 'cb_core_ffi.dll'
+    if (Test-Path -LiteralPath $core) { $hashes["$TopDirectory/cb_core_ffi.dll"] = Get-FileSha256 -Path $core }
     return [pscustomobject]@{ Probe = $probe; Hashes = $hashes; Top = $TopDirectory }
 }
 
@@ -500,17 +501,17 @@ Test-Case 'owned payload list excludes third-party DLLs and requires exe/core' {
     New-TestFile -Path (Join-Path $stage 'ClipBridgeShell_CS.exe') -Content 'exe' | Out-Null
     New-TestFile -Path (Join-Path $stage 'ClipBridgeShell_CS.dll') -Content 'app' | Out-Null
     New-TestFile -Path (Join-Path $stage 'ClipBridgeShell_CS.Core.dll') -Content 'core' | Out-Null
-    New-TestFile -Path (Join-Path $stage 'core_ffi_windows.dll') -Content 'rust' | Out-Null
+    New-TestFile -Path (Join-Path $stage 'cb_core_ffi.dll') -Content 'rust' | Out-Null
     New-TestFile -Path (Join-Path $stage 'e_sqlite3.dll') -Content 'third-party' | Out-Null
 
     $owned = @(Get-ProjectOwnedPayloadFiles -StageDir $stage | ForEach-Object { [System.IO.Path]::GetFileName($_) })
-    Assert-SequenceEqual @('ClipBridgeShell_CS.exe', 'ClipBridgeShell_CS.dll', 'ClipBridgeShell_CS.Core.dll', 'core_ffi_windows.dll') $owned
+    Assert-SequenceEqual @('ClipBridgeShell_CS.exe', 'ClipBridgeShell_CS.dll', 'ClipBridgeShell_CS.Core.dll', 'cb_core_ffi.dll') $owned
     Assert-True (-not ($owned -contains 'e_sqlite3.dll')) 'third-party DLL must not be signed as project-owned'
 
     Remove-Item -LiteralPath (Join-Path $stage 'ClipBridgeShell_CS.exe') -Force
     Assert-Throws { Get-ProjectOwnedPayloadFiles -StageDir $stage } ([System.IO.FileNotFoundException])
     New-TestFile -Path (Join-Path $stage 'ClipBridgeShell_CS.exe') -Content 'exe' | Out-Null
-    Remove-Item -LiteralPath (Join-Path $stage 'core_ffi_windows.dll') -Force
+    Remove-Item -LiteralPath (Join-Path $stage 'cb_core_ffi.dll') -Force
     Assert-Throws { Get-ProjectOwnedPayloadFiles -StageDir $stage } ([System.IO.FileNotFoundException])
 }
 
@@ -560,7 +561,7 @@ Test-Case 'MSI scope/bit3/pdb/core_ffi fixture assertions are fatal' {
     Assert-True (-not (Test-MsiArtifact -Probe $probe -Kind machine-msi -ExpectedVersion '0.1.0').Ok)
     $probe = New-MsiProbeFixture -Kind machine-msi -InstallParent 'ProgramsFolder'
     Assert-True (-not (Test-MsiArtifact -Probe $probe -Kind machine-msi -ExpectedVersion '0.1.0').Ok)
-    $probe = New-MsiProbeFixture -Kind machine-msi -FileNames @('x.pdb', 'core_ffi_windows.dll')
+    $probe = New-MsiProbeFixture -Kind machine-msi -FileNames @('x.pdb', 'cb_core_ffi.dll')
     Assert-True (-not (Test-MsiArtifact -Probe $probe -Kind machine-msi -ExpectedVersion '0.1.0').Ok)
     $probe = New-MsiProbeFixture -Kind machine-msi -FileNames @('short|ClipBridgeShell_CS.exe')
     Assert-True (-not (Test-MsiArtifact -Probe $probe -Kind machine-msi -ExpectedVersion '0.1.0').Ok)
@@ -758,7 +759,7 @@ Test-Case 'package-summary marks internal user MSI and hashes final artifacts' {
     $json = Get-Content -Raw -LiteralPath (Join-Path $fixture.OutDir 'package-summary.json') | ConvertFrom-Json
     Assert-Equal 1 $json.schemaVersion
     Assert-Equal 4 @($json.artifacts).Count
-    Assert-True (-not (@($json.artifacts | Where-Object { $_['name'] -eq 'package-summary.json' }).Count)) 'summary must not hash itself'
+    Assert-True (-not (@($json.artifacts | Where-Object { $_.name -eq 'package-summary.json' }).Count)) 'summary must not hash itself'
 }
 
 Test-Case 'package-summary missing required artifact/internal user MSI is fatal' {
@@ -949,7 +950,7 @@ if (-not $SkipBuildScriptExitCode) {
         )
         Assert-Equal 2 $badExpected.ExitCode
 
-        $dllPath = Join-Path $repoRoot 'target/x86_64-pc-windows-msvc/release/core_ffi_windows.dll'
+        $dllPath = Join-Path $repoRoot 'target/x86_64-pc-windows-msvc/release/cb_core_ffi.dll'
         if ($IsWindows -and (Test-Path -LiteralPath $dllPath -PathType Leaf)) {
             $mismatch = Invoke-External -FilePath $pwsh -Arguments @(
                 '-NoProfile', '-NonInteractive', '-File', $mainScript, '-Formats', 'portable-zip', '-OutDir', $out,

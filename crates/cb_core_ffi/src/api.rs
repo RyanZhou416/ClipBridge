@@ -1,0 +1,117 @@
+//! `cb_core` UniFFI namespace 的控制面门面：`CoreClient` 与顶层 Profile 工具。
+//!
+//! 门面只做类型/生命周期编排，不承载业务判定：所有逻辑都在 `cb_core::api`。
+//! `CoreClient` 的方法表在 M0 只包含生命周期与健康（`new`/`health_snapshot`/
+//! `shutdown`）；大载荷走 `crate::data_plane` 的 `cb_data_*` 五个 C 原语。
+
+use std::sync::Arc;
+
+use cb_core::api::Core;
+
+use crate::callback_gate::{
+	CallbackGate, CoreEventSink, KeyStoreDirectAdapter, KeyStoreProvider, LogSinkCallback,
+};
+use crate::data_plane;
+use crate::error::CoreError;
+use crate::types::{CoreConfig, HealthSnapshot, ProfileSummary, ShutdownReport};
+
+/// 读取 `<data_root>/profiles.json` 中的 Profile 元数据列表。
+///
+/// 可在 `CoreClient::new` 之前调用。
+#[uniffi::export]
+pub fn list_profiles(data_root: String) -> Result<Vec<ProfileSummary>, CoreError> {
+	let profiles = cb_core::api::list_profiles(&data_root)?;
+	Ok(profiles.into_iter().map(Into::into).collect())
+}
+
+/// 删除一个未被 `.profile.lock` 占用且非当前运行的 Profile。
+///
+/// `key_store` 是一次性回调适配器：回调转发只发生在 `callback_gate.rs`（G9）。
+#[uniffi::export]
+pub fn delete_profile(
+	data_root: String,
+	profile_id: String,
+	key_store: Box<dyn KeyStoreProvider>,
+) -> Result<(), CoreError> {
+	let adapter = KeyStoreDirectAdapter::new(key_store);
+	cb_core::api::delete_profile(&data_root, &profile_id, &adapter)?;
+	Ok(())
+}
+
+/// 一个运行中的 Core 实例的控制面句柄。
+#[derive(uniffi::Object)]
+pub struct CoreClient {
+	core: Arc<Core>,
+	gate: Arc<CallbackGate>,
+	instance_id: u64,
+}
+
+#[uniffi::export]
+impl CoreClient {
+	/// 构造并启动一个 Core 实例。
+	///
+	/// 顺序：构造 `CallbackGate` → 预占并校验 `instance_id` → `Core::new`；
+	/// 任一失败都撤回注册表状态并封口回调闸门，返回后不再有宿主回调。
+	#[uniffi::constructor]
+	pub fn new(
+		config: CoreConfig,
+		key_store: Box<dyn KeyStoreProvider>,
+		event_sink: Box<dyn CoreEventSink>,
+		log_sink: Box<dyn LogSinkCallback>,
+	) -> Result<Arc<Self>, CoreError> {
+		// 确保 cb_log_store 的 UniFFI scaffolding 被链接进唯一原生交付库。
+		cb_log_store::__force_link();
+		let instance_id = config.instance_id;
+		let gate = Arc::new(CallbackGate::new(key_store, event_sink, log_sink));
+		data_plane::reserve_instance(instance_id)?;
+		let api_config: cb_core::api::CoreConfig = config.into();
+		let events: Arc<dyn cb_core::api::EventSinkPort> = gate.clone();
+		let logs: Arc<dyn cb_core::api::LogSinkPort> = gate.clone();
+		let core = match Core::new(api_config, gate.as_ref(), events, logs) {
+			Ok(core) => core,
+			Err(error) => {
+				data_plane::cancel_reservation(instance_id);
+				gate.seal_and_drain();
+				return Err(error.into());
+			}
+		};
+		if let Err(error) = data_plane::register_instance(instance_id, Arc::clone(&core)) {
+			// 竞态下注册失败：关闭 Core 并封口，撤回预占。
+			let _ = core.shutdown();
+			gate.seal_and_drain();
+			data_plane::cancel_reservation(instance_id);
+			return Err(error);
+		}
+		Ok(Arc::new(Self {
+			core,
+			gate,
+			instance_id,
+		}))
+	}
+
+	/// 无锁健康快照（零 SQL、零通道、零互斥）。
+	pub fn health_snapshot(&self) -> HealthSnapshot {
+		self.core.health_snapshot().into()
+	}
+
+	/// 关闭实例并返回关闭报告；幂等。
+	///
+	/// 顺序：`core.shutdown()` → `gate.seal_and_drain()`（返回后零回调）→
+	/// `data_plane::unregister_instance`（等在途数据面调用并释放租约）。
+	pub fn shutdown(&self) -> Result<ShutdownReport, CoreError> {
+		let result = self.core.shutdown();
+		self.gate.seal_and_drain();
+		data_plane::unregister_instance(self.instance_id);
+		match result {
+			Ok(report) => Ok(report.into()),
+			Err(error) => Err(error.into()),
+		}
+	}
+}
+
+impl Drop for CoreClient {
+	fn drop(&mut self) {
+		// 防御性关闭：即使宿主忘记调用 shutdown，也不留下回调或注册表泄漏。
+		let _ = self.shutdown();
+	}
+}

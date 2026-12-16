@@ -1,0 +1,31 @@
+<Page
+    x:Class="ClipBridgeShell_CS.Views.HomePage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <ScrollViewer>
+        <StackPanel
+            Padding="32"
+            Spacing="8">
+            <TextBlock
+                Style="{StaticResource PageTitleStyle}"
+                Text="{x:Bind ViewModel.Title}" />
+            <TextBlock
+                Style="{StaticResource BodyTextStyle}"
+                Text="{x:Bind ViewModel.StageText}" />
+
+            <TextBlock
+                Margin="0,12,0,0"
+                FontWeight="SemiBold"
+                Text="Core diagnostics" />
+            <TextBlock Text="{x:Bind ViewModel.CoreStateLine, Mode=OneWay}" />
+            <TextBlock Text="{x:Bind ViewModel.CoreVersionLine, Mode=OneWay}" />
+            <TextBlock Text="{x:Bind ViewModel.CoreProfileLine, Mode=OneWay}" />
+            <TextBlock Text="{x:Bind ViewModel.CoreInstanceLine, Mode=OneWay}" />
+            <TextBlock Text="{x:Bind ViewModel.CoreDataRootLine, Mode=OneWay}" />
+            <TextBlock Text="{x:Bind ViewModel.CoreLogDirLine, Mode=OneWay}" />
+            <TextBlock Text="{x:Bind ViewModel.CoreLastErrorLine, Mode=OneWay}" />
+            <TextBlock Text="{x:Bind ViewModel.LogStoreLine, Mode=OneWay}" />
+        </StackPanel>
+    </ScrollViewer>
+</Page>

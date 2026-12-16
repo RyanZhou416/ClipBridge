@@ -5,7 +5,8 @@
 .DESCRIPTION
     Exercises the failure inputs the CI must catch even when the test command exits 0:
     missing/zero/invalid TRX, all-skipped or missing mandatory suites and failed results;
-    NuGet High/Critical/unknown severity and empty scan graphs. No dotnet/rust toolchain needed.
+    NuGet High/Critical/unknown severity, empty scan graphs and verified zero-dependency projects.
+    No dotnet/rust toolchain needed.
 #>
 [CmdletBinding()]
 param()
@@ -27,6 +28,31 @@ function Assert-Problem {
     $problems = @($Evidence.problems)
     if (-not ($problems | Where-Object { $_ -like "*$Needle*" })) {
         throw "ASSERT FAILED: expected a problem containing '$Needle', got: $($problems -join ' | ')"
+    }
+}
+
+function Assert-ThrowsLike {
+    param([scriptblock]$Block, [string]$Pattern, [string]$Message)
+    $threw = $false
+    try {
+        & $Block | Out-Null
+    } catch {
+        $threw = $true
+        if ($_.Exception.Message -notlike $Pattern) {
+            throw "ASSERT FAILED: $Message (expected '$Pattern', got '$($_.Exception.Message)')"
+        }
+    }
+    if (-not $threw) { throw "ASSERT FAILED: $Message (no exception was thrown)" }
+}
+
+function New-ZeroPackageGraph {
+    param([Parameter(Mandatory = $true)][string]$ProjectPath)
+    return [pscustomobject]@{
+        version  = 1
+        projects = @([pscustomobject]@{
+            path       = $ProjectPath
+            frameworks = @([pscustomobject]@{ framework = 'net10.0' })
+        })
     }
 }
 
@@ -132,6 +158,54 @@ try {
     Assert-True ($_.Exception.Message -like '*resolved no packages*') 'empty graph must fail with an explicit message'
 }
 Assert-True $threw 'empty package graph must be rejected'
+
+# A project with no PackageReference is genuinely zero-dependency: its scan has a framework
+# entry but no package arrays. That must be accepted; a declared PackageReference with a zero
+# scan (or a project file that cannot be verified) must still fail closed.
+$zeroDepProject = Join-Path $base 'ZeroDependency.csproj'
+[IO.File]::WriteAllText(
+    $zeroDepProject,
+    '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>',
+    [Text.UTF8Encoding]::new($false))
+$zeroDep = Get-NuGetScanSummary -Json (New-ZeroPackageGraph -ProjectPath $zeroDepProject) -Project $zeroDepProject
+Assert-True ($zeroDep.frameworkCount -eq 1) 'zero-dependency project must still report its target framework'
+Assert-True ($zeroDep.topLevelPackageCount -eq 0 -and $zeroDep.transitivePackageCount -eq 0) 'zero-dependency project counts must be zero'
+Assert-True ($zeroDep.packages.Count -eq 0) 'zero-dependency project must produce an empty package set'
+
+$declaresProject = Join-Path $base 'DeclaresPackage.csproj'
+[IO.File]::WriteAllText(
+    $declaresProject,
+    '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="Example.Package" Version="1.0.0" /></ItemGroup></Project>',
+    [Text.UTF8Encoding]::new($false))
+Assert-ThrowsLike {
+    Get-NuGetScanSummary -Json (New-ZeroPackageGraph -ProjectPath $declaresProject) -Project $declaresProject
+} '*resolved no packages*' 'project declaring PackageReference must reject a zero-package scan'
+
+$missingProject = Join-Path $base 'Missing.csproj'
+Assert-ThrowsLike {
+    Get-NuGetScanSummary -Json (New-ZeroPackageGraph -ProjectPath $missingProject) -Project $missingProject
+} '*cannot be verified*' 'missing project file must fail closed'
+
+$nonCsproj = Join-Path $base 'not-a-project.xml'
+[IO.File]::WriteAllText($nonCsproj, '<Project />', [Text.UTF8Encoding]::new($false))
+Assert-ThrowsLike {
+    Get-NuGetScanSummary -Json (New-ZeroPackageGraph -ProjectPath $nonCsproj) -Project $nonCsproj
+} '*not a .csproj*' 'non-csproj project path must fail closed'
+
+$malformedProject = Join-Path $base 'Malformed.csproj'
+[IO.File]::WriteAllText($malformedProject, '<Project><ItemGroup></Project>', [Text.UTF8Encoding]::new($false))
+Assert-ThrowsLike {
+    Get-NuGetScanSummary -Json (New-ZeroPackageGraph -ProjectPath $malformedProject) -Project $malformedProject
+} '*cannot be verified*' 'malformed project XML must fail closed'
+
+$dtdProject = Join-Path $base 'Dtd.csproj'
+[IO.File]::WriteAllText(
+    $dtdProject,
+    '<!DOCTYPE Project [<!ENTITY external SYSTEM "file:///etc/hostname">]><Project>&external;</Project>',
+    [Text.UTF8Encoding]::new($false))
+Assert-ThrowsLike {
+    Get-NuGetScanSummary -Json (New-ZeroPackageGraph -ProjectPath $dtdProject) -Project $dtdProject
+} '*cannot be verified*' 'DTD-bearing project XML must fail closed without entity resolution'
 
 function New-VulnJson {
     param([string]$PackageId, [string[]]$Severities)

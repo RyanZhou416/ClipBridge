@@ -1,0 +1,107 @@
+use std::io;
+
+/// Stable cross-language error code, mapped 1:1 from [`CoreError`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CoreErrorCode {
+	InvalidArgument,
+	ProfileNotFound,
+	ProfileAlreadyExists,
+	ProfileLocked,
+	InvalidCredentials,
+	RecoveryKeyRequired,
+	KeyStoreFailure,
+	DeviceKeyInvalid,
+	NotFound,
+	NotReady,
+	Busy,
+	TooLarge,
+	PolicyDenied,
+	SoftLimitExceeded,
+	ShuttingDown,
+	CorruptData,
+	Io,
+	Internal,
+	Unsupported,
+	InvalidPairTicket,
+	VersionIncompatible,
+}
+
+#[derive(Debug, Clone, thiserror::Error)]
+pub enum CoreError {
+	#[error("invalid argument: {reason}")]
+	InvalidArgument { reason: String },
+	#[error("profile not found: {profile_id}")]
+	ProfileNotFound { profile_id: String },
+	#[error("profile already exists: {profile_id}")]
+	ProfileAlreadyExists { profile_id: String },
+	#[error("profile locked: {profile_id}")]
+	ProfileLocked { profile_id: String },
+	#[error("invalid credentials")]
+	InvalidCredentials,
+	#[error("recovery key required")]
+	RecoveryKeyRequired,
+	#[error("key store failure: {reason}")]
+	KeyStoreFailure { reason: String },
+	#[error("device key invalid: {reason}")]
+	DeviceKeyInvalid { reason: String },
+	#[error("not found: {reason}")]
+	NotFound { reason: String },
+	#[error("not ready: {reason}")]
+	NotReady { reason: String },
+	#[error("busy: {reason}")]
+	Busy { reason: String },
+	#[error("too large: limit {limit_bytes} bytes, actual {actual_bytes} bytes")]
+	TooLarge { limit_bytes: u64, actual_bytes: u64 },
+	#[error("policy denied: {reason}")]
+	PolicyDenied { reason: String },
+	#[error("soft limit exceeded: limit {limit_bytes} bytes, actual {actual_bytes} bytes")]
+	SoftLimitExceeded { limit_bytes: u64, actual_bytes: u64 },
+	#[error("core is shutting down")]
+	ShuttingDown,
+	#[error("corrupt data: {reason}")]
+	CorruptData { reason: String },
+	#[error("io error: {reason}")]
+	Io { reason: String },
+	#[error("internal error: {reason}")]
+	Internal { reason: String },
+	#[error("unsupported: {reason}")]
+	Unsupported { reason: String },
+	#[error("invalid pair ticket: {reason}")]
+	InvalidPairTicket { reason: String },
+	#[error("incompatible version: {reason}")]
+	VersionIncompatible { reason: String },
+}
+
+impl CoreError {
+	pub fn code(&self) -> CoreErrorCode {
+		match self {
+			Self::InvalidArgument { .. } => CoreErrorCode::InvalidArgument,
+			Self::ProfileNotFound { .. } => CoreErrorCode::ProfileNotFound,
+			Self::ProfileAlreadyExists { .. } => CoreErrorCode::ProfileAlreadyExists,
+			Self::ProfileLocked { .. } => CoreErrorCode::ProfileLocked,
+			Self::InvalidCredentials => CoreErrorCode::InvalidCredentials,
+			Self::RecoveryKeyRequired => CoreErrorCode::RecoveryKeyRequired,
+			Self::KeyStoreFailure { .. } => CoreErrorCode::KeyStoreFailure,
+			Self::DeviceKeyInvalid { .. } => CoreErrorCode::DeviceKeyInvalid,
+			Self::NotFound { .. } => CoreErrorCode::NotFound,
+			Self::NotReady { .. } => CoreErrorCode::NotReady,
+			Self::Busy { .. } => CoreErrorCode::Busy,
+			Self::TooLarge { .. } => CoreErrorCode::TooLarge,
+			Self::PolicyDenied { .. } => CoreErrorCode::PolicyDenied,
+			Self::SoftLimitExceeded { .. } => CoreErrorCode::SoftLimitExceeded,
+			Self::ShuttingDown => CoreErrorCode::ShuttingDown,
+			Self::CorruptData { .. } => CoreErrorCode::CorruptData,
+			Self::Io { .. } => CoreErrorCode::Io,
+			Self::Internal { .. } => CoreErrorCode::Internal,
+			Self::Unsupported { .. } => CoreErrorCode::Unsupported,
+			Self::InvalidPairTicket { .. } => CoreErrorCode::InvalidPairTicket,
+			Self::VersionIncompatible { .. } => CoreErrorCode::VersionIncompatible,
+		}
+	}
+
+	pub(crate) fn io(context: impl AsRef<str>, error: io::Error) -> Self {
+		Self::Io {
+			reason: format!("{}: {error}", context.as_ref()),
+		}
+	}
+}

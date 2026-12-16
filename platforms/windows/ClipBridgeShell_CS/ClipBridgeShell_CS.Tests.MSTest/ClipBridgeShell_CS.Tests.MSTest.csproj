@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
     <RootNamespace>ClipBridgeShell_CS.Tests.MSTest</RootNamespace>
@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <UseWinUI>true</UseWinUI>
-	<WindowsAppSDKSelfContained>false</WindowsAppSDKSelfContained>
+    <WindowsAppSDKSelfContained>false</WindowsAppSDKSelfContained>
     <!--
       Microsoft.NET.Test.Sdk only forces OutputType=Exe (and the generated entry point that
       produces a *.runtimeconfig.json) when UseWinUI != 'true'. Without a runtimeconfig the
@@ -19,6 +19,9 @@
     <GenerateProgramFile>true</GenerateProgramFile>
     <GenerateRuntimeConfigurationFiles>true</GenerateRuntimeConfigurationFiles>
     <ProjectPriFileName>resources.pri</ProjectPriFileName>
+    <!-- Native delivery library built by the shell project (or by CI before restore/build). -->
+    <RustTargetDir Condition="'$(RustTargetDir)' == ''">$(MSBuildThisFileDirectory)..\..\..\..\target\x86_64-pc-windows-msvc\release</RustTargetDir>
+    <RequireCoreFfi Condition="'$(RequireCoreFfi)' == ''">false</RequireCoreFfi>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="coverlet.collector" Version="10.0.0" />
@@ -28,6 +31,14 @@
     <PackageReference Include="WinUI3Localizer" Version="2.3.0" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\ClipBridgeShell_CS.Core\ClipBridgeShell_CS.Core.csproj" />
     <ProjectReference Include="..\ClipBridgeShell_CS\ClipBridgeShell_CS.csproj" />
   </ItemGroup>
+
+  <!-- Make sure the testhost output directory always contains the native delivery library. -->
+  <Target Name="CopyCoreFfiDll" AfterTargets="Build">
+    <Error Condition="'$(RequireCoreFfi)' == 'true' and !Exists('$(RustTargetDir)\cb_core_ffi.dll')"
+           Text="cb_core_ffi.dll was not found in '$(RustTargetDir)' while RequireCoreFfi=true. Native CI must build the cb_core_ffi crate and pass -p:RustTargetDir=&lt;dir&gt;." />
+    <Copy SourceFiles="$(RustTargetDir)\cb_core_ffi.dll" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" Condition="Exists('$(RustTargetDir)\cb_core_ffi.dll')" />
+  </Target>
 </Project>

@@ -320,7 +320,7 @@ function Assert-ReleaseArtifactSignatures {
             $zipDir = New-ReleaseTempDirectory -Prefix 'cb-zip-sign'
             try {
                 $null = Expand-ZipSafe -ZipPath $path -Destination $zipDir
-                foreach ($payload in @('ClipBridgeShell_CS.exe', 'core_ffi_windows.dll')) {
+                foreach ($payload in @('ClipBridgeShell_CS.exe', 'cb_core_ffi.dll')) {
                     $found = @(Get-ChildItem -LiteralPath $zipDir -Recurse -File -Filter $payload)
                     if ($found.Count -ne 1) {
                         throw (New-ReleaseModelError -Code 'verification-failed' -Message "Portable ZIP '$name' must contain exactly one '$payload' (found $($found.Count)).")

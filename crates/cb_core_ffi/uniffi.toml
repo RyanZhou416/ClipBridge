@@ -1,0 +1,15 @@
+# uniffi-bindgen-cs 配置（版本锁：uniffi-bindgen-cs v0.11.0+v0.31.0）。
+#
+# `--library` 模式下 uniffi-bindgen 按每个 UniFFI component 所属 crate 的根目录读取
+# `uniffi.toml`（`CrateConfigSupplier::get_toml(crate_name)`），因此本文件只配置
+# 本 crate 拥有的 `cb_core` namespace；`cb_log_store` namespace 的 C# 配置住在
+# `crates/cb_log_store/uniffi.toml`。两个 namespace 共用同一个原生交付库
+# `cb_core_ffi`（Windows `cb_core_ffi.dll`、Android `libcb_core_ffi.so`、
+# macOS `libcb_core_ffi.dylib`）。
+#
+# 配置键见 uniffi-bindgen-cs 的 `docs/CONFIGURATION.md`：全部位于 `[bindings.csharp]`。
+[bindings.csharp]
+# 生成的 C# 绑定 P/Invoke 链接的库名（不含 `lib` 前缀与扩展名）。
+cdylib_name = "cb_core_ffi"
+# 覆盖默认的 `uniffi.<namespace>`，生成 `namespace ClipBridge.Native.Core;`。
+namespace = "ClipBridge.Native.Core"

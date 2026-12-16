@@ -16,7 +16,7 @@
       - 签名状态必须如实表达；None 永远不等于可信的生产签名。
 #>
 
-Set-StrictMode -Off
+Set-StrictMode -Version Latest
 
 $script:FormatOrder = @('machine-msi', 'user-exe', 'portable-zip')
 $script:FormatListText = 'machine-msi, user-exe, portable-zip'
@@ -25,7 +25,7 @@ $script:ProjectOwnedPayloadNames = @(
     'ClipBridgeShell_CS.exe',
     'ClipBridgeShell_CS.dll',
     'ClipBridgeShell_CS.Core.dll',
-    'core_ffi_windows.dll'
+    'cb_core_ffi.dll'
 )
 
 function Get-PackageFormatOrder {
@@ -320,7 +320,7 @@ function Get-ProjectOwnedPayloadFiles {
         }
     }
 
-    $required = @('ClipBridgeShell_CS.exe', 'core_ffi_windows.dll')
+    $required = @('ClipBridgeShell_CS.exe', 'cb_core_ffi.dll')
     foreach ($name in $required) {
         if (-not ($files | Where-Object { [System.IO.Path]::GetFileName($_) -ieq $name })) {
             throw [System.IO.FileNotFoundException]::new(
@@ -685,8 +685,8 @@ function Test-MsiArtifact {
     $longFileNames = @($Probe.FileNames | ForEach-Object { if ($_ -match '\|') { ($_ -split '\|')[-1] } else { $_ } })
     $pdbFiles = @($longFileNames | Where-Object { $_ -match '(?i)\.pdb$' })
     if ($pdbFiles.Count -gt 0) { $failures.Add("MSI 含 .pdb：$($pdbFiles -join ', ')") }
-    $coreFiles = @($longFileNames | Where-Object { $_ -match '(?i)^core_ffi_windows\.dll$' })
-    if ($coreFiles.Count -eq 0) { $failures.Add('MSI File 表缺少 core_ffi_windows.dll') }
+    $coreFiles = @($longFileNames | Where-Object { $_ -match '(?i)^cb_core_ffi\.dll$' })
+    if ($coreFiles.Count -eq 0) { $failures.Add('MSI File 表缺少 cb_core_ffi.dll') }
 
     # 卸载清理必须显式排除升级；删除用户数据的 CA 必须同时受 REMOVEUSERDATA 控制。
     $removeDataCondition = Get-MsiSequenceCondition -Probe $Probe -Action 'RemoveUserDataCA'
@@ -982,7 +982,7 @@ function Test-PortableZipArtifact {
     $requiredEntries = @(
         "$prefix/ClipBridge.portable",
         "$prefix/version.txt",
-        "$prefix/core_ffi_windows.dll",
+        "$prefix/cb_core_ffi.dll",
         "$prefix/ClipBridgeShell_CS.exe"
     )
     $entryNames = @($Probe.Entries | ForEach-Object { [string]$_.FullName })

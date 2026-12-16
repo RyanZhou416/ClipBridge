@@ -1,0 +1,222 @@
+//! `cb_core` UniFFI namespace 的强类型错误。
+//!
+//! [`CoreError`] 与 `cb_core::api::CoreError` 变体 1:1 对应，[`CoreErrorCode`] 与
+//! [`CoreError`] 变体 1:1 对应。外壳只允许通过变体或 [`core_error_code`] 做确定性
+//! 本地化查表，严禁解析英文错误文本（Core 文档 §4.5.6）。
+//!
+//! 本文件只做映射，不复制 `cb_core` 的任何判定逻辑。
+
+use cb_core::api::{CoreError as ApiError, CoreErrorCode as ApiErrorCode};
+
+/// 稳定跨语言错误码：与 [`CoreError`] 变体 1:1 映射。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum CoreErrorCode {
+	InvalidArgument,
+	ProfileNotFound,
+	ProfileAlreadyExists,
+	ProfileLocked,
+	InvalidCredentials,
+	RecoveryKeyRequired,
+	KeyStoreFailure,
+	DeviceKeyInvalid,
+	NotFound,
+	NotReady,
+	Busy,
+	TooLarge,
+	PolicyDenied,
+	SoftLimitExceeded,
+	ShuttingDown,
+	CorruptData,
+	Io,
+	Internal,
+	Unsupported,
+	InvalidPairTicket,
+	VersionIncompatible,
+}
+
+/// `cb_core::api::CoreError` 的跨语言投影（21 个变体，字段一一对应）。
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
+pub enum CoreError {
+	#[error("invalid argument: {reason}")]
+	InvalidArgument { reason: String },
+	#[error("profile not found: {profile_id}")]
+	ProfileNotFound { profile_id: String },
+	#[error("profile already exists: {profile_id}")]
+	ProfileAlreadyExists { profile_id: String },
+	#[error("profile locked: {profile_id}")]
+	ProfileLocked { profile_id: String },
+	#[error("invalid credentials")]
+	InvalidCredentials,
+	#[error("recovery key required")]
+	RecoveryKeyRequired,
+	#[error("key store failure: {reason}")]
+	KeyStoreFailure { reason: String },
+	#[error("device key invalid: {reason}")]
+	DeviceKeyInvalid { reason: String },
+	#[error("not found: {reason}")]
+	NotFound { reason: String },
+	#[error("not ready: {reason}")]
+	NotReady { reason: String },
+	#[error("core busy: {reason}")]
+	Busy { reason: String },
+	#[error("too large: actual {actual_bytes} bytes exceeds limit {limit_bytes} bytes")]
+	TooLarge { limit_bytes: u64, actual_bytes: u64 },
+	#[error("policy denied: {reason}")]
+	PolicyDenied { reason: String },
+	#[error("soft limit exceeded: actual {actual_bytes} bytes exceeds limit {limit_bytes} bytes")]
+	SoftLimitExceeded { limit_bytes: u64, actual_bytes: u64 },
+	#[error("core is shutting down")]
+	ShuttingDown,
+	#[error("corrupt data: {reason}")]
+	CorruptData { reason: String },
+	#[error("io error: {reason}")]
+	Io { reason: String },
+	#[error("internal error: {reason}")]
+	Internal { reason: String },
+	#[error("unsupported: {reason}")]
+	Unsupported { reason: String },
+	#[error("invalid pair ticket: {reason}")]
+	InvalidPairTicket { reason: String },
+	#[error("incompatible protocol version: {reason}")]
+	VersionIncompatible { reason: String },
+}
+
+/// 稳定错误码投影：`CoreError -> CoreErrorCode`（变体 1:1，无字符串解析）。
+#[uniffi::export]
+pub fn core_error_code(err: CoreError) -> CoreErrorCode {
+	match err {
+		CoreError::InvalidArgument { .. } => CoreErrorCode::InvalidArgument,
+		CoreError::ProfileNotFound { .. } => CoreErrorCode::ProfileNotFound,
+		CoreError::ProfileAlreadyExists { .. } => CoreErrorCode::ProfileAlreadyExists,
+		CoreError::ProfileLocked { .. } => CoreErrorCode::ProfileLocked,
+		CoreError::InvalidCredentials => CoreErrorCode::InvalidCredentials,
+		CoreError::RecoveryKeyRequired => CoreErrorCode::RecoveryKeyRequired,
+		CoreError::KeyStoreFailure { .. } => CoreErrorCode::KeyStoreFailure,
+		CoreError::DeviceKeyInvalid { .. } => CoreErrorCode::DeviceKeyInvalid,
+		CoreError::NotFound { .. } => CoreErrorCode::NotFound,
+		CoreError::NotReady { .. } => CoreErrorCode::NotReady,
+		CoreError::Busy { .. } => CoreErrorCode::Busy,
+		CoreError::TooLarge { .. } => CoreErrorCode::TooLarge,
+		CoreError::PolicyDenied { .. } => CoreErrorCode::PolicyDenied,
+		CoreError::SoftLimitExceeded { .. } => CoreErrorCode::SoftLimitExceeded,
+		CoreError::ShuttingDown => CoreErrorCode::ShuttingDown,
+		CoreError::CorruptData { .. } => CoreErrorCode::CorruptData,
+		CoreError::Io { .. } => CoreErrorCode::Io,
+		CoreError::Internal { .. } => CoreErrorCode::Internal,
+		CoreError::Unsupported { .. } => CoreErrorCode::Unsupported,
+		CoreError::InvalidPairTicket { .. } => CoreErrorCode::InvalidPairTicket,
+		CoreError::VersionIncompatible { .. } => CoreErrorCode::VersionIncompatible,
+	}
+}
+
+impl From<ApiError> for CoreError {
+	fn from(err: ApiError) -> Self {
+		match err {
+			ApiError::InvalidArgument { reason } => Self::InvalidArgument { reason },
+			ApiError::ProfileNotFound { profile_id } => Self::ProfileNotFound { profile_id },
+			ApiError::ProfileAlreadyExists { profile_id } => {
+				Self::ProfileAlreadyExists { profile_id }
+			}
+			ApiError::ProfileLocked { profile_id } => Self::ProfileLocked { profile_id },
+			ApiError::InvalidCredentials => Self::InvalidCredentials,
+			ApiError::RecoveryKeyRequired => Self::RecoveryKeyRequired,
+			ApiError::KeyStoreFailure { reason } => Self::KeyStoreFailure { reason },
+			ApiError::DeviceKeyInvalid { reason } => Self::DeviceKeyInvalid { reason },
+			ApiError::NotFound { reason } => Self::NotFound { reason },
+			ApiError::NotReady { reason } => Self::NotReady { reason },
+			ApiError::Busy { reason } => Self::Busy { reason },
+			ApiError::TooLarge {
+				limit_bytes,
+				actual_bytes,
+			} => Self::TooLarge {
+				limit_bytes,
+				actual_bytes,
+			},
+			ApiError::PolicyDenied { reason } => Self::PolicyDenied { reason },
+			ApiError::SoftLimitExceeded {
+				limit_bytes,
+				actual_bytes,
+			} => Self::SoftLimitExceeded {
+				limit_bytes,
+				actual_bytes,
+			},
+			ApiError::ShuttingDown => Self::ShuttingDown,
+			ApiError::CorruptData { reason } => Self::CorruptData { reason },
+			ApiError::Io { reason } => Self::Io { reason },
+			ApiError::Internal { reason } => Self::Internal { reason },
+			ApiError::Unsupported { reason } => Self::Unsupported { reason },
+			ApiError::InvalidPairTicket { reason } => Self::InvalidPairTicket { reason },
+			ApiError::VersionIncompatible { reason } => Self::VersionIncompatible { reason },
+		}
+	}
+}
+
+impl From<CoreError> for ApiError {
+	fn from(err: CoreError) -> Self {
+		match err {
+			CoreError::InvalidArgument { reason } => Self::InvalidArgument { reason },
+			CoreError::ProfileNotFound { profile_id } => Self::ProfileNotFound { profile_id },
+			CoreError::ProfileAlreadyExists { profile_id } => {
+				Self::ProfileAlreadyExists { profile_id }
+			}
+			CoreError::ProfileLocked { profile_id } => Self::ProfileLocked { profile_id },
+			CoreError::InvalidCredentials => Self::InvalidCredentials,
+			CoreError::RecoveryKeyRequired => Self::RecoveryKeyRequired,
+			CoreError::KeyStoreFailure { reason } => Self::KeyStoreFailure { reason },
+			CoreError::DeviceKeyInvalid { reason } => Self::DeviceKeyInvalid { reason },
+			CoreError::NotFound { reason } => Self::NotFound { reason },
+			CoreError::NotReady { reason } => Self::NotReady { reason },
+			CoreError::Busy { reason } => Self::Busy { reason },
+			CoreError::TooLarge {
+				limit_bytes,
+				actual_bytes,
+			} => Self::TooLarge {
+				limit_bytes,
+				actual_bytes,
+			},
+			CoreError::PolicyDenied { reason } => Self::PolicyDenied { reason },
+			CoreError::SoftLimitExceeded {
+				limit_bytes,
+				actual_bytes,
+			} => Self::SoftLimitExceeded {
+				limit_bytes,
+				actual_bytes,
+			},
+			CoreError::ShuttingDown => Self::ShuttingDown,
+			CoreError::CorruptData { reason } => Self::CorruptData { reason },
+			CoreError::Io { reason } => Self::Io { reason },
+			CoreError::Internal { reason } => Self::Internal { reason },
+			CoreError::Unsupported { reason } => Self::Unsupported { reason },
+			CoreError::InvalidPairTicket { reason } => Self::InvalidPairTicket { reason },
+			CoreError::VersionIncompatible { reason } => Self::VersionIncompatible { reason },
+		}
+	}
+}
+
+impl From<ApiErrorCode> for CoreErrorCode {
+	fn from(code: ApiErrorCode) -> Self {
+		match code {
+			ApiErrorCode::InvalidArgument => Self::InvalidArgument,
+			ApiErrorCode::ProfileNotFound => Self::ProfileNotFound,
+			ApiErrorCode::ProfileAlreadyExists => Self::ProfileAlreadyExists,
+			ApiErrorCode::ProfileLocked => Self::ProfileLocked,
+			ApiErrorCode::InvalidCredentials => Self::InvalidCredentials,
+			ApiErrorCode::RecoveryKeyRequired => Self::RecoveryKeyRequired,
+			ApiErrorCode::KeyStoreFailure => Self::KeyStoreFailure,
+			ApiErrorCode::DeviceKeyInvalid => Self::DeviceKeyInvalid,
+			ApiErrorCode::NotFound => Self::NotFound,
+			ApiErrorCode::NotReady => Self::NotReady,
+			ApiErrorCode::Busy => Self::Busy,
+			ApiErrorCode::TooLarge => Self::TooLarge,
+			ApiErrorCode::PolicyDenied => Self::PolicyDenied,
+			ApiErrorCode::SoftLimitExceeded => Self::SoftLimitExceeded,
+			ApiErrorCode::ShuttingDown => Self::ShuttingDown,
+			ApiErrorCode::CorruptData => Self::CorruptData,
+			ApiErrorCode::Io => Self::Io,
+			ApiErrorCode::Internal => Self::Internal,
+			ApiErrorCode::Unsupported => Self::Unsupported,
+			ApiErrorCode::InvalidPairTicket => Self::InvalidPairTicket,
+			ApiErrorCode::VersionIncompatible => Self::VersionIncompatible,
+		}
+	}
+}

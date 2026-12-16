@@ -5,7 +5,8 @@
 
 .DESCRIPTION
     覆盖 schemaVersion=2 的日常 CI 契约：
-      - 分类矩阵：共享 Rust/ABI、单平台 FFI/头文件、工具链、平台生产/测试/资源、
+      - 分类矩阵：共享 Rust/ABI（crates/cb_core、crates/cb_core_ffi、crates/cb_log_store）、
+        平台内嵌套 Cargo 清单、工具链、平台生产/测试/资源、
         打包与发布输入、CI 公共脚本、文档、本地渠道、未知路径与回退
       - plan schema 严格校验（无 packages 字段；拒绝 legacy schemaVersion=1、
         旧 packages 字段和旧 windows-packages 任务名）
@@ -138,9 +139,6 @@ $cfgWin = @('ci-config', 'windows')
 $cfgAndroid = @('ci-config', 'android')
 $cfgMac = @('ci-config', 'macos')
 $cfgRustWin = @('ci-config', 'rust', 'windows')
-$cfgRustAndroid = @('ci-config', 'rust', 'android')
-$cfgRustMac = @('ci-config', 'rust', 'macos')
-$cfgRustAndroidMac = @('ci-config', 'rust', 'android', 'macos')
 $cfgWinAndroid = @('ci-config', 'windows', 'android')
 $allTasks = @('ci-config', 'rust', 'windows', 'android', 'macos')
 
@@ -159,12 +157,14 @@ try {
         @{ Name = 'assert-result cli'; Paths = @('scripts/ci/assert-result.ps1'); Tasks = $allTasks; Scope = 'full' }
         @{ Name = 'check-config cli'; Paths = @('scripts/ci/check-config.ps1'); Tasks = $allTasks; Scope = 'full' }
         @{ Name = 'public plan tests'; Paths = @('scripts/ci/test-plan.ps1'); Tasks = $allTasks; Scope = 'full' }
+        @{ Name = 'arch gates script'; Paths = @('scripts/ci/arch-gates.ps1'); Tasks = $cfg; Scope = 'affected' }
         # ---- 平台 CI 入口 ----
         @{ Name = 'rust ci entry'; Paths = @('scripts/ci/rust.ps1'); Tasks = $cfgRust; Scope = 'affected' }
         @{ Name = 'rust report module'; Paths = @('scripts/ci/rust-report.psm1'); Tasks = $cfgRust; Scope = 'affected' }
-        @{ Name = 'ffi surface gate'; Paths = @('scripts/verify-ffi-surface.ps1'); Tasks = $cfgRust; Scope = 'affected' }
+        @{ Name = 'ffi surface gate'; Paths = @('scripts/verify-ffi-surface.ps1'); Tasks = $cfgRustWin; Scope = 'affected' }
         @{ Name = 'windows ci entry'; Paths = @('scripts/ci/windows.ps1'); Tasks = $cfgWin; Scope = 'affected' }
         @{ Name = 'windows report module'; Paths = @('scripts/ci/windows-report.psm1'); Tasks = $cfgWin; Scope = 'affected' }
+        @{ Name = 'windows bindings generator'; Paths = @('scripts/generate-bindings.ps1'); Tasks = $cfgWin; Scope = 'affected' }
         @{ Name = 'android ci entry'; Paths = @('scripts/ci/android.sh'); Tasks = $cfgAndroid; Scope = 'affected' }
         @{ Name = 'android apk verifier'; Paths = @('scripts/ci/android/verify_apk.py'); Tasks = $cfgAndroid; Scope = 'affected' }
         @{ Name = 'android policy verifier'; Paths = @('scripts/ci/android/osv_policy.py'); Tasks = $cfgAndroid; Scope = 'affected' }
@@ -203,23 +203,16 @@ try {
         @{ Name = 'root cargo manifest'; Paths = @('Cargo.toml'); Tasks = $allTasks; Scope = 'affected' }
         @{ Name = 'root cargo lock'; Paths = @('Cargo.lock'); Tasks = $allTasks; Scope = 'affected' }
         @{ Name = 'cargo config'; Paths = @('.cargo/config.toml'); Tasks = $allTasks; Scope = 'affected' }
-        @{ Name = 'shared rust core'; Paths = @('cb_core/src/lib.rs'); Tasks = $allTasks; Scope = 'affected' }
-        @{ Name = 'cb_core manifest'; Paths = @('cb_core/Cargo.toml'); Tasks = $allTasks; Scope = 'affected' }
+        @{ Name = 'shared rust core'; Paths = @('crates/cb_core/src/lib.rs'); Tasks = $allTasks; Scope = 'affected' }
+        @{ Name = 'cb_core manifest'; Paths = @('crates/cb_core/Cargo.toml'); Tasks = $allTasks; Scope = 'affected' }
+        @{ Name = 'shared log store'; Paths = @('crates/cb_log_store/src/lib.rs'); Tasks = $allTasks; Scope = 'affected' }
+        @{ Name = 'log store manifest'; Paths = @('crates/cb_log_store/Cargo.toml'); Tasks = $allTasks; Scope = 'affected' }
         @{ Name = 'shared c abi implementation'; Paths = @('crates/cb_core_ffi/src/lib.rs'); Tasks = $allTasks; Scope = 'affected' }
         @{ Name = 'shared c abi manifest'; Paths = @('crates/cb_core_ffi/Cargo.toml'); Tasks = $allTasks; Scope = 'affected' }
         @{ Name = 'shared rust crate'; Paths = @('crates/cb_util/src/lib.rs'); Tasks = $allTasks; Scope = 'affected' }
         @{ Name = 'rust source manifest'; Paths = @('crates/cb_util/Cargo.lock'); Tasks = $allTasks; Scope = 'affected' }
-        # ---- 单平台 FFI / 头文件 / 嵌套 manifest：rust + 对应消费者 ----
-        @{ Name = 'windows ffi source'; Paths = @('platforms/windows/core-ffi/src/lib.rs'); Tasks = $cfgRustWin; Scope = 'affected' }
-        @{ Name = 'windows ffi manifest'; Paths = @('platforms/windows/core-ffi/Cargo.toml'); Tasks = $cfgRustWin; Scope = 'affected' }
-        @{ Name = 'android ffi source'; Paths = @('platforms/android/core-ffi/src/lib.rs'); Tasks = $cfgRustAndroid; Scope = 'affected' }
-        @{ Name = 'android ffi manifest'; Paths = @('platforms/android/core-ffi/Cargo.lock'); Tasks = $cfgRustAndroid; Scope = 'affected' }
-        @{ Name = 'macos ffi source'; Paths = @('platforms/macos/core-ffi/src/lib.rs'); Tasks = $cfgRustMac; Scope = 'affected' }
-        @{ Name = 'macos ffi manifest'; Paths = @('platforms/macos/core-ffi/Cargo.toml'); Tasks = $cfgRustMac; Scope = 'affected' }
+        # ---- 平台目录内嵌套 Cargo 清单：rust + 对应消费者 ----
         @{ Name = 'windows nested manifest'; Paths = @('platforms/windows/extra/Cargo.toml'); Tasks = $cfgRustWin; Scope = 'affected' }
-        @{ Name = 'windows abi header'; Paths = @('platforms/windows/include/clipbridge_core.h'); Tasks = $cfgRustWin; Scope = 'affected' }
-        @{ Name = 'android abi header'; Paths = @('platforms/android/include/clipbridge_core.h'); Tasks = $cfgRustAndroid; Scope = 'affected' }
-        @{ Name = 'macos abi header'; Paths = @('platforms/macos/include/clipbridge_core.h'); Tasks = $cfgRustMac; Scope = 'affected' }
         # ---- Rust 策略 / 工具链 ----
         @{ Name = 'rustfmt policy'; Paths = @('rustfmt.toml'); Tasks = $cfgRust; Scope = 'affected' }
         @{ Name = 'cargo deny policy'; Paths = @('deny.toml'); Tasks = $cfgRust; Scope = 'affected' }
@@ -229,7 +222,7 @@ try {
         @{ Name = 'windows production code'; Paths = @('platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS/App.xaml.cs'); Tasks = $cfgWin; Scope = 'affected' }
         @{ Name = 'windows core project'; Paths = @('platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS.Core/Services/CoreConfigBuilder.cs'); Tasks = $cfgWin; Scope = 'affected' }
         @{ Name = 'windows shared csproj'; Paths = @('platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS.Core/ClipBridgeShell_CS.Core.csproj'); Tasks = $cfgWin; Scope = 'affected' }
-        @{ Name = 'windows mstest source'; Paths = @('platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS.Tests.MSTest/CoreHostSmokeTests.cs'); Tasks = $cfgWin; Scope = 'affected' }
+        @{ Name = 'windows mstest source'; Paths = @('platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS.Tests.MSTest/CoreBindingProbeTests.cs'); Tasks = $cfgWin; Scope = 'affected' }
         @{ Name = 'windows mstest csproj'; Paths = @('platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS.Tests.MSTest/ClipBridgeShell_CS.Tests.MSTest.csproj'); Tasks = $cfgWin; Scope = 'affected' }
         @{ Name = 'windows app asset'; Paths = @('platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS/Assets/WindowIcon.ico'); Tasks = $cfgWin; Scope = 'affected' }
         @{ Name = 'windows app asset readme'; Paths = @('platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS/Assets/README.md'); Tasks = $cfgWin; Scope = 'affected' }
@@ -276,14 +269,14 @@ try {
         @{ Name = 'local script with trailing space'; Paths = @('scripts/build-windows-msix.ps1 '); Tasks = $allTasks; Scope = 'full' }
         # ---- 空变更与混合范围（按路径取并集）----
         @{ Name = 'empty change set'; Paths = @(); Tasks = $cfg; Scope = 'affected' }
-        @{ Name = 'mixed core + docs'; Paths = @('cb_core/src/lib.rs', 'docs/windows-build.md'); Tasks = $allTasks; Scope = 'affected' }
+        @{ Name = 'mixed core + docs'; Paths = @('crates/cb_core/src/lib.rs', 'docs/windows-build.md'); Tasks = $allTasks; Scope = 'affected' }
         @{ Name = 'mixed windows code + installer'; Paths = @('platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS/App.xaml.cs', 'platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS.Installer/Product.wxs'); Tasks = $cfgWin; Scope = 'affected' }
         @{ Name = 'mixed windows + android production'; Paths = @('platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS/App.xaml.cs', 'platforms/android/ClipBridgeShellAndroid/app/build.gradle.kts'); Tasks = $cfgWinAndroid; Scope = 'affected' }
-        @{ Name = 'mixed android ffi + macos header'; Paths = @('platforms/android/core-ffi/src/lib.rs', 'platforms/macos/include/clipbridge_core.h'); Tasks = $cfgRustAndroidMac; Scope = 'affected' }
+        @{ Name = 'mixed log store + windows production'; Paths = @('crates/cb_log_store/src/lib.rs', 'platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS/App.xaml.cs'); Tasks = $allTasks; Scope = 'affected' }
         @{ Name = 'mixed docs + packaging'; Paths = @('docs/windows-release.md', 'scripts/ci/setup-wix.ps1'); Tasks = $cfg; Scope = 'affected' }
         @{ Name = 'mixed docs + unknown'; Paths = @('docs/windows-release.md', 'mystery/file.bin'); Tasks = $allTasks; Scope = 'full' }
         @{ Name = 'mixed release workflow + docs'; Paths = @('.github/workflows/release-windows.yml', 'docs/ci-architecture.md'); Tasks = $cfg; Scope = 'affected' }
-        @{ Name = 'mixed installer + shared core'; Paths = @('platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS.Bundle/Bundle.wxs', 'cb_core/src/lib.rs'); Tasks = $allTasks; Scope = 'affected' }
+        @{ Name = 'mixed installer + shared core'; Paths = @('platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS.Bundle/Bundle.wxs', 'crates/cb_core/src/lib.rs'); Tasks = $allTasks; Scope = 'affected' }
     )
 
     foreach ($case in $classificationCases) {
@@ -311,7 +304,7 @@ try {
     }
 
     Test-Case 'classification: reasons are sanitized and cannot inject control characters' {
-        $weird = "cb_core/src/evil`npath.rs"
+        $weird = "crates/cb_core/src/evil`npath.rs"
         $plan = Get-CiPlanFromChangedPaths -Paths @($weird, "mystery/evil`r`npath.bin") -Commit $script:testCommit
         Assert-Equal $allTasks (Get-PlanTaskSet $plan) 'unknown path forces full'
         $json = ConvertTo-CiPlanJson -Plan $plan
@@ -325,7 +318,7 @@ try {
     }
 
     Test-Case 'mixed build input + docs does not mislabel false tasks as doc-only' {
-        $plan = Get-CiPlanFromChangedPaths -Paths @('docs/windows-build.md', 'platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS.Tests.MSTest/CoreHostSmokeTests.cs') -Commit $script:testCommit
+        $plan = Get-CiPlanFromChangedPaths -Paths @('docs/windows-build.md', 'platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS.Tests.MSTest/CoreBindingProbeTests.cs') -Commit $script:testCommit
         Assert-Equal $cfgWin (Get-PlanTaskSet $plan) 'windows test + docs task set'
         Assert-True (($plan.reasons.android -join ' ') -notmatch 'documentation/non-build') 'a real build input must not produce doc-only reasons'
     }
@@ -351,20 +344,20 @@ try {
         Assert-Equal 'affected' $plan.scope 'rename must stay affected'
     }
 
-    Test-Case 'rename union across platforms keeps both consumers' {
-        $entries = @(ConvertFrom-GitDiffNameStatusZ -Text "R100`0platforms/windows/core-ffi/src/lib.rs`0platforms/android/core-ffi/src/lib.rs`0")
+    Test-Case 'rename union across shared crates keeps every consumer' {
+        $entries = @(ConvertFrom-GitDiffNameStatusZ -Text "R100`0crates/cb_core_ffi/src/lib.rs`0crates/cb_log_store/src/lib.rs`0")
         $paths = @($entries | ForEach-Object { if ($_.OldPath) { $_.OldPath }; if ($_.Path) { $_.Path } })
         $plan = Get-CiPlanFromChangedPaths -Paths $paths -Commit $script:testCommit
-        Assert-Equal @('ci-config', 'rust', 'windows', 'android') (Get-PlanTaskSet $plan) 'rename union must include both platform consumers'
+        Assert-Equal $allTasks (Get-PlanTaskSet $plan) 'rename union must include every consumer of the shared crates'
     }
 
     Test-Case 'deleted inputs are still classified' {
         $installer = @(ConvertFrom-GitDiffNameStatusZ -Text "D`0platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS.Installer/Product.wxs`0")
         $plan = Get-CiPlanFromChangedPaths -Paths @($installer[0].Path) -Commit $script:testCommit
         Assert-Equal $cfg (Get-PlanTaskSet $plan) 'deleted installer must stay config-only'
-        $header = @(ConvertFrom-GitDiffNameStatusZ -Text "D`0platforms/windows/include/clipbridge_core.h`0")
-        $headerPlan = Get-CiPlanFromChangedPaths -Paths @($header[0].Path) -Commit $script:testCommit
-        Assert-Equal $cfgRustWin (Get-PlanTaskSet $headerPlan) 'deleted header must still be checked'
+        $sharedCrate = @(ConvertFrom-GitDiffNameStatusZ -Text "D`0crates/cb_log_store/src/lib.rs`0")
+        $sharedCratePlan = Get-CiPlanFromChangedPaths -Paths @($sharedCrate[0].Path) -Commit $script:testCommit
+        Assert-Equal $allTasks (Get-PlanTaskSet $sharedCratePlan) 'deleted shared crate input must still be checked'
     }
 
     Test-Case 'malformed diff status fails' {
@@ -372,7 +365,7 @@ try {
     }
 
     Test-Case 'plan reasons are bounded for GitHub output size' {
-        $paths = @(1..40 | ForEach-Object { "cb_core/src/file$_.rs" })
+        $paths = @(1..40 | ForEach-Object { "crates/cb_core/src/file$_.rs" })
         $plan = Get-CiPlanFromChangedPaths -Paths $paths -Commit $script:testCommit
         Assert-True (@($plan.reasons.rust).Count -le 21) 'reasons must be capped'
         Assert-Match (@($plan.reasons.rust) -join ' ') 'more matching input reason' 'capped reasons must state the truncation'
@@ -484,7 +477,7 @@ try {
     # ------------------------------------------------------------------
     Test-Case 'get-plan: changed paths output file is valid' {
         $out = Join-Path $script:tempRoot 'get-plan-changed.json'
-        $code = Invoke-CiScript (Join-Path $PSScriptRoot 'get-plan.ps1') @('-Commit', $script:testCommit, '-ChangedPaths', 'platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS.Tests.MSTest/CoreHostSmokeTests.cs', '-OutFile', $out)
+        $code = Invoke-CiScript (Join-Path $PSScriptRoot 'get-plan.ps1') @('-Commit', $script:testCommit, '-ChangedPaths', 'platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS.Tests.MSTest/CoreBindingProbeTests.cs', '-OutFile', $out)
         Assert-Equal 0 $code 'get-plan exit code'
         $plan = Read-CiPlan -Path $out
         Assert-Equal $cfgWin (Get-PlanTaskSet $plan) 'test-only plan task set'
@@ -517,7 +510,7 @@ try {
     }
 
     Test-Case 'get-plan: invalid commit fails' {
-        $code = Invoke-CiScript (Join-Path $PSScriptRoot 'get-plan.ps1') @('-Commit', 'not-a-sha', '-ChangedPaths', 'cb_core/src/lib.rs')
+        $code = Invoke-CiScript (Join-Path $PSScriptRoot 'get-plan.ps1') @('-Commit', 'not-a-sha', '-ChangedPaths', 'crates/cb_core/src/lib.rs')
         Assert-True ($code -ne 0) 'invalid commit must fail'
     }
 
@@ -550,18 +543,18 @@ try {
     }
 
     Test-Case 'get-plan: VerifyHead rejects forged commit' {
-        $code = Invoke-CiScript (Join-Path $PSScriptRoot 'get-plan.ps1') @('-Commit', ('b' * 40), '-ChangedPaths', 'cb_core/src/lib.rs', '-VerifyHead')
+        $code = Invoke-CiScript (Join-Path $PSScriptRoot 'get-plan.ps1') @('-Commit', ('b' * 40), '-ChangedPaths', 'crates/cb_core/src/lib.rs', '-VerifyHead')
         Assert-True ($code -ne 0) 'VerifyHead must reject a commit that is not HEAD'
     }
 
     Test-Case 'get-plan: changed files file input' {
         $file = Join-Path $script:tempRoot 'changed-files.txt'
-        [System.IO.File]::WriteAllText($file, "cb_core/src/lib.rs`nplatforms/android/include/clipbridge_core.h`n")
+        [System.IO.File]::WriteAllText($file, "crates/cb_core/src/lib.rs`ncrates/cb_log_store/src/lib.rs`n")
         $out = Join-Path $script:tempRoot 'get-plan-file.json'
         $code = Invoke-CiScript (Join-Path $PSScriptRoot 'get-plan.ps1') @('-Commit', $script:testCommit, '-ChangedFilesFile', $file, '-OutFile', $out)
         Assert-Equal 0 $code 'changed-files file exit code'
         $plan = Read-CiPlan -Path $out
-        Assert-Equal $allTasks (Get-PlanTaskSet $plan) 'shared core + header must require all consumers'
+        Assert-Equal $allTasks (Get-PlanTaskSet $plan) 'shared core + log store must require all consumers'
     }
 
     Test-Case 'get-plan: changed-files file does not trim path identity' {

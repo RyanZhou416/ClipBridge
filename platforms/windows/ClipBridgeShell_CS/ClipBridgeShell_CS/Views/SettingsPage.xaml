@@ -1,275 +1,44 @@
 <Page
     x:Class="ClipBridgeShell_CS.Views.SettingsPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-    xmlns:helpers="using:ClipBridgeShell_CS.Helpers"
-    xmlns:xaml="using:Microsoft.UI.Xaml"
-    xmlns:l="using:WinUI3Localizer"
-    mc:Ignorable="d"
-    xmlns:ctk="using:CommunityToolkit.WinUI.Controls"
-    xmlns:ui="using:CommunityToolkit.WinUI">
-    <Page.Resources>
-        <helpers:EnumToBooleanConverter x:Key="EnumToBooleanConverter" />
-        <!-- 模仿 WinUI Gallery 的分组标题样式 -->
-        <Style x:Key="GroupHeaderTextStyle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="15"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Padding" Value="0,0,0,0"/>
-            <Setter Property="Margin" Value="0,0,0,0"/>
-        </Style>
-    </Page.Resources>
-    <Grid>
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <!-- 固定页眉 -->
-            <RowDefinition Height="*"/>
-            <!-- 可滚动正文 -->
-        </Grid.RowDefinitions>
-        <!-- Row 0: 页眉（不随滚动），与内容同一中栏 -->
-        <StackPanel Grid.Row="0"
-              Padding="36,24,36,4">
-            <StackPanel MaxWidth="1064">
-            <TextBlock l:Uids.Uid="Shell_Settings.Text" 
-               Style="{StaticResource TitleTextBlockStyle}"/>
-            </StackPanel>
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <ScrollViewer>
+        <StackPanel
+            Padding="32"
+            Spacing="8">
+            <TextBlock
+                Style="{StaticResource PageTitleStyle}"
+                Text="{x:Bind ViewModel.Title}" />
+            <TextBlock
+                Style="{StaticResource BodyTextStyle}"
+                Text="{x:Bind ViewModel.StageText}" />
+
+            <TextBlock
+                Margin="0,12,0,0"
+                FontWeight="SemiBold"
+                Text="Host preferences" />
+            <TextBlock Text="{x:Bind ViewModel.ThemeText, Mode=OneWay}" />
+            <TextBlock Text="{x:Bind ViewModel.LanguageText, Mode=OneWay}" />
+            <TextBlock Text="{x:Bind ViewModel.CloseBehaviorText, Mode=OneWay}" />
+            <TextBlock Text="{x:Bind ViewModel.HotkeyText, Mode=OneWay}" />
+            <TextBlock Text="{x:Bind ViewModel.AutoPasteText, Mode=OneWay}" />
+            <TextBlock Text="{x:Bind ViewModel.LogsPageText, Mode=OneWay}" />
+            <TextBlock Text="{x:Bind ViewModel.LogRetentionText, Mode=OneWay}" />
+            <TextBlock Text="{x:Bind ViewModel.SettingsPath, Mode=OneWay}" />
+
+            <TextBlock
+                Margin="0,12,0,0"
+                FontWeight="SemiBold"
+                Text="Core diagnostics" />
+            <TextBlock Text="{x:Bind ViewModel.CoreStateLine, Mode=OneWay}" />
+            <TextBlock Text="{x:Bind ViewModel.CoreVersionLine, Mode=OneWay}" />
+            <TextBlock Text="{x:Bind ViewModel.CoreProfileLine, Mode=OneWay}" />
+            <TextBlock Text="{x:Bind ViewModel.CoreInstanceLine, Mode=OneWay}" />
+            <TextBlock Text="{x:Bind ViewModel.CoreDataRootLine, Mode=OneWay}" />
+            <TextBlock Text="{x:Bind ViewModel.CoreLogDirLine, Mode=OneWay}" />
+            <TextBlock Text="{x:Bind ViewModel.CoreLastErrorLine, Mode=OneWay}" />
+            <TextBlock Text="{x:Bind ViewModel.LogStoreLine, Mode=OneWay}" />
         </StackPanel>
-
-        <ScrollViewer Grid.Row="1"
-                      Padding="36,0,36,0"
-                VerticalScrollMode="Auto"
-                VerticalScrollBarVisibility="Auto"
-                HorizontalScrollMode="Disabled"
-                HorizontalScrollBarVisibility="Disabled">
-            <Border HorizontalAlignment="Stretch">
-                <StackPanel x:Name="ContentArea"
-                    MaxWidth="1064"
-                    HorizontalAlignment="Stretch"
-                    Spacing="{StaticResource SettingsGroupSpacing}"
-                    Padding="0,0,0,0"
-                    Margin="0,0,0,0">
-                    <StackPanel x:Name="SettingsGroupPersonalization" Spacing="{StaticResource SettingsItemSpacing}">
-                        <TextBlock l:Uids.Uid="Settings_Personalization" Style="{StaticResource GroupHeaderTextStyle}"/>
-                        <!-- 主题 -->
-                        <ctk:SettingsCard l:Uids.Uid="Settings_Theme"
-                                          HeaderIcon="{ui:FontIcon Glyph=&#xE771;}"
-                                          HorizontalAlignment="Stretch">
-							<ComboBox x:Name="ThemeCombo"
-									  Width="240"
-									  ItemsSource="{x:Bind ViewModel.ThemeOptions, Mode=OneWay}"
-									  DisplayMemberPath="Label"
-									  SelectedItem="{x:Bind ViewModel.SelectedThemeOption, Mode=TwoWay}" />
-
-						</ctk:SettingsCard>
-
-                        <!-- 语言设置区块 -->
-                        <ctk:SettingsCard l:Uids.Uid="Settings_LanguageCombo"
-                                          HeaderIcon="{ui:FontIcon Glyph=&#xE8C1;}"
-                                          HorizontalAlignment="Stretch">
-							<ComboBox x:Name="LanguageCombo"
-									  Width="240"
-									  ItemsSource="{x:Bind ViewModel.LanguageOptions, Mode=OneWay}"
-									  DisplayMemberPath="Label"
-									  SelectedItem="{x:Bind ViewModel.SelectedLanguageOption, Mode=TwoWay}" />
-						</ctk:SettingsCard>
-
-                        <!-- 背景图片设置 -->
-                        <ctk:SettingsCard l:Uids.Uid="Settings_BackgroundImage_SettingsCard"
-                                          HeaderIcon="{ui:FontIcon Glyph=&#xE8B9;}"
-                                          HorizontalAlignment="Stretch">
-							<StackPanel Spacing="10">
-								<StackPanel Orientation="Horizontal" Spacing="8">
-                                    <Button Click="SelectBackgroundImage_Click"
-                                            l:Uids.Uid="Settings_BackgroundImage_SelectButton"
-                                            Width="115"/>
-                                    <Button Click="ResetBackgroundImage_Click"
-                                            l:Uids.Uid="Settings_BackgroundImage_ResetButton"
-                                            Width="115"/>
-                                </StackPanel>
-                            </StackPanel>
-						</ctk:SettingsCard>
-
-                    </StackPanel>
-
-                    <StackPanel x:Name="SettingsGroupGeneral" Spacing="{StaticResource SettingsItemSpacing}" Visibility="Collapsed">
-                        <TextBlock l:Uids.Uid="Settings_General" Style="{StaticResource GroupHeaderTextStyle}"/>
-
-                        <ctk:SettingsCard l:Uids.Uid="Settings_CloseBehavior_SettingsCard"
-                                          HeaderIcon="{ui:FontIcon Glyph=&#xEDAE;}"
-                                          HorizontalAlignment="Stretch">
-                            <ComboBox Width="240"
-                                      ItemsSource="{x:Bind ViewModel.CloseBehaviorOptions, Mode=OneWay}"
-                                      DisplayMemberPath="Label"
-                                      SelectedItem="{x:Bind ViewModel.SelectedCloseBehaviorOption, Mode=TwoWay}" />
-                        </ctk:SettingsCard>
-
-                        <ctk:SettingsCard l:Uids.Uid="Settings_AutoStart_SettingsCard"
-                                          HeaderIcon="{ui:FontIcon Glyph=&#xE7E8;}"
-                                          HorizontalAlignment="Stretch"
-                                          Description="{x:Bind ViewModel.StartupStateDescription, Mode=OneWay}">
-                            <ComboBox Width="240"
-                                      ItemsSource="{x:Bind ViewModel.StartupMethodOptions, Mode=OneWay}"
-                                      DisplayMemberPath="Label"
-                                      SelectedItem="{x:Bind ViewModel.SelectedStartupMethodOption, Mode=TwoWay}" />
-                        </ctk:SettingsCard>
-                    </StackPanel>
-
-                    <!-- 性能：左上角标题，一条一个开关 -->
-                    <StackPanel x:Name="SettingsGroupPerformance" Spacing="{StaticResource SettingsItemSpacing}" Visibility="Collapsed">
-                        <TextBlock l:Uids.Uid="Settings_Performance" Style="{StaticResource GroupHeaderTextStyle}"/>
-                        <ctk:SettingsCard l:Uids.Uid="Settings_Performance_EnableAcrylicOnCards_SettingsCard"
-                                          HeaderIcon="{ui:FontIcon Glyph=&#xE9F5;}"
-                                          HorizontalAlignment="Stretch">
-                            <ToggleSwitch IsOn="{x:Bind ViewModel.EnableAcrylicOnCards, Mode=TwoWay}"
-                                         l:Uids.Uid="Settings_Performance_EnableAcrylicOnCards_ToggleSwitch"/>
-                        </ctk:SettingsCard>
-                        <ctk:SettingsCard l:Uids.Uid="Settings_Performance_EnableAcrylicOnStatsCards_SettingsCard"
-                                          HeaderIcon="{ui:FontIcon Glyph=&#xE9F5;}"
-                                          HorizontalAlignment="Stretch">
-                            <ToggleSwitch IsOn="{x:Bind ViewModel.EnableAcrylicOnStatsCards, Mode=TwoWay}"
-                                         l:Uids.Uid="Settings_Performance_EnableAcrylicOnStatsCards_ToggleSwitch"/>
-                        </ctk:SettingsCard>
-                        <ctk:SettingsCard l:Uids.Uid="Settings_LogsPage_Enable_SettingsCard"
-                                          HeaderIcon="{ui:FontIcon Glyph=&#xE8B7;}"
-                                          HorizontalAlignment="Stretch">
-                            <ToggleSwitch IsOn="{x:Bind ViewModel.EnableLogsPage, Mode=TwoWay}"
-                                         l:Uids.Uid="Settings_LogsPage_Enable_ToggleSwitch"/>
-                        </ctk:SettingsCard>
-                    </StackPanel>
-
-					<StackPanel x:Name="SettingsGroupClip" Spacing="{StaticResource SettingsItemSpacing}" Visibility="Collapsed">
-						<TextBlock l:Uids.Uid="Settings_Clip" Style="{StaticResource GroupHeaderTextStyle}"/>
-						<!-- 剪贴板捕获开关 -->
-						<ctk:SettingsCard l:Uids.Uid="Settings_IsClipboardCaptureEnabled_SettingsCard"
-										  HeaderIcon="{ui:FontIcon Glyph=&#xE8C1;}"
-										  HorizontalAlignment="Stretch">
-							<ToggleSwitch AutomationProperties.Name="simple ToggleSwitch"
-										  IsOn="{x:Bind ViewModel.IsClipboardCaptureEnabled, Mode=TwoWay}"
-										  l:Uids.Uid="Settings_IsClipboardCaptureEnabled_ToggleSwitch"/>
-						</ctk:SettingsCard>
-						
-						<!-- 核心开关 -->
-						<ctk:SettingsCard l:Uids.Uid="Settings_CoreService_SettingsCard"
-										  HeaderIcon="{ui:FontIcon Glyph=&#xE713;}"
-										  HorizontalAlignment="Stretch">
-							<ToggleSwitch x:Name="CoreToggleSwitch"
-										  AutomationProperties.Name="Core ToggleSwitch"
-										  Toggled="CoreToggleSwitch_Toggled"/>
-						</ctk:SettingsCard>
-
-						<!-- 主页显示的卡片数量 -->
-						<ctk:SettingsCard l:Uids.Uid="Settings_RecentItemsCount_SettingsCard"
-										  HeaderIcon="{ui:FontIcon Glyph=&#xE8C1;}"
-										  HorizontalAlignment="Stretch">
-							<NumberBox x:Name="RecentItemsCountBox"
-									   Value="{x:Bind ViewModel.RecentItemsCount, Mode=TwoWay}"
-									   Minimum="1"
-									   Maximum="50"
-									   SpinButtonPlacementMode="Inline"
-									   Width="180"
-									   HorizontalAlignment="Left"
-									   KeyDown="RecentItemsCountBox_KeyDown"
-									   LostFocus="RecentItemsCountBox_LostFocus"/>
-						</ctk:SettingsCard>
-					</StackPanel>
-
-					<!-- 数据库 -->
-					<StackPanel x:Name="SettingsGroupDatabase" Spacing="{StaticResource SettingsItemSpacing}" Visibility="Collapsed">
-						<TextBlock l:Uids.Uid="Settings_Database" Style="{StaticResource GroupHeaderTextStyle}"/>
-						<!-- 清空元数据库（core.db） -->
-						<ctk:SettingsCard l:Uids.Uid="Settings_DeleteCloudDb_SettingsCard"
-								  HeaderIcon="{ui:FontIcon Glyph=&#xE74D;}"
-								  HorizontalAlignment="Stretch">
-							<Button Click="DeleteCloudDb_Click"
-							Width="180"
-							l:Uids.Uid="Settings_DeleteCloudDb_Button"/>
-						</ctk:SettingsCard>
-
-						<!-- 删除缓存库（CAS blobs/tmp） -->
-						<ctk:SettingsCard l:Uids.Uid="Settings_DeleteCache_SettingsCard"
-								  HeaderIcon="{ui:FontIcon Glyph=&#xE74D;}"
-								  HorizontalAlignment="Stretch">
-							<Button Click="DeleteCache_Click"
-							Width="180"
-							l:Uids.Uid="Settings_DeleteCache_Button"/>
-						</ctk:SettingsCard>
-
-						<!-- 导出备份（恢复入口是下面同组的“从备份恢复”） -->
-						<ctk:SettingsCard l:Uids.Uid="Settings_ExportBackup_SettingsCard"
-								  HeaderIcon="{ui:FontIcon Glyph=&#xE74E;}"
-								  HorizontalAlignment="Stretch">
-							<StackPanel Spacing="8" HorizontalAlignment="Stretch">
-								<CheckBox x:Name="ExportBackupIncludeContent"
-										  l:Uids.Uid="Settings_ExportBackup_IncludeContent"/>
-								<StackPanel Orientation="Horizontal" Spacing="8">
-									<ProgressRing x:Name="ExportBackupProgress"
-												  Width="20"
-												  Height="20"
-												  IsActive="False"
-												  Visibility="Collapsed"/>
-									<Button x:Name="ExportBackupButton"
-											Click="ExportBackup_Click"
-											Width="180"
-											l:Uids.Uid="Settings_ExportBackup_Button"/>
-								</StackPanel>
-							</StackPanel>
-						</ctk:SettingsCard>
-
-						<!-- 从备份恢复（F3：覆盖式恢复 → 关闭 Core → cb_restore_backup → 重新 init） -->
-						<ctk:SettingsCard l:Uids.Uid="Settings_RestoreBackup_SettingsCard"
-								  HeaderIcon="{ui:FontIcon Glyph=&#xE777;}"
-								  HorizontalAlignment="Stretch">
-							<StackPanel Orientation="Horizontal" Spacing="8">
-								<ProgressRing x:Name="RestoreBackupProgress"
-											  Width="20"
-											  Height="20"
-											  IsActive="False"
-											  Visibility="Collapsed"/>
-								<Button x:Name="RestoreBackupButton"
-										Click="RestoreBackup_Click"
-										Width="180"
-										l:Uids.Uid="Settings_RestoreBackup_Button"/>
-							</StackPanel>
-						</ctk:SettingsCard>
-
-						<!-- 清除本地证书 -->
-						<ctk:SettingsCard l:Uids.Uid="Settings_ClearLocalCert_SettingsCard"
-								  HeaderIcon="{ui:FontIcon Glyph=&#xE74D;}"
-								  HorizontalAlignment="Stretch">
-							<Button Click="ClearLocalCert_Click"
-							Width="180"
-							l:Uids.Uid="Settings_ClearLocalCert_Button"/>
-						</ctk:SettingsCard>
-					</StackPanel>
-
-					<!-- Debugging -->
-					<StackPanel x:Name="SettingsGroupDebugging" Spacing="{StaticResource SettingsItemSpacing}" Visibility="Collapsed">
-                        <TextBlock l:Uids.Uid="Settings_Debugging" Style="{StaticResource GroupHeaderTextStyle}"/>
-                        <!-- 用于显示应用文件夹路径，可删除 -->
-                        <ctk:SettingsCard l:Uids.Uid="Settings_Reset_SettingsCard"
-                                          HeaderIcon="{ui:FontIcon Glyph=&#xEBC4;}"
-                                          HorizontalAlignment="Stretch">
-                                <Button Click="ResetSettings_Click" Width="180" l:Uids.Uid="Settings_Reset_Button"/>
-                        </ctk:SettingsCard>
-
-                        <ctk:SettingsCard l:Uids.Uid="Settings_ShowLocalFolder_SettingsCard"
-                                          HeaderIcon="{ui:FontIcon Glyph=&#xE71B;}"
-                                          HorizontalAlignment="Stretch">
-                            <Button Click="ShowLocalFolder_Click" Width="180" l:Uids.Uid="Settings_ShowLocalFolder_Button"/>
-                        </ctk:SettingsCard>
-                    </StackPanel>
-
-					
-					<StackPanel x:Name="SettingsGroupAbout" Spacing="{StaticResource SettingsItemSpacing}" Visibility="Collapsed">
-                        <TextBlock l:Uids.Uid="Settings_About" Style="{StaticResource GroupHeaderTextStyle}"/>
-                        <TextBlock l:Uids.Uid="AppName"/>
-                        <TextBlock l:Uids.Uid="Settings_AboutDescription"/>
-                        <HyperlinkButton x:Name="LicenseLink" l:Uids.Uid="SettingsPage_LicenseLink" Click="LicenseLink_Click"/>
-                        <HyperlinkButton x:Name="GitHubLink" l:Uids.Uid="SettingsPage_GitHubLink" Click="GitHubLink_Click"/>
-                    </StackPanel>
-                </StackPanel>
-            </Border>
-        </ScrollViewer>
-    </Grid>
+    </ScrollViewer>
 </Page>

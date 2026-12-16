@@ -1,59 +1,47 @@
-using ClipBridgeShell_CS.Contracts.Services;
-using ClipBridgeShell_CS.ViewModels;
 using ClipBridgeShell_CS.Views;
-
-using CommunityToolkit.Mvvm.ComponentModel;
-
-using Microsoft.UI.Xaml.Controls;
 
 namespace ClipBridgeShell_CS.Services;
 
-public class PageService : IPageService
+/// <summary>
+/// Fixed navigation keys for the M5.0 shell. The page set is intentionally flat:
+/// Home / History / Transfers / Devices / Logs / Settings.
+/// </summary>
+public static class ShellPageKeys
 {
-    private readonly Dictionary<string, Type> _pages = new();
+    public const string Home = "Home";
 
-    public PageService()
-    {
-        Configure<MainViewModel, MainPage>();
-        Configure<HistoryViewModel, HistoryPage>();
-        Configure<DevicesViewModel, DevicesPage>();
-        Configure<LogsViewModel, LogsPage>();
-        Configure<SettingsViewModel, SettingsPage>();
-    }
+    public const string History = "History";
+
+    public const string Transfers = "Transfers";
+
+    public const string Devices = "Devices";
+
+    public const string Logs = "Logs";
+
+    public const string Settings = "Settings";
+}
+
+public sealed class PageService
+{
+    private static readonly IReadOnlyDictionary<string, Type> PageTypes =
+        new Dictionary<string, Type>(StringComparer.Ordinal)
+        {
+            [ShellPageKeys.Home] = typeof(HomePage),
+            [ShellPageKeys.History] = typeof(HistoryPage),
+            [ShellPageKeys.Transfers] = typeof(TransfersPage),
+            [ShellPageKeys.Devices] = typeof(DevicesPage),
+            [ShellPageKeys.Logs] = typeof(LogsPage),
+            [ShellPageKeys.Settings] = typeof(SettingsPage),
+        };
 
     public Type GetPageType(string key)
     {
-        Type? pageType;
-        lock (_pages)
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        if (PageTypes.TryGetValue(key, out var pageType))
         {
-            if (!_pages.TryGetValue(key, out pageType))
-            {
-                throw new ArgumentException($"Page not found: {key}. Did you forget to call PageService.Configure?");
-            }
+            return pageType;
         }
 
-        return pageType;
-    }
-
-    private void Configure<VM, V>()
-        where VM : ObservableObject
-        where V : Page
-    {
-        lock (_pages)
-        {
-            var key = typeof(VM).FullName!;
-            if (_pages.ContainsKey(key))
-            {
-                throw new ArgumentException($"The key {key} is already configured in PageService");
-            }
-
-            var type = typeof(V);
-            if (_pages.ContainsValue(type))
-            {
-                throw new ArgumentException($"This type is already configured with key {_pages.First(p => p.Value == type).Key}");
-            }
-
-            _pages.Add(key, type);
-        }
+        throw new ArgumentException($"Unknown page key: {key}", nameof(key));
     }
 }

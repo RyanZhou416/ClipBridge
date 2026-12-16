@@ -1,27 +1,32 @@
-﻿*Recommended Markdown Viewer: [Markdown Editor](https://marketplace.visualstudio.com/items?itemName=MadsKristensen.MarkdownEditor2)*
+# ClipBridge Windows shell (Unpackaged WinUI 3)
 
-## Getting Started
+M5.0 skeleton for the Windows shell. Windows is delivered as a single
+**Unpackaged WinUI 3** application; MSIX packaging is out of scope.
 
-Browse and address `TODO:` comments in `View -> Task List` to learn the codebase and understand next steps for turning the generated code into production code.
+## Layout
 
-Explore the [WinUI Gallery](https://www.microsoft.com/store/productId/9P3JFPWWDZRC) to learn about available controls and design patterns.
+- `App.xaml` / `App.xaml.cs` — DI container, window-before-Core startup order.
+- `MainWindow` — hosts `Views/ShellPage`.
+- `Views/ShellPage` — fixed 6-entry `NavigationView` (`Home` / `History` /
+  `Transfers` / `Devices` / `Logs` / `Settings`) plus the Core status strip.
+- `Services/LocalSettingsService` — source-generated `System.Text.Json` host
+  preferences (`<app_data_dir>/settings.json`).
+- `Services/ThemeSelectorService`, `PageService`, `NavigationService` — theme and
+  navigation infrastructure.
+- `Helpers/StartupTrace.cs` — opt-in `CB_STARTUP_TRACE=1` marks. The local
+  `Helpers/DragPerfProbe.cs` probe is intentionally left untouched.
 
-Relaunch Template Studio to modify the project by right-clicking on the project in `View -> Solution Explorer` then selecting `Add -> New Item (Template Studio)`.
+## Native delivery
 
-## Publishing
+The shell loads the single native delivery library `cb_core_ffi.dll` built from
+`crates/cb_core_ffi`. The project targets `BuildCoreFfi` / `CopyCoreFfiDll` accept
+`-p:SkipRustBuild=true`, `-p:RequireCoreFfi=true`, and `-p:RustTargetDir=<dir>`
+for CI. Control-plane access uses only the generated bindings; the only
+hand-written native interop is the five `cb_data_*` primitives in
+`ClipBridgeShell_CS.Core/Native/CoreDataPlane.cs`.
 
-For projects with MSIX packaging, right-click on the application project and select `Package and Publish -> Create App Packages...` to create an MSIX package.
+## M5.0 scope
 
-For projects without MSIX packaging, follow the [deployment guide](https://docs.microsoft.com/windows/apps/windows-app-sdk/deploy-unpackaged-apps) or add the `Self-Contained` Feature to enable xcopy deployment.
-
-## CI Pipelines
-
-See [README.md](https://github.com/microsoft/TemplateStudio/blob/main/docs/WinUI/pipelines/README.md) for guidance on building and testing projects in CI pipelines.
-
-## Changelog
-
-See [releases](https://github.com/microsoft/TemplateStudio/releases) and [milestones](https://github.com/microsoft/TemplateStudio/milestones).
-
-## Feedback
-
-Bugs and feature requests should be filed at https://aka.ms/templatestudio.
+The six pages show the stage placeholder and a read-only `CoreDiagnostics`
+projection. Core unlock/DPAPI storage, event Stores, clipboard ingest, QuickPaste,
+Devices, Transfers, and the full Logs page land in M5.1–M5.7.

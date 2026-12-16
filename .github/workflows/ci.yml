@@ -242,7 +242,7 @@ jobs:
         with:
           global-json-file: global.json
 
-      # WinUI shell 的 BeforeBuild 会构建 core-ffi-windows；缓存 Rust 依赖产物，
+      # windows.ps1 以 --locked 构建当前提交的 cb_core_ffi.dll；缓存 Rust 依赖产物，
       # 但工作区 crate 仍按当前源码重编（缓存命中不等于源码构建通过）。
       - name: Cache cargo (rust-cache, Windows native)
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

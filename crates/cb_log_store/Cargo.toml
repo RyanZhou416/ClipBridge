@@ -1,0 +1,18 @@
+[package]
+name = "cb_log_store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+parking_lot = "0.12"
+rusqlite = { version = "0.41", features = ["bundled"] }
+serde_json = "1"
+thiserror = "2"
+uniffi = "=0.31.0"
+
+[dev-dependencies]
+tempfile = "3"

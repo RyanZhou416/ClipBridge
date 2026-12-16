@@ -1,63 +1,59 @@
-using ClipBridgeShell_CS.Contracts.Services;
-using ClipBridgeShell_CS.Helpers;
-
 using Microsoft.UI.Xaml;
 
 namespace ClipBridgeShell_CS.Services;
 
-public class ThemeSelectorService : IThemeSelectorService
+/// <summary>
+/// Applies the persisted host theme to the window content. Light/Dark/System are
+/// stored as stable strings in <see cref="HostPreferences"/>.
+/// </summary>
+public sealed class ThemeSelectorService
 {
-    private const string SettingsKey = "AppBackgroundRequestedTheme";
+    private readonly LocalSettingsService _settings;
 
-    public ElementTheme Theme { get; set; } = ElementTheme.Default;
-
-    private readonly ILocalSettingsService _localSettingsService;
-
-    public ThemeSelectorService(ILocalSettingsService localSettingsService)
+    public ThemeSelectorService(LocalSettingsService settings)
     {
-        _localSettingsService = localSettingsService;
+        _settings = settings;
     }
 
-    public async Task InitializeAsync()
-    {
-        Theme = await LoadThemeFromSettingsAsync();
-        await Task.CompletedTask;
-    }
+    public ElementTheme Theme { get; private set; } = ElementTheme.Default;
 
-    public async Task SetThemeAsync(ElementTheme theme)
+    public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
-        Theme = theme;
-
-        await SetRequestedThemeAsync();
-        await SaveThemeInSettingsAsync(Theme);
-    }
-
-    public async Task SetRequestedThemeAsync()
-    {
-        if (App.MainWindow?.Content is FrameworkElement rootElement)
+        try
         {
-            rootElement.RequestedTheme = Theme;
-
-            TitleBarHelper.UpdateTitleBar(Theme);
+            var preferences = await _settings.LoadAsync(cancellationToken).ConfigureAwait(true);
+            Theme = ParseTheme(preferences.Theme);
         }
-
-        await Task.CompletedTask;
-    }
-
-    private async Task<ElementTheme> LoadThemeFromSettingsAsync()
-    {
-        var themeName = await _localSettingsService.ReadSettingAsync<string>(SettingsKey);
-
-        if (Enum.TryParse(themeName, out ElementTheme cacheTheme))
+        catch (Exception)
         {
-            return cacheTheme;
+            Theme = ElementTheme.Default;
         }
-
-        return ElementTheme.Default;
     }
 
-    private async Task SaveThemeInSettingsAsync(ElementTheme theme)
+    public async Task SetThemeAsync(
+        string themeName,
+        CancellationToken cancellationToken = default)
     {
-        await _localSettingsService.SaveSettingAsync(SettingsKey, theme.ToString());
+        ArgumentException.ThrowIfNullOrWhiteSpace(themeName);
+        var preferences = _settings.Current with { Theme = themeName };
+        await _settings.SaveAsync(preferences, cancellationToken).ConfigureAwait(true);
+        Theme = ParseTheme(themeName);
+        ApplyToMainWindow();
     }
+
+    public void ApplyToMainWindow()
+    {
+        if (App.MainWindow?.Content is FrameworkElement root)
+        {
+            root.RequestedTheme = Theme;
+        }
+    }
+
+    private static ElementTheme ParseTheme(string? themeName) =>
+        themeName?.Trim().ToLowerInvariant() switch
+        {
+            "light" => ElementTheme.Light,
+            "dark" => ElementTheme.Dark,
+            _ => ElementTheme.Default,
+        };
 }

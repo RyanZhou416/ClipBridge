@@ -3,6 +3,10 @@
     Windows native + C# CI entry point (Release / x64 / win-x64 / R2R).
 .PARAMETER OutDir
     Directory for logs, test reports and windows-summary.json. Relative to the repository root.
+.PARAMETER CheckBindings
+    Require the UniFFI C# binding zero-diff gate (scripts/generate-bindings.ps1 -Check).
+    Without this switch the gate runs automatically when uniffi-bindgen-cs is on PATH; when
+    the tool is absent the check is recorded as skipped.
 .NOTES
     Requires PowerShell 7 and the .NET 10 SDK (dotnet package list --format json --output-version 1).
     The Rust core DLL is built once with locked dependencies, then restore/build/test run with
@@ -10,7 +14,10 @@
     job instead of producing a warning. No MSIX packaging, deployment, signing or secrets are used.
 #>
 [CmdletBinding()]
-param([string]$OutDir = 'dist/ci/windows')
+param(
+    [string]$OutDir = 'dist/ci/windows',
+    [switch]$CheckBindings
+)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
@@ -33,23 +40,22 @@ $publishReadyToRun = $true
 $rustTarget = 'x86_64-pc-windows-msvc'
 $cargoTargetRoot = Join-Path $repo 'target'
 $rustTargetDir = Join-Path $cargoTargetRoot "$rustTarget/release"
-$coreDll = Join-Path $rustTargetDir 'core_ffi_windows.dll'
+$coreDll = Join-Path $rustTargetDir 'cb_core_ffi.dll'
+$generatedBindingsDir = Join-Path $repo 'platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS.Core/Native/Generated'
 
 $shellProject = Join-Path $repo 'platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS/ClipBridgeShell_CS.csproj'
 $coreProject = Join-Path $repo 'platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS.Core/ClipBridgeShell_CS.Core.csproj'
 $testProject = Join-Path $repo 'platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS.Tests.MSTest/ClipBridgeShell_CS.Tests.MSTest.csproj'
 $projects = [ordered]@{ core = $coreProject; shell = $shellProject; tests = $testProject }
 
-# Mandatory suites are identified by TRX class name. They cover the native positive lifecycle,
-# data isolation, native negative paths and migration/credential regressions; the total number of
-# tests is deliberately NOT pinned here.
+# Mandatory suites are identified by TRX class name. They are the M5.0 native probe suites:
+# binding surface, cb_data_* data plane, callback silence after shutdown and cb_log_store.
+# The total number of tests is deliberately NOT pinned here.
 $requiredSuites = @(
-    'ClipBridgeShell_CS.Tests.MSTest.CoreHostSmokeTests',
-    'ClipBridgeShell_CS.Tests.MSTest.CoreHostDataIsolationTests',
-    'ClipBridgeShell_CS.Tests.MSTest.CoreNativeLoadNegativeTests',
-    'ClipBridgeShell_CS.Tests.MSTest.MsixLegacyImportTests',
-    'ClipBridgeShell_CS.Tests.MSTest.AccountFailClosedTests',
-    'ClipBridgeShell_CS.Tests.MSTest.CredentialStoreTests'
+    'ClipBridgeShell_CS.Tests.MSTest.CoreBindingProbeTests',
+    'ClipBridgeShell_CS.Tests.MSTest.DataPlaneProbeTests',
+    'ClipBridgeShell_CS.Tests.MSTest.CallbackSilenceProbeTests',
+    'ClipBridgeShell_CS.Tests.MSTest.LogStoreProbeTests'
 )
 
 $configProps = @(
@@ -64,9 +70,9 @@ $strictNativeProps = @(
     "-p:RustTargetDir=$rustTargetDir"
 )
 $noPackagingProps = @(
-    '-p:GenerateAppxPackageOnBuild=false',
-    '-p:AppxPackageSigningEnabled=false',
-    '-p:AppxSymbolPackageEnabled=false'
+    # Unpackaged WinUI 3 only: keep the harmless MSIX auto-package switch off so a normal
+    # build/test run can never emit or sign an MSIX package.
+    '-p:GenerateAppxPackageOnBuild=false'
 )
 
 $checks = [System.Collections.Generic.List[object]]::new()
@@ -85,6 +91,7 @@ $summary = [ordered]@{
     publishReadyToRun    = $publishReadyToRun
     toolchain            = [ordered]@{}
     nativeEvidence       = [ordered]@{}
+    bindingsEvidence     = [ordered]@{ checked = $false; generator = $null; status = 'not-run'; reason = $null; log = $null }
     formatEvidence       = [ordered]@{ verified = $false; command = 'dotnet format --verify-no-changes'; projects = @() }
     nugetEvidence        = [ordered]@{}
     testsEvidence        = [ordered]@{}
@@ -322,7 +329,7 @@ try {
     # 1) Build the current commit's x64 Rust DLL once, locked, then reuse it for every dotnet step.
     $currentStep = 'cargo'
     $cargo = Invoke-Native -Name 'cargo-build' -FilePath 'cargo' -Arguments @(
-        'build', '-p', 'core-ffi-windows', '--release', '--locked',
+        'build', '-p', 'cb_core_ffi', '--release', '--locked',
         '--target', $rustTarget, '--target-dir', $cargoTargetRoot
     )
     Assert-NativeSuccess $cargo
@@ -330,11 +337,11 @@ try {
         throw "cargo succeeded but '$coreDll' was not produced."
     }
     $dllInfo = Get-Item -LiteralPath $coreDll
-    if ($dllInfo.Length -le 0) { throw "core_ffi_windows.dll is empty: $coreDll" }
+    if ($dllInfo.Length -le 0) { throw "cb_core_ffi.dll is empty: $coreDll" }
     Assert-PeX64 $coreDll
     $dllHash = (Get-FileHash -LiteralPath $coreDll -Algorithm SHA256).Hash
     $summary.nativeEvidence = [ordered]@{
-        crate                  = 'core-ffi-windows'
+        crate                  = 'cb_core_ffi'
         target                 = $rustTarget
         configuration          = 'release'
         locked                 = $true
@@ -348,6 +355,44 @@ try {
         buildExitCode          = $null
     }
 
+    # 1b) The FFI surface gate also verifies the actual PE export table of this DLL
+    #     (the shared source-level check runs in the rust job on Linux).
+    $currentStep = 'ffi-surface'
+    $ffiSurface = Invoke-Native -Name 'ffi-surface' -FilePath 'pwsh' -Arguments @(
+        '-NoProfile', '-File', (Join-Path $repo 'scripts/verify-ffi-surface.ps1'), '-BinaryPath', $coreDll
+    )
+    Assert-NativeSuccess $ffiSurface
+
+    # 1c) UniFFI C# bindings zero-diff gate. Run it whenever the pinned generator is present;
+    #     -CheckBindings turns a missing generator into a hard failure instead of a recorded skip.
+    $currentStep = 'bindings'
+    $bindgen = Get-Command -Name 'uniffi-bindgen-cs' -ErrorAction SilentlyContinue
+    if ($CheckBindings -and $null -eq $bindgen) {
+        throw 'Bindings zero-diff check was requested (-CheckBindings), but uniffi-bindgen-cs was not found on PATH.'
+    }
+    if ($null -ne $bindgen) {
+        $bindings = Invoke-Native -Name 'bindings-check' -FilePath 'pwsh' -Arguments @(
+            '-NoProfile', '-File', (Join-Path $repo 'scripts/generate-bindings.ps1'), '-Check', '-BinaryPath', $coreDll
+        )
+        $summary.bindingsEvidence = [ordered]@{
+            checked   = $true
+            generator = [string]$bindgen.Source
+            status    = if ($bindings.ExitCode -eq 0) { 'passed' } else { 'failed' }
+            reason    = $null
+            log       = $bindings.Log
+        }
+        Assert-NativeSuccess $bindings
+    } else {
+        $summary.bindingsEvidence = [ordered]@{
+            checked   = $false
+            generator = $null
+            status    = 'skipped'
+            reason    = 'uniffi-bindgen-cs not found on PATH; pass -CheckBindings to make this gate mandatory'
+            log       = $null
+        }
+        Write-Host '[bindings-check] SKIP: uniffi-bindgen-cs not found on PATH (pass -CheckBindings to require it).'
+    }
+
     # 2) Restore with the exact same configuration/platform/RID/R2R properties used by build/test.
     $currentStep = 'restore'
     foreach ($entry in $projects.GetEnumerator()) {
@@ -358,10 +403,14 @@ try {
     # 3) Blocking format gate for every owned Windows project (no continue-on-error).
     $currentStep = 'format'
     $formatProjects = [System.Collections.Generic.List[object]]::new()
+    $formatExclude = $generatedBindingsDir.Replace('\', '/')
     foreach ($entry in $projects.GetEnumerator()) {
-        $format = Invoke-Native -Name "format-$($entry.Key)" -FilePath 'dotnet' -Arguments @(
-            'format', [string]$entry.Value, '--verify-no-changes', '--no-restore'
-        )
+        $formatArguments = @('format', [string]$entry.Value, '--verify-no-changes', '--no-restore')
+        if (Test-Path -LiteralPath $generatedBindingsDir -PathType Container) {
+            # UniFFI-generated files are not hand-editable and must not be rewritten by dotnet format.
+            $formatArguments += @('--exclude', $formatExclude)
+        }
+        $format = Invoke-Native -Name "format-$($entry.Key)" -FilePath 'dotnet' -Arguments $formatArguments
         $formatProjects.Add([ordered]@{ name = [string]$entry.Key; path = [string]$entry.Value; exitCode = $format.ExitCode })
         Assert-NativeSuccess $format
     }
@@ -434,6 +483,10 @@ try {
             Write-Host ("  suite {0}: discovered={1} executed={2} passed={3} failed={4} skipped={5}" -f `
                 $suite.name, $suite.discovered, $suite.executed, $suite.passed, $suite.failed, $suite.skipped)
         }
+    }
+
+    if ($summary.bindingsEvidence.Count -gt 0) {
+        Write-Host "bindings: checked=$($summary.bindingsEvidence.checked) status=$($summary.bindingsEvidence.status)"
     }
 
     $json = $summary | ConvertTo-Json -Depth 12

@@ -1,16 +1,11 @@
-#顶层Cargo.toml
 [workspace]
 resolver = "2"
 
 members = [
-    "cb_core",
+    "crates/cb_core",
     "crates/cb_core_ffi",
-    "platforms/windows/core-ffi",
-    "platforms/android/core-ffi",
-    "platforms/macos/core-ffi",
+    "crates/cb_log_store",
 ]
-
-# 如果以后新增子工程，按相对路径加到 members 即可
 
 [workspace.package]
 edition = "2021"
@@ -18,6 +13,7 @@ authors = ["Ryan Zhou <zxr1269335000@gmail.com>"]
 description = "A cross-platform clipboard sync tool."
 license = "MIT"
 repository = "https://github.com/RyanZhou416/ClipBridge"
+version = "0.1.0"
 
 # 发布构建：薄 LTO + 单 codegen unit + 剥离符号，减小 cdylib 体积
 # 注意：不要加 panic = "abort"，FFI 边界依赖 std::panic::catch_unwind

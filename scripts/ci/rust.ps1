@@ -38,7 +38,12 @@ try {
     $summary.commit = [string]$commit
     Invoke-Check 'toolchain' 'rustc' @('--version', '--verbose')
     Invoke-Check 'format' 'cargo' @('fmt', '--all', '--', '--check')
-    Invoke-Check 'clippy' 'cargo' @('clippy', '--workspace', '--all-targets', '--locked', '--', '-D', 'warnings')
+    Invoke-Check 'clippy' 'cargo' @(
+        'clippy', '--workspace', '--all-targets', '--locked', '--',
+        '-D', 'warnings',
+        '-D', 'clippy::disallowed_methods',
+        '-D', 'clippy::disallowed_types'
+    )
     Invoke-Check 'test' 'cargo' @('test', '--workspace', '--locked', '--', '--color', 'never')
     $summary.tests = Get-CargoTestSummary -Text ([IO.File]::ReadAllText((Join-Path $out 'test.log')))
     Invoke-Check 'ffi-surface' 'pwsh' @('-NoProfile', '-File', (Join-Path $repo 'scripts/verify-ffi-surface.ps1'))
