@@ -71,7 +71,7 @@ MSIX 是**独立脚本** `scripts/build-windows-msix.ps1`（不进 `build-window
 ## MSIX 渠道（Store）
 
 > Store 提交材料/清单见 [msix-store-submission.md](msix-store-submission.md)。
-> （v3 现行数据布局）MSIX 首次启动会从真实 `%LOCALAPPDATA%\ClipBridge` 做一致性快照导入到 LocalState（`core.db`/`logs.db` 用 `VACUUM INTO`，复制 `tls` 与设置，CAS 缓存默认跳过）；失败回滚、源目录只读，sentinel/一次性提示见 ADR-005。v4 切代后数据根内部转为 Profile 物理隔离目录（`profiles/<profile_id>/state.db` + `blobs/`，见 [architecture-v4.md](<architecture-v4.md>) §5.1 / §8.2）。
+> **架构注记**：MSIX/Store 渠道与 MSIX 首次启动数据导入已退出当前交付范围，Windows 只采用 Unpackaged WinUI 3（MSI / 用户 EXE / 便携 ZIP）；本节保留为历史记录。数据根统一为 `%LOCALAPPDATA%\ClipBridge` 下的 `profiles/<profile_id>/`（`state.db` + `blobs/`），不做旧数据导入（见 [architecture.md](<architecture.md>) §5.1 / §8）。
 
 ### 命令与前置条件
 

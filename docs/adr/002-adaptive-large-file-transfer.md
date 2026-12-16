@@ -1,11 +1,11 @@
 # ADR-002：大文件传输的自适应设计（体积 × 网络）
 
-- 状态：**已落地于 v3（阶段 A / B1 / B2 / C1）；v4 已升级替代**
+- 状态：**已落地（阶段 A / B1 / B2 / C1）；当前架构已用 `iroh 1.x` + `BLAKE3/bao-tree` 升级替代**
 - 日期：2026-11-06
 - 前置数据：本文所有"实测"均来自本机（Ryzen 9 9950X3D / 32 逻辑核 / NVMe / 回环），
   release 构建，见 `hub_concurrency_probe`、`perf_probe` 与 ETW/微基准归因。
 
-> **v4 架构注记（2026-12-15）**：多流自适应与控制/数据分离思想被 v4 承接，但底座升级为 `iroh 1.x`（`noq`）+ `BLAKE3 + bao-tree`（16 KiB 验证组边收边验、全路径安全续传）；原 `quinn`、SHA-256、C1 与 `PROTOCOL_VERSION = 6` 相关实测仅作为 v3 历史实证记录。v4 的传输、校验与续传规则以 [ADR-012](012-architecture-v4-reset.md) 与 [architecture-v4.md](../architecture-v4.md) 为准。
+> **架构注记**：多流自适应与控制/数据分离思想由当前架构承接，底座为 `iroh 1.x`（`noq`）+ `BLAKE3 + bao-tree`（16 KiB 验证组边收边验、全路径安全续传）；原 `quinn`、SHA-256、C1 与 `PROTOCOL_VERSION = 6` 相关实测是当时的历史记录。当前传输、校验与续传规则以 [ADR-012](012-architecture-reset.md) 与 [architecture.md](../architecture.md) 为准。
 
 ## 1. 问题陈述
 
@@ -288,7 +288,7 @@ confidence, updated_ts），下次对同一设备直接以该值起步（跳过�
   分配；被占用的端口**跳过并继续向后找**（最多扫 64 个），通告的是实际绑定成功
   的端口；P 接近 65535 时停止分配（不回绕到低端口）。数据端口数少于请求数时
   按实际数量运行，全部失败则退化为单连接。
-- 通告：`Hello` / `HelloAck` 增加 `data_ports: Vec<u16>`（v6）。元素语义：
+- 通告：`Hello` / `HelloAck` 增加 `data_ports: Vec<u16>`（协议版本 6）。元素语义：
   - 非 0：对端已绑定的数据端口（`P+1..`），可以对它建立独立 QUIC 连接；
   - `0`：**控制连接哨兵**（真实 UDP 端口不可能为 0），表示"用已有控制连接"。
     控制连接也占一个池槽位，池大小正好是 K，轮转后并发 peer 能铺满全部 endpoint。
@@ -421,4 +421,3 @@ C1 在单机回环上用 `CB_QUIC_WORKERS` 做了 CPU 非饱和对照：探针�
 而每条数据连接要多付一次 OPAQUE 握手、公网端口可能不可达（每个大传输最多多等 ~8s 才回退）。
 因此 **`CB_QUIC_DATA_ENDPOINTS` 默认改为 1（单端点，等于引入多端点前的行为）**，
 多端点保留为实验开关，等 10G 真机 + C2（单文件跨连接分片）再评估。
-

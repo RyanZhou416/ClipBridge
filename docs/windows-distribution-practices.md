@@ -55,9 +55,9 @@
 - 便携版与安装版互斥（不要把 portable 标记带进安装目录）。
 - CB 的 `ClipBridge.portable` 标记 + `<exeDir>\data` 与这一约定一致；差别是 VS Code 用固定目录名 `data`，我们用标记文件（更显式，但需要在启动时探测可写性）。
 
-## 5. 与 CB 当前设计（ADR-004 v2）的差异与建议
+## 5. 与 CB 当前设计（ADR-004）的差异与建议
 
-| 主题 | ADR v2 现状 | 成熟实践 | 建议 |
+| 主题 | ADR-004 现状 | 成熟实践 | 建议 |
 |---|---|---|---|
 | **双 scope** | 单个双用途 MSI（per-user 默认 + 自定义 scope 对话框） | 分两个安装器（VS Code/PowerToys）或单 EXE 切 scope（Git/Python）；双用途 MSI 官方但少见 | **改为两个安装器**：per-user EXE（Burn）+ per-machine MSI（或两个 MSI）；如坚持单 MSI 双用途，需接受复杂度与 ICE105/跨 scope 升级风险 |
 | **EXE** | 固定 per-user 的 Burn | PowerToys 两个 Burn bundle（user/machine） | 两个 Burn bundle，或"user EXE + machine MSI" |

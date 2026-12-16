@@ -5,7 +5,7 @@
 - 日期：2026-11-18。
 - 范围：Windows 日志页的读取、更新、渲染和交互。现有实现及实测见 [Windows 日志页说明](<../windows-logging.md>)。
 
-> **v4 架构注记（2026-12-15）**：Monaco 实时日志页体验、选区与常驻回收策略均被 v4 保留；但按 [ADR-012](012-architecture-v4-reset.md) 与 [architecture-v4.md](../architecture-v4.md) §6.3，v4 将 `logs.db` 与 `cb_logs_*` 查询面剥离出 `cb_core`，改由独立轻量日志层 `cb_log_store` / 宿主日志组件消费 Core 结构化日志流。
+> **架构注记**：Monaco 实时日志页体验、选区与常驻回收策略由当前架构保留；按 [ADR-012](012-architecture-reset.md) 与 [architecture.md](../architecture.md) §6.3，`logs.db` 与 `cb_logs_*` 查询面从 `cb_core` 剥离，改由独立轻量日志层 `cb_log_store` / 宿主日志组件消费 Core 结构化日志流。Windows 保留离线 Monaco 主视图并对日志页做模块化瘦身。
 
 ## 1. 背景与证据
 

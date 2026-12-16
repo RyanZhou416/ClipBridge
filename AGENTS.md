@@ -3,7 +3,9 @@
 ## Overview
 ClipBridge is a multi-language, cross-platform clipboard sync workspace.
 
-Primary components:
+The codebase is being reset in place to the target architecture. The authoritative architecture specs are the 4 root master documents plus [docs/architecture.md](<docs/architecture.md>) and [docs/engineering-plan.md](<docs/engineering-plan.md>); the decision anchor is [ADR-012](<docs/adr/012-architecture-reset.md>). Historical implementation is kept only in Git history, and no runtime compatibility with earlier implementations is planned. Work is ordered Core + Windows first; Android and macOS feature development is deferred until Windows is complete.
+
+Current tree (pre-reset) primary components:
 - `cb_core`: Rust core library for clipboard ingest, storage, policy, networking, discovery, crypto, sessions, and runtime.
 - `platforms/windows/core-ffi`: Rust CDylib exposing the core through a Windows FFI layer.
 - `platforms/android/core-ffi`: Rust CDylib exposing the core through an Android FFI layer.
@@ -13,12 +15,13 @@ Primary components:
 - `platforms/macos/ClipBridgeShell_macOS`: macOS SwiftUI/Xcode shell; the Xcode target contains the `dlopen` bridge, while the SwiftPM package is a stub.
 
 Current status from `STATUS.md`:
-- Current codebase (v3): one Rust core (`cb_core`) plus one shared C ABI implementation (`crates/cb_core_ffi`); the Windows, Android, and macOS `core-ffi` crates re-export the same 34-function surface.
-- Target architecture (v4, finalized in [docs/architecture-v4.md](<docs/architecture-v4.md>) and [ADR-012](<docs/adr/012-architecture-v4-reset.md>), code migration not yet started): `iroh 1.x` transport (`mDNS` + QNT NAT traversal + self-hosted Relay), `BLAKE3 + bao-tree` verified streaming, `UniFFI` (with pinned `uniffi-bindgen-cs`) control plane + zero-copy data plane, `logs.db` decoupled from Core, and Profile-isolated storage with E2EE OpLog.
-- The Windows shell is complete (v3) and its MSTest suite runs in CI.
-- The Android APK needs a cross-compiled `libcore_ffi_android.so`; the macOS Xcode target uses the `dlopen` bridge while the SwiftPM package remains a stub (to be replaced by UniFFI Swift bindings in v4).
+- Current tree: one Rust core (`cb_core`) plus one shared C ABI implementation (`crates/cb_core_ffi`); the Windows, Android, and macOS `core-ffi` crates re-export the same 34-function surface.
+- Target architecture: overview in [docs/architecture.md](<docs/architecture.md>), engineering plan and toolchain locks in [docs/engineering-plan.md](<docs/engineering-plan.md>), and detailed specs in the 4 root master documents (`ClipBridge项目文档.md` including the Android minimal host contract in §8, `ClipBridge项目核心文档.md`, `ClipBridge项目Windows外壳文档.md`, `ClipBridge项目MacOS外壳文档.md`), with no dual source of truth. Core stack: `iroh 1.x` (`mDNS` + QNT + self-hosted Relay + RFC 5705 EKM + `cb-pair://` tickets), per-Profile Ed25519 `DeviceKey`, random double-wrapped `SpaceKey`, `BLAKE3 + bao-tree`, `UniFFI` (`uniffi-bindgen-cs`) control plane + `cb_data_*` zero-copy data plane, `cb_log_store` decoupled from Core, and Per-Origin Version Vector E2EE OpLog.
+- Windows is the first shell target for the reset, delivered as Unpackaged WinUI 3 (MSI, user EXE, and portable ZIP; no MSIX channel). Its MSTest suite currently runs in CI.
+- The Android APK needs a cross-compiled `libcore_ffi_android.so`; the macOS Xcode target uses the `dlopen` bridge while the SwiftPM package remains a stub (to be replaced by UniFFI Swift bindings).
 
 ## Repository Layout
+Current tree (pre-reset):
 - `Cargo.toml`: Rust workspace root.
 - `cb_core/src`: Main Rust implementation.
 - `cb_core/src/session/tests.rs`: Session-focused Rust tests.
@@ -31,6 +34,8 @@ Current status from `STATUS.md`:
 - `platforms/android/ClipBridgeShellAndroid`: Android Gradle project.
 - `platforms/macos/ClipBridgeShell_macOS`: macOS Xcode app and SwiftPM scaffold.
 - `.github/workflows/ci.yml`: Canonical CI validation steps.
+
+The reset workspace converges to `crates/cb_core`, `crates/cb_core_ffi`, and `crates/cb_log_store`; see [docs/engineering-plan.md](<docs/engineering-plan.md>).
 
 ## Preferred Workflow
 1. Read the smallest set of files needed before making changes.
@@ -78,7 +83,7 @@ The refactored CI uses a single `schemaVersion=2` change plan, platform entry sc
 - Shared Rust/ABI inputs propagate to Windows, Android, and macOS; a skipped required task is not success.
 - Windows runs strict native integration and MSTest. macOS targets the real Xcode app, not the SwiftPM stub. Android builds a debug APK for JNI/ABI integration.
 - Daily CI does not build Windows installers (MSI, user EXE, portable ZIP); ordinary pushes still compile the affected apps and run their tests. Installer/packaging and release-workflow changes are routed only to the lightweight `ci-config` checks, not to platform builds.
-- Windows packaging/release is restricted to MSI, user EXE, and portable ZIP, built only by the explicit manual release workflow. Local package scripts remain usable only when a maintainer explicitly invokes them. MSIX/StoreUpload and winget remain local-only; do not add them or daily packaging to CI.
+- Windows delivery uses a single Unpackaged WinUI 3 mode. Packaging/release is restricted to MSI, user EXE, and portable ZIP, built only by the explicit manual release workflow; local package scripts remain usable only when a maintainer explicitly invokes them. MSIX/StoreUpload and winget are out of scope for delivery; do not add them to CI or public releases.
 - Develop by committing/pushing directly to main; CI must not create branches or PRs. release-please and its metadata were removed by explicit decision; do not reintroduce them, even as a manual helper. Version/changelog edits are maintainer-authored commits.
 - Public Windows releases require the explicit manual workflow. Never dispatch a release or change signing/environment settings merely to test CI.
 - Preserve security gates when they reveal existing dependency vulnerabilities; do not turn them into continue-on-error to claim a green run.
@@ -90,7 +95,7 @@ There are several large Chinese project documents in the repository root. Do not
 
 ## Agent Guidelines
 - Prefer focused, minimal diffs.
-- While on the v3 codebase, check related headers (`platforms/*/include/clipbridge_core.h`) and shell consumers when changing FFI signatures; for v4 architecture work, follow [docs/architecture-v4.md](<docs/architecture-v4.md>) (`UniFFI` generated bindings + narrow zero-copy data plane, and CI-enforced binding diff checks).
+- Check related headers (`platforms/*/include/clipbridge_core.h`) and shell consumers when changing FFI signatures. For architecture work, follow [docs/architecture.md](<docs/architecture.md>) and [docs/engineering-plan.md](<docs/engineering-plan.md>) (`UniFFI` generated bindings + narrow zero-copy data plane, and CI-enforced binding diff checks).
 - Do not assume the Windows shell and Android shell expose identical capabilities.
 - Use CI workflow commands as the default source of truth for verification.
 - If a change affects public interfaces, mention follow-up work needed in the platform shells.

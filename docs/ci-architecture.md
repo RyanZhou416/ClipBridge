@@ -4,7 +4,7 @@
 - 更新日期：2026-11-18。
 - 适用范围：Rust 核心、共享 C ABI、Windows、Android、macOS 的日常构建与测试；Windows 机器级 MSI、用户级 EXE、便携 ZIP 只在人工触发的 Windows 发布中构建和验收（见 [Windows 发布规范](<windows-release.md>)）。
 - 现状核对基线：`2d7129a`（引入 `schemaVersion=2` 前的设计基线；此提交上的旧契约运行不代表新契约已验收）。
-- v4 演进注记（2026-12-15）：本文记录的是当前 **v3 代码基线**（共享 C ABI 34 函数）的现行 CI 契约；待按 [architecture-v4.md](<architecture-v4.md>) §9 启动 v4 切代后，CI 将新增 `uniffi` / `uniffi-bindgen-cs` 版本锁定、生成绑定差异检查以及三端生成绑定编译与冒烟门禁。
+- 架构注记（2026-12-15）：本文记录现行 CI 契约（共享 C ABI 34 函数）；按 [architecture.md](<architecture.md>) §9 推进架构重置后，CI 将新增 `uniffi` / `uniffi-bindgen-cs` 版本锁定、生成绑定差异检查以及三端生成绑定编译与冒烟门禁。
 - 架构决策：脚本驱动的扁平多任务 CI；日常只做受影响平台的构建与测试及轻量配置检查；安装器打包从日常 CI 移出，仅由手动发布入口按选择构建。
 - 渠道边界：MSIX、StoreUpload、winget 不进入 GitHub CI 或发布工作流；保留本地脚本和人工渠道流程。这是项目范围决策，不是对 GitHub Actions 技术能力的判断。
 - 发布设计：[Windows 手动触发自动发布规范](<windows-release.md>)。工作流与脚本正在据此重构；本地契约测试不代替托管 runner、签名或真实发布验收。

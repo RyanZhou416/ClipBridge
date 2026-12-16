@@ -66,7 +66,7 @@
 | 主题读取（同步前缀约 30 ms）挪线程池 | 6 对：可见 +33.9 ms、可用 +32.2 ms | 更差（等待变长），**不做** |
 | 去掉 hero 图 + 折叠遮罩 + 关亚克力 | 6 对：首页首次布局 **−1 ms（中位）**，私有字节 **−52 MB** | 这段布局不是它们造成的；它们只影响内存/GPU（见 D） |
 
-固定项里可动的只剩：单实例 `AppInstance` 13 ms、`ActivationService` DI 解析 14 ms、窗口构造 14–20 ms；WinAppSDK 自举 ~120 ms 与 WinUI `OnLaunched` 转发 ~25 ms 属于框架成本。**结论（针对 v3 现有架构）：冷启动尾段继续压需要结构性改动（页面分区延迟创建、标题栏自绘方案），收益不确定，v3 阶段暂不投入；v4 切代阶段的性能目标预算（窗口可见 ≤350 ms / 首页可用 ≤600 ms 及零拷贝/FTS5 预算）见 [architecture-v4.md](<architecture-v4.md>) §7.3。**
+固定项里可动的只剩：单实例 `AppInstance` 13 ms、`ActivationService` DI 解析 14 ms、窗口构造 14–20 ms；WinAppSDK 自举 ~120 ms 与 WinUI `OnLaunched` 转发 ~25 ms 属于框架成本。**结论（针对当前实现）：冷启动尾段继续压需要结构性改动（页面分区延迟创建、标题栏自绘方案），收益不确定，现阶段暂不投入；架构重置后的性能目标预算（窗口可见 ≤350 ms / 首页可用 ≤600 ms 及零拷贝/FTS5 预算）见 [architecture.md](<architecture.md>) §7.3。**
 
 ### B. 日志页首开：每次进入都重建 WebView2 环境与 Monaco
 

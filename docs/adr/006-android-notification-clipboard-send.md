@@ -6,7 +6,7 @@
 - 实现参照：KDE Connect 的通知按钮、透明浮动 Activity 与窗口焦点回调，源码版本固定见 §8。
 - 本记录仅确定产品与实现边界，不代表功能已完成，不恢复已暂停的 Android 开发、CI、打包或发布工作。
 
-> **v4 架构注记（2026-12-15）**：本通知栏透明 Activity 设计被 v4 Mobile 宿主模式完整承接（见 [architecture-v4.md](../architecture-v4.md) §7.1）；v4 切代后底层调用迁至 UniFFI Kotlin 绑定（见 [ADR-012](012-architecture-v4-reset.md)），交互与权限边界保持不变。
+> **架构注记**：本通知栏透明 Activity 设计由当前 Mobile 宿主模式承接（见 [architecture.md](../architecture.md) §7.1）；底层调用使用 UniFFI Kotlin 绑定（见 [ADR-012](012-architecture-reset.md)），交互与权限边界保持不变。Android 功能开发暂缓，待 Windows 成型后推进（见 [engineering-plan.md](../engineering-plan.md)）。
 
 ## 1. 背景
 

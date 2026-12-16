@@ -1,11 +1,11 @@
-# ADR-011：定向文件传输任务（v4 统一传输任务规格）
+# ADR-011：定向文件传输任务
 
-- 状态：**已采纳并纳入 v4 目标架构（见 [ADR-012](012-architecture-v4-reset.md) 与 [architecture-v4.md](../architecture-v4.md) §4）**
-- 日期：2026-12-04（v4 升级：2026-12-15）
-- 前置：[ADR-012](012-architecture-v4-reset.md)（v4 架构重置）与 [architecture-v4.md](../architecture-v4.md)（当前权威目标架构，尤其 §4、§9）；[ADR-002](002-adaptive-large-file-transfer.md) 的 v3 阶段 A / B1 / B2 / C1 仅作为多流自适应与控制/数据分离理念的历史实证。
-- 本文只做设计，不含实现。版本说明：第一版删掉了优先级车道、部分接受、失败策略、每块校验、用户可见中间态与"入口收敛 A/B"；第二版修正了续传模型；**v4 版**将传输底座升级为 `iroh 1.x`、校验升级为 `BLAKE3 + bao-tree`、唯一接缝对齐 `architecture-v4.md` §4.1、FFI 升级为 `UniFFI`，并重写任务恢复、存储与里程碑。
+- 状态：**已采纳（见 [ADR-012](012-architecture-reset.md) 与 [architecture.md](../architecture.md) §4）**
+- 日期：2026-12-04
+- 前置：[ADR-012](012-architecture-reset.md)（架构重置）与 [architecture.md](../architecture.md)（架构权威，尤其 §4、§9）；[ADR-002](002-adaptive-large-file-transfer.md) 提供多流自适应与控制/数据分离的理念与实测参考。
+- 本文只做设计，不含实现。传输底座为 `iroh 1.x`、校验为 `BLAKE3 + bao-tree`、FFI 为 `UniFFI`、存储为 Profile 隔离布局。
 
-> **v4 升级摘要（2026-12-15）**：v3 的 `quinn` 参数、单控制连接（K=1）、多端点/连接池、整文件 SHA-256、`.cbpart` 1 MiB 位图 sidecar、CAS 路径拒绝非零起点续传、34 函数 JSON C ABI 与单版本号严格相等，全部只作为历史对照，不再作为本规格的实现约束。v4 以 [ADR-012](012-architecture-v4-reset.md) 的 `iroh 1.x` + `BLAKE3/bao-tree` + `UniFFI` + Profile 隔离存储为底座。
+> **架构注记**：本文是当前定向文件传输任务的设计规格。传输、校验与续传以 [architecture.md](../architecture.md) 与 [ADR-012](012-architecture-reset.md) 为准；旧实现中的 `quinn`、整文件 `SHA-256`、`.cbpart` sidecar 与手写 JSON C ABI 不再作为实现约束。
 
 ## 0. 生态位：传输的"控制面 + 状态所有权"，不是数据面
 
@@ -13,7 +13,7 @@
 
 这个分层不是新发明，是成熟传输系统的共同骨架：
 
-| 层 | 本项目（v4） | Chromium | Android | BITS |
+| 层 | 本项目 | Chromium | Android | BITS |
 |---|---|---|---|---|
 | 用户可见任务（同意/队列/进度/暂停） | `domain::tasks` 的 `TransferTask` | `DownloadItem` | `DownloadManager` 行 | Job |
 | 网络执行（区间/流/重试） | `cb_core::transfer` + `iroh 1.x` | `DownloadJob` | （内部） | Transfer |
@@ -45,7 +45,7 @@
 ### 0.3 判据
 
 1. **唯一字节通道**：新功能只能新增"任务的消费者"，不能新增传输实现；
-2. **控制面与数据面分离**：v4 用 `cb/ctrl/4` 与 `cb/blob/4` 两个 ALPN 物理分离，任务层只做协商/调度/记账；
+2. **控制面与数据面分离**：用 `cb/ctrl/1` 与 `cb/blob/1` 两个 ALPN 物理分离，任务层只做协商/调度/记账；
 3. **状态归 store、执行归 runtime**：任务状态跨进程可恢复，调度器不持第二份真相；
 4. **对端输入唯一闸门**：offer 的 `rel_name/size/blake3_hex` 全部不可信，只有任务层校验能放它们进文件系统；
 5. **交互优先**：剪贴板拉取永远高于任务传输。
@@ -57,42 +57,25 @@
 1. 专用传输任务：A 主动把 N 个文件发给 B，有队列、进度、暂停/续传、失败重试；
 2. 剪贴板图片/文件同步（Lazy Fetch）：按需拉取，但复用同一套引擎、校验、续传与重试。
 
-`ClipBridge项目核心文档.md` §4.2.2 B 把"定向传输文件任务（队列/进度/暂停/恢复）"列为 v2 非目标；§4.2.5 已写明边界：v1 File 属于 Lazy Fetch（目标是"能粘贴"），v2 定向传输是独立任务（目标是"像 AirDrop/SendTo 一样可靠传文件"）。本文在 v4 目标架构下把后者转正，并与剪贴板共享同一套统一传输引擎。
+`ClipBridge项目核心文档.md` 曾把“定向传输文件任务（队列/进度/暂停/恢复）”列为非目标，并区分“能粘贴”的 File 与“像 AirDrop/SendTo 一样可靠传文件”的定向任务。本文把后者转正，并与剪贴板共享同一套统一传输引擎。
 
-## 2. 从 v3 基线到 v4 目标
-
-### 2.1 v3 历史基线（不构成 v4 约束）
-
-| 能力 | v3 历史事实 | v4 目标 |
-|---|---|---|
-| 网络底座 | `quinn` 手动端点、单控制连接、多端点实验 | `iroh 1.x`（`noq`）+ 唯一 `Endpoint` + per-ALPN `Router` |
-| 控制/数据 | 同一连接分帧 | `cb/ctrl/4` 控制面 + `cb/blob/4` 数据面 |
-| 校验 | 整文件 SHA-256，落盘后二次全盘读 | `BLAKE3 + bao-tree` 16 KiB 验证组边收边验、零二次读盘 |
-| 续传 | `.cbpart` 1 MiB 位图 sidecar；剪贴板 CAS 路径拒绝 `offset>0` | 16 KiB 已验组位图；剪贴板 CAS 与任务全路径统一安全续传 |
-| 信任 | 自签证书 + TOFU | RFC 7250 RPK 双向 TLS 1.3 + OPAQUE/EKM 信道绑定 + `PendingTrust`/`Trusted` |
-| FFI | 34 函数手写 JSON C ABI + 三份头文件 | `UniFFI` 控制面 + 零拷贝路径/字节通道 |
-| 存储 | 部分表带 `account_uid`，缓存目录与任务混用 | Profile 物理隔离 `state.db` + `staging/tasks/` |
-| 任务层 | 无持久定向任务 | 本文 |
-
-v4 沿用 v3 已验证的区间账本、多流并发、块级背压、幂等收口与自适应并发**理念**；具体传输、校验、协议与 FFI 全部按架构重置重新实现。
-
-### 2.2 v4 目标链路（接收方拉取）
+## 2. 目标链路（接收方拉取）
 
 ```text
-TaskOffer / TaskReply                                 cb/ctrl/4
+TaskOffer / TaskReply                                 cb/ctrl/1
   └─ receiver domain::tasks 准入，按 profile_policy 决定接受
       └─ ByteSink::prepare_staging(TransferRef::TaskFile, total_len)
-          └─ 缺失 ChunkRange 集合 → 1..=6 条 cb/blob/4 bidi 流
-              └─ BlobRequest + BaoChunk（16 KiB 验证组 + 证明）
+          └─ 缺失 ChunkRange 集合 → 1..=6 条 cb/blob/1 bidi 流
+              └─ BlobRequest → BlobResponse + 单合并 bao-tree 0.16 ChunkRanges 切片编码流（16 KiB 验证组）
                   └─ 每 16 KiB 即时对照 Root Hash 验真、定位写入、记录已验组
           └─ 全部组验真 → ByteSink::commit_verified
-              └─ TaskFileDone                                cb/ctrl/4
+              └─ TaskFileDone                                cb/ctrl/1
 ```
 
 发送端只做数据源：
 
 ```text
-BlobRequest                                            cb/blob/4
+BlobRequest                                            cb/blob/1
   └─ ByteSource::open_read(TransferRef)
       └─ 校验 share/trust 与源文件强校验器
           └─ bao 切片证明 + 16 KiB 数据流 → FIN
@@ -104,7 +87,7 @@ BlobRequest                                            cb/blob/4
 
 ```text
 L4  Native Shells          WinUI3 / SwiftUI / Android Kotlin：传输页、接受弹窗、托盘/通知
-L3  cb_core_ffi            UniFFI 控制面（task_create/task_list/task_control + 类型化事件）
+L3  cb_core_ffi            UniFFI 控制面（create_transfer_task/list_transfer_tasks/control_transfer_task + 类型化事件）
                            零拷贝路径通道（受控本地路径/句柄，不传文件字节）
 L2  domain::tasks          任务执行体：持久队列 + 调度 + 重试 + 恢复（单队列）
     mesh                   唯一 MeshManager：Endpoint、信任、唯一会话、ALPN 路由
@@ -113,7 +96,7 @@ L1  cb_core::transfer      统一引擎：TransferRef + ByteSource + ByteSink；
 L0  iroh 1.x + Storage     Endpoint/Router + mDNS/QNT/Relay + Profile state.db/CAS/staging
 ```
 
-**唯一接缝**（对齐 [architecture-v4.md](../architecture-v4.md) §4.1，引擎里只加这三个类型，数据面逻辑不动）：
+**唯一接缝**（对齐 [architecture.md](../architecture.md) §4.1，引擎里只加这三个类型，数据面逻辑不动）：
 
 ```rust
 /// 传输对象标识：引擎不解释业务含义，仅透传给 Source/Sink 与进度事件。
@@ -144,9 +127,9 @@ pub trait ByteSink: Send + Sync {
 
 - 接收方是"我还缺哪些 16 KiB 验证组"的权威（它持有半成品和已验组位图），发送方只需要按请求提供证明与数据；
 - 推送模式下发送方要么先收一张位图再推、要么盲目重传，等于把接收方的账本复制一份；
-- v4 数据面已经由 `cb/blob/4` 统一承载剪贴板与任务，接收端仍按已验证组写入与收口。
+- 当前数据面已经由 `cb/blob/1` 统一承载剪贴板与任务，接收端仍按已验证组写入与收口。
 
-"发送方发起"用控制面表达：`TaskOffer` → `TaskReply` → 接收方按文件请求缺失 `ChunkRange`（`cb/blob/4`，`TransferRef::TaskFile`）。代价是每个任务多一次控制往返；局域网可忽略，WAN 上首字节多约 1 个 RTT。
+"发送方发起"用控制面表达：`TaskOffer` → `TaskReply` → 接收方按文件请求缺失 `ChunkRange`（`cb/blob/1`，`TransferRef::TaskFile`）。代价是每个任务多一次控制往返；局域网可忽略，WAN 上首字节多约 1 个 RTT。
 
 ### 4.2 一个任务 = N 个文件 = N 次传输
 
@@ -158,7 +141,7 @@ pub trait ByteSink: Send + Sync {
 
 - 任务文件不是"可回收缓存"，不进 `blobs`，也不进入 `remote_cache` 的 LRU/GC；
 - 任务暂存使用 `staging/tasks/<task_id>/<file_index>.part`，与 CAS 的 `staging/blobs/<blake3_hex>.part` 物理隔离；
-- 任务暂存与 `clear_cache` **彻底解耦**：清缓存只清剪贴板缓存/CAS 暂存，不删除 `staging/tasks/`，不把任务标 `Failed`，不影响正在传输的任务；
+- 任务暂存与 `evict_item_local_cache` / `trigger_gc(GcScope::Cache)` **彻底解耦**：清缓存只清剪贴板缓存/CAS 暂存，不删除 `staging/tasks/`，不把任务标 `Failed`，不影响正在传输的任务；
 - 任务在终验后原子 `rename` 到接收方目标目录；`rename` 失败不留下半成品（见 §10.6）；
 - 剪贴板路径仍以 CAS 为唯一落点，任务路径仍不写 `clipboard_items`。
 
@@ -167,17 +150,17 @@ pub trait ByteSink: Send + Sync {
 - **验证粒度**：`bao-tree` 的 `BlockSize(4)`，即 16 KiB 验证组（16 个 1024 B BLAKE3 叶块）；文件末尾不足 16 KiB 的尾组按实际长度验证。
 - **小对象零开销**：≤ 16 KiB 未生成 outboard，仅存 32 字节 Root Hash；
 - **大对象边收边验**：接收端按需请求缺失 `ChunkRange` 集合；发送端流式附带 bao 切片证明（额外开销 < 1%）；每收到 16 KiB 立即对照 Root Hash 验真后写入定位偏移；**任何 1 字节篡改在 16 KiB 粒度立即中止**；
-- **写完即验真**：finalize 不再整盘重读，彻底消除 v3 大文件落盘后二次计算整文件哈希的 IO 损耗；
-- **统一续传**：接收端维护 16 KiB 已验证组位图，缺失区间由位图精确计算；剪贴板 CAS 与定向任务共用同一引擎、同一验证粒度。v3 的 F6 限制（CAS 拒绝非零起点续传）不再适用，因为每个已落盘组均已密码学验真，半成品不可能被误当成完整对象；
-- **位图持久化**：任务的已验组位图落在 `state.db`（`transfer_task_files.verified_groups`），检查点与进度一同落库；剪贴板 CAS 半成品的位图按 `architecture-v4.md` §5.1 随 `staging/blobs/<blake3_hex>.part` 管理。二者都不再使用 1 MiB 分块 `.cbpart` sidecar，也不再在每次续传前重读整份暂存文件；
+- **写完即验真**：finalize 不整盘重读，消除大文件落盘后二次计算整文件哈希的 IO 损耗；
+- **统一续传**：接收端维护 16 KiB 已验证组位图，缺失区间由位图精确计算；剪贴板 CAS 与定向任务共用同一引擎、同一验证粒度。每个已落盘组均已密码学验真，半成品不可能被误当成完整对象，因此 CAS 与任务统一支持非零起点续传，不保留特殊拒绝分支；
+- **位图持久化**：任务的已验组位图落在 `state.db`（`transfer_task_files.verified_groups`），检查点与进度一同落库；剪贴板 CAS 半成品的位图按 [architecture.md](../architecture.md) §5.1 随 `staging/blobs/<blake3_hex>.part` 管理。二者都不使用 1 MiB 分块 `.cbpart` sidecar，也不在每次续传前重读整份暂存文件；
 - **恢复安全性**：只有已通过 bao 验证且按 fsync 策略确认持久化的组，才在重启后被直接信任；未及检查点或未确认持久化的组按缺失区间重拉；
 - **面向未来的多源下载**：同一 `Blake3Hash` 的不同 `ChunkRange` 天然可派发给多个持有该对象的对端；当前发送源仍是任务创建时的对端，多源调度仅需扩展任务层的数据源选择，不改变状态机。
 
 ### 4.5 调度：单队列 + 交互直通（不做优先级车道）
 
-1. 剪贴板 Lazy Fetch **不经过任务调度器**，直接进入传输引擎抢占流配额（[architecture-v4.md](../architecture-v4.md) §4.3），共享同一引擎、校验与续传；
+1. 剪贴板 Lazy Fetch **不经过任务调度器**，直接进入传输引擎抢占流配额（[architecture.md](../architecture.md) §4.3），共享同一引擎、校验与续传；
 2. 任务单队列：全局最多 2 个文件在传、每 peer 最多 1 个文件；交互占用传输资源时任务退避重试；
-3. 单传输默认 1 段，按 RTT/体积自适应开启至多 6 条 `cb/blob/4` bidi 流，沿用 ADR-002 的自适应并发理念；
+3. 单传输默认 1 段，按 RTT/体积自适应开启至多 6 条 `cb/blob/1` bidi 流，沿用 ADR-002 的自适应并发理念；
 4. 等真的出现"后台同步/备份"消费者，再加队列排序键；那时不是重构；
 5. 不建立任务自有的数据端点/连接池，不实现"单文件跨连接分片"；路网与多路径由 `iroh 1.x` 的 QNT + QUIC Multipath + Relay 承担。
 
@@ -209,13 +192,13 @@ pub trait ByteSink: Send + Sync {
 ### 4.8 安全边界与策略权威（对端输入全部不可信）
 
 - 目标目录由接收方 `profile_policy` 决定；`TaskOffer` 不携带任何路径，只带 `rel_name`、大小与 `blake3_hex`；
-- `util::path` 的三个路径闸门（`validate_rel_name`、`safe_join_rel`、`ensure_within_root`）是所有落点的唯一出口；符号链接必须被 `ensure_within_root` 拦住；
+- `util::path` 的三个路径闸门（`validate_rel_name`、`safe_join_rel`、`ensure_within_root`）是所有落点的唯一出口；并结合 `symlink_metadata` / `O_NOFOLLOW` 防止符号链接逃逸与 TOCTOU 替换；
 - offer 上限：文件数 `MAX_TASK_FILES`、总字节、单文件，均受 `profile_policy`/尺寸限额约束；控制帧 ≤ 256 KiB；
 - 接收前磁盘守卫按任务配额检查；
 - `trusted_peers.accept_from` 是硬闸门；任务接受策略（手动确认 / 同账号自动接受）在 `profile_policy` 中配置，默认手动确认；
 - 任务消息只在 `OPAQUE + EKM` 绑定通过且信任状态为 `Trusted` 后处理；`PendingTrust` 不得接收剪贴板元数据或任务字节；
 - 发送端只读"本机发起时登记的文件"，不解析对端给的任何路径（与 F1 `strip_local_paths` 同一原则）；
-- 接受策略、目标目录、配额全部由 Core 唯一持久化，壳通过 `task_control` 或策略命令修改，Core 以 `PolicyUpdated` 广播，遵循 `UI Intent → Core Command → Core State/Event → UI Render` 的单向数据流；壳不得维护影子业务开关。
+- 接受策略、目标目录、配额全部由 Core 唯一持久化，壳通过 `control_transfer_task` 或策略命令修改，Core 以 `PolicyUpdated` 广播，遵循 `UI Intent → Core Command → Core State/Event → UI Render` 的单向数据流；壳不得维护影子业务开关。
 
 ### 4.9 剪贴板共享引擎，但不进任务调度器
 
@@ -227,7 +210,7 @@ pub trait ByteSink: Send + Sync {
 
 **新增（只允许出现在任务层）**：任务表与任务状态机、`TaskOffer/TaskReply/TaskFileDone/TaskControl`、调度与文件级重派、目标目录与落点安全、`TaskUpdated`。
 
-门禁对齐 [architecture-v4.md](../architecture-v4.md) §9.1，并另加任务层约束：
+门禁对齐 [architecture.md](../architecture.md) §9.1，并另加任务层约束：
 
 1. **依赖方向 DAG**：`L0 ← L1 ← L2 ← L3` 严格单向；`cb_core::transfer` 零业务表/业务模块依赖；`domain::tasks` 不得直接依赖 `iroh` 传输 API、ALPN 名或 bao 证明符号，只能通过 `mesh`/`transfer` 的接口；
 2. **能力唯一出处**：哈希唯一出口（`util::hash` / `blake3`）、时间唯一出口（`util::time`）、路径安全唯一出口（`util::path`）；用 `clippy.toml` 的 `disallowed_methods`/`disallowed_types` 与注入测试守住；
@@ -241,21 +224,21 @@ pub trait ByteSink: Send + Sync {
 | 备选 | 否决理由 |
 |---|---|
 | 发送方推送数据面 | 接收端要重写一套准入/背压/账本；且"缺哪些组"的权威在接收方，推送要复制账本 |
-| 三档优先级 + 计费网络 + 抢占 | 没有后台消费者，YAGNI；先单队列 + 交互直通；网络成本由壳判断后调 `task_control` |
+| 三档优先级 + 计费网络 + 抢占 | 没有后台消费者，YAGNI；先单队列 + 交互直通；网络成本由壳判断后调 `control_transfer_task` |
 | 部分接受（LocalSend 式 `rejected_indices`） | 发送方可以拆任务；先全接受/全拒绝 |
-| 任务层自建每块 checksum | v4 的统一校验是引擎内的 bao-tree 16 KiB 验证组，任务层不另造每块校验消息 |
+| 任务层自建每块 checksum | 统一校验是引擎内的 bao-tree 16 KiB 验证组，任务层不另造每块校验消息 |
 | 用户可见的 TransientError/Verifying/Offering | 用 `reason` 字段表达，避免状态爆炸；校验进度用 `Running{reason:"verifying"}` |
 | 跨设备内容去重（按 `blake3_hex` 跳过） | 哈希变成预言机（可探测对端是否持有某文件），隐私代价大于收益 |
 | 单 offset 续传 / `-c` 式续传 | 多流并行写入非连续，会拼出"中间是零"的文件（aria2 实测教训）；必须以已验证组位图为准 |
 | 剪贴板走任务调度器（M1 就统一入口） | 交互热路径多一次排队；M1 先共享引擎、直通控制面 |
-| 保留 v3 的 CAS 禁止续传（F6） | 16 KiB 组已验证，续传安全；统一生效，不保留特殊分支 |
+| CAS 禁止非零起点续传（历史限制 F6） | 16 KiB 组已验证，续传安全；统一生效，不保留特殊分支 |
 | 应用关闭把任务写成 `Paused` | 重启后无法自动回 `Queued`；改为 `Queued{reason:"app_restart"}`，区分用户暂停与系统挂起 |
 
 ## 5. 详细落点
 
-### 5.1 协议与 ALPN（`cb/ctrl/4`、`cb/blob/4`；版本区间 + 能力位）
+### 5.1 协议与 ALPN（`cb/ctrl/1`、`cb/blob/1`；版本区间 + 能力位）
 
-v4 废弃 v3 的"单版本号严格相等"与 `PROTOCOL_VERSION += 1`。会话建立时 `Hello` 携带：
+协议采用版本区间 + 能力位协商，不要求单版本号严格相等。会话建立时 `Hello` 携带：
 
 ```rust
 Hello {
@@ -269,10 +252,10 @@ Hello {
 
 - 双方在 `min_protocol_version..=max_protocol_version` 内取交集；未知非关键扩展字段平滑忽略；
 - 任务消息只有在共同协商出 `Capabilities::TASK_TRANSFER` 能力位后才可发送；`BAO_MULTI_RANGE` 缺失时退化为单流/全量请求，不拒绝任务本身；
-- 版本区间与能力位属于 `cb/ctrl/4` 会话握手，与 OPAQUE/EKM 绑定、`PendingTrust` 状态机衔接（[architecture-v4.md](../architecture-v4.md) §2.2、§2.3、§3.3）；
-- v4 不与 v3 互通；`cb/ctrl/4`、`cb/blob/4` 线协议全新，v4.x 内通过版本区间 + 能力位平滑兼容。
+- 版本区间与能力位属于 `cb/ctrl/1` 会话握手，与 OPAQUE/EKM 绑定、`PendingTrust` 状态机衔接（[architecture.md](../architecture.md) §2.2、§2.3、§3.3）；
+- 当前协议不与旧实现互通；`cb/ctrl/1`、`cb/blob/1` 为当前线协议，后续通过版本区间 + 能力位平滑兼容。
 
-#### 5.1.1 控制消息（`cb/ctrl/4`）
+#### 5.1.1 控制消息（`cb/ctrl/1`）
 
 ```rust
 TaskOffer {
@@ -314,7 +297,7 @@ TaskControl {
 - 错误码（除各平台现有的错误枚举外）：`TASK_DENIED`、`TASK_CONFLICT`、`TASK_NO_SPACE`、`TASK_TOO_LARGE`、`TASK_OFFLINE`、`TASK_SOURCE_CHANGED`、`TASK_VERIFY_FAILED`、`TASK_UNSUPPORTED`；
 - 任务消息只在认证、信道绑定与 `Trusted` 判定之后处理；未认证连接发任务消息 → 忽略 + 计数，不断会话。
 
-#### 5.1.2 数据面（`cb/blob/4`）
+#### 5.1.2 数据面（`cb/blob/1`）
 
 ```rust
 TransferTarget {                       // TransferRef 的线协议形式
@@ -325,27 +308,21 @@ TransferTarget {                       // TransferRef 的线协议形式
 BlobRequest {
     transfer_id: String,               // 一次文件传输尝试；由接收方生成
     target: TransferTarget,
-    range: ChunkRange,                 // 16 KiB 验证组对齐；尾组可短
+    session_proof: [u8; 32],           // 由 blob_auth_key 计算的会话证明（详见主文档 §3.5.1）
+    chunk_ranges: Vec<ChunkRange>,     // 有序互不重叠、16 KiB 对齐区间集合
 }
 ChunkRange { offset: u64, length: u64 }
-
-BaoChunk {                             // 实际分帧名可封装在 cb/blob/4 帧层
-    group_index: u64,
-    payload_len: u32,
-    proof: ByteBuf,                    // bao 证明
-    data: ByteBuf,                     // 16 KiB 验证组数据
-}
 ```
 
-- 每条 `cb/blob/4` bidi 流对应一个连续 `ChunkRange`；接收端按 RTT/体积自适应开启 1–6 条并行流，将缺失区间切分后分发；
-- 流内顺序：接收端发 `BlobRequest` → 发送端返回连续 `BaoChunk` → FIN。发送端拒绝或中途失败时以流 reset + 控制面错误码表达；不引入旧式 `ContentGet/ContentBegin/ContentEnd/ContentCancel`；
+- 每条 `cb/blob/1` bidi 流上，接收端发送 `BlobRequest` → 发送端校验 `Trusted` + `share_to`/`accept_from` + `session_proof` 后返回 `BlobResponse`，随后将 `chunk_ranges` 合并为一个 `bao-tree 0.16` `ChunkRanges` 集合并写出**单个连续的 `bao-tree 0.16` 标准切片编码流**直抵流 FIN（绝无逐组自定义包头/CBOR 帧；0 字节对象永不发 `cb/blob/1`）；
+- 接收端按 RTT/体积自适应开启 1–6 条并行流，发送端拒绝或中途失败时以 `BlobResponse` 错误码或流 reset 表达；不引入旧式 `ContentGet/ContentBegin/ContentEnd/ContentCancel`；
 - `transfer_id` 关联同一文件尝试的多个流；任务级对账仍使用 `task_id/file_index/blake3_hex`；
-- 取消路径：`TaskControl{Cancel}` + 本地传输引擎取消并 reset 对应 `cb/blob/4` 流；不新增传输层消息；
+- 取消路径：`TaskControl{Cancel}` + 本地传输引擎取消并 reset 对应 `cb/blob/1` 流；不新增传输层消息；
 - 接收端在每个 16 KiB 组到达时即验真、定位写入并更新已验组位图；全部组验真后调用 `ByteSink::commit_verified`，不重读整文件。
 
 ### 5.2 传输引擎改造（`cb_core::transfer`）
 
-| 职责 | v4 要求 |
+| 职责 | 当前要求 |
 |---|---|
 | 接缝 | 只通过 `TransferRef`/`ByteSource`/`ByteSink` 与上层交互；引擎不查任务/剪贴板表 |
 | 校验 | 统一 `BLAKE3 + bao-tree` 16 KiB 验证组；小对象 ≤16 KiB 无 outboard；finalize 零二次读盘 |
@@ -365,7 +342,7 @@ BaoChunk {                             // 实际分帧名可封装在 cb/blob/4 
 
 ### 5.4 Profile `state.db` 中的任务表
 
-Profile 物理隔离后，任务表位于 `<data_root>/profiles/<profile_id>/state.db`；`account_uid` 不再需要，对端主键是 Ed25519 `EndpointId`，哈希列为 `blake3_hex`。任务表是 v4 新 Profile 的初始 schema 的一部分，不沿用 v3 的 `SCHEMA_VERSION = 7` 与 `6 -> 7` 迁移；v3 无任务数据，`cb_migrate_v3` 不导入任务。
+Profile 物理隔离后，任务表位于 `<data_root>/profiles/<profile_id>/state.db`；`account_uid` 不再需要，对端主键是 Ed25519 `EndpointId`，哈希列为 `blake3_hex`。任务表是新 Profile 初始 schema 的一部分；不做旧 schema 迁移，也不导入旧任务数据（旧实现本无任务数据）。
 
 ```sql
 CREATE TABLE IF NOT EXISTS transfer_tasks (
@@ -387,28 +364,29 @@ CREATE TABLE IF NOT EXISTS transfer_tasks (
   last_error_code TEXT,
   last_error TEXT
 );
-CREATE INDEX IF NOT EXISTS idx_tasks_endpoint_created ON transfer_tasks(endpoint_id, created_ts_ms DESC);
-CREATE INDEX IF NOT EXISTS idx_tasks_state ON transfer_tasks(state);
+CREATE INDEX IF NOT EXISTS idx_tasks_endpoint_created ON transfer_tasks(endpoint_id, created_ts_ms DESC, task_id DESC);
+CREATE INDEX IF NOT EXISTS idx_tasks_state_created ON transfer_tasks(state, created_ts_ms DESC);
 
 CREATE TABLE IF NOT EXISTS transfer_task_files (
   task_id TEXT NOT NULL REFERENCES transfer_tasks(task_id) ON DELETE CASCADE,
   file_index INTEGER NOT NULL,
   rel_name TEXT NOT NULL,
   size_bytes INTEGER NOT NULL,
-  blake3_hex TEXT NOT NULL,                   -- 32 字节 Root Hash
-  state TEXT NOT NULL,
+  blake3_hex TEXT CHECK(blake3_hex IS NULL OR length(blake3_hex) = 64), -- outgoing 哈希前 NULL
+  state TEXT NOT NULL CHECK(state IN ('hashing','queued','transferring','verifying','committing','committed','failed','cancelled')),
   bytes_done INTEGER NOT NULL DEFAULT 0,
   attempts INTEGER NOT NULL DEFAULT 0,
   last_error_code TEXT,
   local_path TEXT,                            -- outgoing：本机源文件绝对路径；incoming：NULL
-  committed_path TEXT,                        -- incoming：终验后目标绝对路径
-  verified_groups BLOB,                       -- incoming：16 KiB 验证组已验位图，供跨重启续传
+  source_mtime_ms INTEGER,                    -- outgoing：源文件一致性校验 (size, mtime)
+  committed_path TEXT,                        -- incoming：内部审计用终验路径（公开 DTO 仅暴露 destination_root）
+  verified_groups BLOB,                       -- incoming：已 fsync 确认的 16 KiB 验证组位图，供跨重启续传
   PRIMARY KEY (task_id, file_index)
 );
 ```
 
 - `verified_groups` 是任务续传的唯一持久化位图，不再使用 `staging/tasks/<task_id>/<file_index>.cbpart`；
-- 暂存布局仅为 `staging/tasks/<task_id>/<file_index>.part`，`clear_cache` 不触碰它；
+- 暂存布局仅为 `staging/tasks/<task_id>/<file_index>.part`，`evict_item_local_cache` / `trigger_gc(GcScope::Cache)` 不触碰它；
 - 目标目录在接收时从 `profile_policy` 解析并快照到 `destination_root`，之后策略变更不移动在途任务；
 - 强校验器是 `(blake3_hex, size_bytes)`；不再出现 `sha256_hex`，不再有 `account_uid` 过滤列。
 
@@ -424,83 +402,83 @@ CREATE TABLE IF NOT EXISTS transfer_task_files (
 
 ### 5.6 FFI（`crates/cb_core_ffi`）：UniFFI 控制面 + 零拷贝路径通道
 
-**移除**：v3 的 34 函数 JSON C ABI、三份手写 `clipbridge_core.h`、`CB_FFI_ABI_MINOR`、`HEADER_SYMBOL_COUNT`；本规格不再新增 `cb_task_*` 原始导出、三份头文件或 JSON 入口，也不改变任何 C ABI 符号计数。
+**边界**：不使用 34 函数 JSON C ABI、三份手写 `clipbridge_core.h`、`CB_FFI_ABI_MINOR`、`HEADER_SYMBOL_COUNT`；本规格不新增 `cb_task_*` 原始导出、三份头文件或 JSON 入口，也不改变 C 数据面符号计数。
 
 **新增**（全部由 `UniFFI` 生成 C# / Swift / Kotlin 强类型绑定）：
 
 | 控制面入口 | 语义 |
 |---|---|
-| `task_create` | 发送方：提交对端 `EndpointId`、文件路径句柄、可选 `rel_names` → `task_id`；校验与入队立即返回，哈希/落库/调度在后台 |
-| `task_list` | 类型化查询（`state`/`direction`/`endpoint_id`/keyset 游标/`limit`）→ 任务页；只读连接池，受 store deadline 约束 |
-| `task_control` | 接受/拒绝/暂停/继续/取消/重试等类型化动作；幂等；结果通过 `TaskUpdated` 事件推进 |
+| `create_transfer_task` | 发送方：提交对端 `EndpointId`、`sources: Vec<TransferSource>` → `task_id`；校验与入队立即返回，哈希/落库/调度在后台 |
+| `list_transfer_tasks` | 类型化查询（`state`/`direction`/`endpoint_id`/keyset 游标/`limit`）→ 任务页；只读连接池，受 store deadline 约束 |
+| `control_transfer_task` | 接受/拒绝/暂停/继续/取消/重试等类型化动作；幂等；结果通过 `TaskUpdated` 事件推进 |
 
-- 发送侧文件路径由壳通过**零拷贝路径通道**（受控本地路径/句柄）交给 Core；`task_create` 只携带路径句柄与展示元数据，文件字节永不过 FFI；
-- 接收侧目标目录来自 Core `profile_policy`，不经 `task_create` 传入；壳只负责配置策略与展示；
-- 大文本/大图/剪贴板正文继续走 [architecture-v4.md](../architecture-v4.md) §6.1 的零拷贝数据面；UniFFI DTO 不得出现大 `Vec<u8>`/Base64；
+- 发送侧文件路径由壳通过**零拷贝路径通道**（受控本地路径/句柄）交给 Core；`create_transfer_task` 只携带路径句柄与展示元数据，文件字节永不过 FFI；
+- 接收侧目标目录来自 Core `profile_policy`，不经 `create_transfer_task` 传入；壳只负责配置策略与展示；
+- 大文本/大图/剪贴板正文继续走 [architecture.md](../architecture.md) §6.1 的零拷贝数据面；UniFFI DTO 不得出现大 `Vec<u8>`/Base64；
 - 事件：`TaskUpdated` 关键通道，`TransferProgress` 可合并通道；外壳只在启动/重连时拉一次列表，之后靠事件增量，不轮询；
 - `uniffi` 与 `uniffi-bindgen-cs` 在 CI 中锁版本配对，生成绑定做差异检查与跨端编译/冒烟。
 
 ### 5.7 启动恢复与关闭
 
 - **启动对账**：`Running` → `Queued { reason: "app_restart" }`；校验 `staging/tasks/` 与 `state.db` 的已验组位图；已提交目标文件存在且大小正确 → 标完成；暂存存在而目标不在 → 补提交；都不在 → 回 `Queued` 重拉；
-- **关闭**：调度器停派发 → 取消在途 `cb/blob/4` 流 → 非终态任务写 `Queued { reason: "app_restart" }`；不写 `Paused`，不删除暂存与位图；
+- **关闭**：调度器停派发 → 取消在途 `cb/blob/1` 流 → 非终态任务写 `Queued { reason: "app_restart" }`；不写 `Paused`，不删除暂存与位图；
 - **用户暂停**：`Paused { reason: "user" }`，重启保持；**系统挂起**：`Paused { reason: "system_suspend" }`，收到宿主恢复信号后可自动回 `Queued`；
-- **清缓存**：`clear_cache` 只处理剪贴板 CACHE/CAS，不触及 `staging/tasks/`，不把任务标 `Failed`；
-- **清理**：任务终态记录按保留策略（默认 N 条/30 天，待定）回收；暂存仅在任务被删除/取消或成功提交后清理；启动时扫孤儿暂存，但不误删仍需续传的任务。
+- **清缓存**：`evict_item_local_cache` / `trigger_gc(GcScope::Cache)` 只处理剪贴板远端缓存，不触及 `staging/tasks/`，不把任务标 `Failed`；
+- **清理**：任务终态记录按 `profile_policy` 默认保留最近 **200 条 / 30 天**回收；暂存仅在任务被删除/取消或成功提交后清理；启动时扫孤儿暂存，但不误删仍需续传的任务。
 
-## 6. 分阶段落地：对齐 architecture-v4 §9 的 M0–M4
+## 6. 分阶段落地：对齐 [architecture.md](../architecture.md) §9 的 M0–M4
 
-| v4 里程碑 | 任务层交付 | 门禁/验收 |
+| 里程碑 | 任务层交付 | 门禁/验收 |
 |---|---|---|
-| **M0：基础骨架与 FFI 探针** | 新 workspace 中纳入任务 DTO/事件；`task_create`/`task_list`/`task_control` 的最小 UniFFI 签名；零拷贝路径通道与回调静默闸门探针 | 绑定生成与编译；零拷贝 DTO 检查；三端最小 async/回调测试 |
+| **M0：基础骨架与 FFI 探针** | 新 workspace 中纳入任务 DTO/事件；`create_transfer_task`/`list_transfer_tasks`/`control_transfer_task` 的最小 UniFFI 签名；零拷贝路径通道与回调静默闸门探针 | 绑定生成与编译；零拷贝 DTO 检查；三端最小 async/回调测试 |
 | **M1：安全组网底座 + 剪贴板核心闭环** | 唯一接缝 `TransferRef/ByteSource/ByteSink` 落地（剪贴板先接）；Profile `state.db` 任务表骨架、`profile_policy` 接受策略/目标目录、`domain::tasks` 调度骨架与类型化 `TaskUpdated`；策略热更新 | 依赖 DAG 与执行契约门禁；剪贴板 Lazy Fetch 经统一引擎、行为不退化；任务表/策略单测 |
 | **M2：统一 bao-tree 传输引擎与定向文件任务** | 完整 `TaskOffer/TaskReply/TaskFileDone/TaskControl`、单队列调度、16 KiB 已验证组续传、崩溃恢复、跨卷原子落盘、磁盘守卫；Windows 最小传输页/接受弹窗 | §8 验收；2 GB 传输 finalize < 50 ms；16 KiB 篡改即拒；全路径续传 |
-| **M3：多端薄壳升级与 v3 迁移** | Windows 壳切 `UniFFI` 传输页/接受弹窗/托盘/通知；macOS/Android 按各自宿主模式接入；`cb_migrate_v3` 只读导入 v3 剪贴板历史与设备规则（不含任务） | 生成绑定编译/壳测试；v3 导入验收；Android [ADR-006](006-android-notification-clipboard-send.md) 宿主模式 |
-| **M4：云端 E2EE Sync 与设备分组** | 任务 Blob 继续复用同一 `TransferRef`/`ByteSink`；开启多源下载与云端/Relay 场景的路径选择；不改变任务状态机 | 云端适配器回归；Space 密钥与多源数据源扩展 |
+| **M3：Windows 壳收口** | Windows 壳切 `UniFFI` 传输页/接受弹窗/托盘/通知与发布回归；Android/macOS 的功能开发暂缓，待 Windows 成型后再推进 | 生成绑定编译/壳测试；Windows 安装、升级、卸载与发布回归 |
+| **M4（后续）** | 任务 Blob 继续复用同一 `TransferRef`/`ByteSink`；开启多源下载与云端/Relay 场景的路径选择；Android [ADR-006](006-android-notification-clipboard-send.md) 与 macOS 宿主模式随后续里程碑接入；不改变任务状态机 | 云端适配器回归；Space 密钥与多源数据源扩展；后续平台壳测试 |
 
 M1 就把接缝做在引擎里，剪贴板与任务共享同一个引擎，不存在"先两套、以后再合并"的返工；M2 的续传依赖 M1 的 16 KiB 验证组与已验组位图，不推翻 M1。
 
 ## 7. 需要 owner 拍板的点
 
-v4 架构已经关闭原先多项开放项：
+架构已经关闭原先多项开放项：
 
-| 原开放项 | v4 结论 |
+| 原开放项 | 结论 |
 |---|---|
 | 目标目录 | 由 Core `profile_policy` 统一配置；接收时快照为 `destination_root`；对端不能指定路径 |
 | 接受策略 | Core `profile_policy`（默认手动确认；同账号自动接受需对端 `Trusted`） |
 | 是否允许发给离线设备排队 | 允许；任务即持久队列，`Queued` 等对端上线（mDNS/地址簿/Relay） |
 | 续传位图粒度 | 16 KiB bao-tree 验证组；不使用 1 MiB `.cbpart` 或 256 KiB 分块位图 |
 | Android 落点 | Core 只写应用私有目录，壳用 SAF 导入 `content://`；目标目录策略仍归 Core |
-| Windows 是否先行 | 按 architecture-v4 §9.2：M1/M2 Windows 主力壳，Android/macOS 在 M3 推进 |
+| Windows 是否先行 | Windows 先行：M1/M2 以 Windows 为主力壳；Android/macOS 功能开发暂缓，待 Windows 成型后推进 |
 
-仍需拍板：
+已全部拍板（同步 [ClipBridge项目核心文档.md](<../../ClipBridge项目核心文档.md>)）：
 
-- [ ] 任务完成记录保留多少条/多久（默认候选：最近 200 条或 30 天）？
-- [ ] 是否允许单任务临时覆盖目标目录（当前不做，保持 `profile_policy` 唯一权威）？
-- [ ] 保存到目标的默认命名冲突策略（自动后缀 vs 提示覆盖）？
+- [x] **终态记录保留**：默认保留最近 **200 条 / 30 天**（`transfer.completed_max_records=200`、`transfer.completed_retention_days=30`）；
+- [x] **单任务临时覆盖目标目录**：**不允许**，保持 `profile_policy.transfer.download_dir` 唯一权威，接收时快照为 `destination_root`；
+- [x] **默认命名冲突策略**：默认 **`AutoSuffix`**（可选 `Reject` 返回 `TASK_CONFLICT`），绝不覆盖已有文件。
 
 ## 8. 验收与测试计划
 
 - **基础回归**：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`；剪贴板 Lazy Fetch 既有行为不退化；
 - **任务单测**：offer 校验、路径安全（`../`、绝对路径、Windows 保留名、超长名）、状态机非法迁移、单飞、`TaskControl` 幂等；
-- **双端集成**：双 Core 经 `iroh 1.x`（ALPN `cb/ctrl/4` + `cb/blob/4`）建连：A 发任务 → B 目标目录出现完整文件 → B 的 `blake3_hex` 与 Root Hash 一致 → A 收到 `TaskFileDone` → 双方终态一致；
+- **双端集成**：双 Core 经 `iroh 1.x`（ALPN `cb/ctrl/1` + `cb/blob/1`）建连：A 发任务 → B 目标目录出现完整文件 → B 的 `blake3_hex` 与 Root Hash 一致 → A 收到 `TaskFileDone` → 双方终态一致；
 - **全路径续传**：多流传输中途 kill 接收端，重启后验证"只请求缺失 16 KiB 组、目标文件 Root Hash 正确、无二次全盘读"；剪贴板 CAS 与大文件任务分别回归；
 - **篡改**：在 16 KiB 组内翻转任意字节，接收端在该组立即中止，目标目录不出现半文件；Root Hash 不符时报告 `TASK_VERIFY_FAILED`；
 - **恢复与关闭**：崩溃后任务回 `Queued{reason:"app_restart"}`；用户暂停跨重启保持 `Paused{reason:"user"}`；系统挂起在宿主恢复后自动回 `Queued`；无遗留 `Running`；
-- **公平性**：1 个大任务 + 连续粘贴，剪贴板 `ensure_content_cached` 的 p95 不劣化；交互优先；
-- **传输层**：任务传输期间控制面心跳/查询 p99 不劣化；`cb/ctrl/4` 与 `cb/blob/4` 分离后控制面不被数据阻塞；网络切换（拔网线/关 Wi-Fi/Relay → 直连）由 `iroh` 的 QNT/QUIC Multipath 处理，任务不因路径切换误判失败；旧会话 `session_epoch` 迟到事件不误标；
-- **存储层**：跨卷目标目录（复制 + fsync + rename 回退）；磁盘写满（`TASK_NO_SPACE`）；断电/强杀后目标目录只出现完整文件（无半文件、无零填充）；路径穿越/保留名/超长名全部拒绝；`clear_cache` 后任务暂存与在途任务不受影响；
-- **FFI 层**：UniFFI 生成的 C#/Swift/Kotlin 绑定编译；`task_create` 路径通道不携带文件字节；控制面 DTO 不含大载荷；`shutdown()` 后回调静默；
-- **门禁**：§4.10 的六组机械门禁；现有架构测试全部通过。原 v3 的 `hub_concurrency_probe` 仅作为历史基准，不再作为 v4 任务门禁。
+- **公平性**：1 个大任务 + 连续粘贴，剪贴板 `ensure_representation_ready` 的 p95 不劣化；交互优先；
+- **传输层**：任务传输期间控制面心跳/查询 p99 不劣化；`cb/ctrl/1` 与 `cb/blob/1` 分离后控制面不被数据阻塞；网络切换（拔网线/关 Wi-Fi/Relay → 直连）由 `iroh` 的 QNT/QUIC Multipath 处理，任务不因路径切换误判失败；旧会话 `session_epoch` 迟到事件不误标；
+- **存储层**：跨卷目标目录（复制 + fsync + rename 回退）；磁盘写满（`TASK_NO_SPACE`）；断电/强杀后目标目录只出现完整文件（无半文件、无零填充）；路径穿越/保留名/超长名全部拒绝；`evict_item_local_cache`/`trigger_gc(GcScope::Cache)` 后任务暂存与在途任务不受影响；
+- **FFI 层**：UniFFI 生成的 C#/Swift/Kotlin 绑定编译；`create_transfer_task` 路径通道不携带文件字节；控制面 DTO 不含大载荷；`shutdown()` 后回调静默；
+- **门禁**：§4.10 的六组机械门禁；现有架构测试全部通过。`hub_concurrency_probe` 仅作为历史基准，不作为当前任务门禁。
 
 ## 9. 与既有文档的关系
 
-- [ADR-012](012-architecture-v4-reset.md) 与 [architecture-v4.md](../architecture-v4.md)：本文的权威上位文档；冲突时以上位文档为准；
-- [ADR-002](002-adaptive-large-file-transfer.md)：v3 数据面阶段 A / B1 / B2 / C1 的历史实证；其多流自适应与"控制/数据分离"理念被 v4 承接，但 `quinn` 参数、连接池/多端点与 SHA-256 整文件校验不进入 v4；
+- [ADR-012](012-architecture-reset.md) 与 [architecture.md](../architecture.md)：本文的权威上位文档；冲突时以上位文档为准；
+- [ADR-002](002-adaptive-large-file-transfer.md)：阶段 A / B1 / B2 / C1 的历史实证；其多流自适应与"控制/数据分离"理念由当前架构承接，但 `quinn` 参数、连接池/多端点与整文件 SHA-256 校验不作为当前约束；
 - [ADR-001](001-auth-opaque-removal.md)、[ADR-003](003-account-password-entropy.md)：OPAQUE、Argon2id 与 `AccountRootKey` 是任务消息认证与信任判定的前置；任务只在 `Trusted` 后传输；
 - [ADR-006](006-android-notification-clipboard-send.md)：Android 的 Mobile 宿主模式与通知栏入口是任务接收/发送的外壳形态；
-- `ClipBridge项目核心文档.md` §4.2.2 B / §4.2.5：本文在 v4 目标架构下把定向传输从"v2 非目标"转正；该文档 §4 仍记录 v3 已实现代码，直至 v4 切代完成；
-- v3 的 `session/transfer`、`planes/task`、`store/schema` 等模块名只出现在历史对照中；v4 以 `cb_core::transfer`、`domain::tasks`、Profile `state.db` 为准。
+- `ClipBridge项目核心文档.md`：本文把定向传输从非目标转正；当前实现规格以该文档与本文为准；
+- 当前实现以 `cb_core::transfer`、`domain::tasks`、Profile `state.db` 为准；旧模块名只出现在历史对照中。
 
 ## 10. 全栈设计（L4 → L0）
 
@@ -512,26 +490,26 @@ v4 架构已经关闭原先多项开放项：
 
 | 平台 | 传输 UI | 后台/生命周期 | 落点 |
 |---|---|---|---|
-| Windows（v4 M1/M2 先做） | WinUI3 传输页 + 接受弹窗 + 托盘进度 + Toast + 任务栏进度 | 应用退出 = 持久化 `Queued{reason:"app_restart"}`，重启自动续传；无系统级后台服务 | 发送侧文件夹选择器给出普通源路径；接收目标目录由 `profile_policy` 管理，Core 直接 `rename` |
-| Android（v4 M3，外壳就绪后） | 通知（进度 + 暂停/取消） + 应用内列表 | Android 14+ 用户发起数据传输作业 / `dataSync` 前台服务；Doze 与 6h 配额是已知限制，超时/后台按 `Paused{reason:"system_suspend"}` 处理，回前台可自动回 `Queued` | **SAF 由壳导入**：Core 写应用私有目录，完成后壳用 `ACTION_OPEN_DOCUMENT_TREE` 持久化权限导入 `content://`；Core 不碰 `content://` |
-| macOS（v4 M3，外壳就绪后） | 菜单栏 + 窗口 + `UNUserNotificationCenter` | 应用退出 = `Queued{reason:"app_restart"}`；无后台服务 | 沙盒：`NSOpenPanel` 选目录 + security-scoped bookmark；目标目录策略仍归 Core，Core 写容器、壳按 bookmark 搬运 |
+| Windows（先行） | WinUI 3 传输页 + 接受弹窗 + 托盘进度 + Toast + 任务栏进度 | 应用退出 = 持久化 `Queued{reason:"app_restart"}`，重启自动续传；无系统级后台服务 | 发送侧文件夹选择器给出普通源路径；接收目标目录由 `profile_policy` 管理，Core 直接 `rename` |
+| Android（Windows 成型后） | 通知（进度 + 暂停/取消） + 应用内列表 | Android 14+ 用户发起数据传输作业 / `dataSync` 前台服务；Doze 与 6h 配额是已知限制，超时/后台按 `Paused{reason:"system_suspend"}` 处理，回前台可自动回 `Queued` | **SAF 由壳导入**：Core 写应用私有目录，完成后壳用 `ACTION_OPEN_DOCUMENT_TREE` 持久化权限导入 `content://`；Core 不碰 `content://` |
+| macOS（Windows 成型后） | 菜单栏 + 窗口 + `UNUserNotificationCenter` | 应用退出 = `Queued{reason:"app_restart"}`；无后台服务 | 沙盒：`NSOpenPanel` 选目录 + security-scoped bookmark；Core 与 Shell 同进程共享已激活的安全作用域，Core 直接向目标目录原子 `rename`（不经壳二次搬运） |
 
-策略归属：是否在计费网络/低电量下继续，是**壳**的判断（Core 不读网络成本）；壳调 `task_control(pause/resume)`。目标目录与接受策略由 Core `profile_policy` 管理，壳只修改、展示和遵循 `PolicyUpdated`。6 个 Core 状态到 UI 的映射固定为：`Queued`（等待/重试中） / `Running`（99% 时显示校验中） / `Paused` / `Completed` / `Failed`（展示 `error_code` + 文件级失败数） / `Cancelled`。
+策略归属：是否在计费网络/低电量下继续，是**壳**的判断（Core 不读网络成本）；壳调 `control_transfer_task(pause/resume)`。目标目录与接受策略由 Core `profile_policy` 管理，壳只修改、展示和遵循 `PolicyUpdated`。6 个 Core 状态到 UI 的映射固定为：`Queued`（等待/重试中） / `Running`（99% 时显示校验中） / `Paused` / `Completed` / `Failed`（展示 `error_code` + 文件级失败数） / `Cancelled`。
 
 ### 10.2 L3 API / FFI
 
 | 入口 | 语义 | 线程/阻塞 |
 |---|---|---|
-| `task_create` | 只用于**发送方**：`{endpoint_id, sources: Vec<PathHandle>, rel_names?}` → `{task_id}` | 入口只做参数校验 + 入队；BLAKE3/落库在后台，返回后才有进度事件 |
-| `task_list` | `{after_cursor?, state?, direction?, endpoint_id?, limit?}` → `{tasks, next_cursor}`，keyset 分页 | 只读池查询，受 store deadline 约束 |
-| `task_control` | `accept`/`reject`/`pause`/`resume`/`cancel`/`retry`，幂等 | 入队，结果走 `TaskUpdated` 事件 |
+| `create_transfer_task` | 只用于**发送方**：`{endpoint_id, sources: Vec<TransferSource>}` → `{task_id}` | 入口只做参数校验 + 入队；BLAKE3/落库在后台，返回后才有进度事件 |
+| `list_transfer_tasks` | `{after_cursor?, state?, direction?, endpoint_id?, limit?}` → `{tasks, next_cursor}`，keyset 分页 | 只读池查询，受 store deadline 约束 |
+| `control_transfer_task` | `accept`/`reject`/`pause`/`resume`/`cancel`/`retry`，幂等 | 入队，结果走 `TaskUpdated` 事件 |
 
-- 错误：同步返回的只有入口错误（`InvalidArgument`/`CoreBusy`/`FileNotFound` 等类型化错误）；业务失败走 `TaskUpdated{state:Failed, error_code}`；
-- `task_create` 不接受文件字节或大文本；文件路径只经零拷贝路径通道；
-- `Hello.capabilities` 包含 `TASK_TRANSFER`，版本区间协商替代严格相等；
+- 错误：同步返回的只有入口错误（`InvalidArgument`/`CoreBusy`/`Io` 等类型化 `CoreError`）；业务失败走 `TaskUpdated{state:Failed, error_code}`；
+- `create_transfer_task` 不接受文件字节或大文本；文件路径只经零拷贝路径通道；
+- `Hello.capabilities` 包含 `TASK_TRANSFER`，采用版本区间协商，不要求严格相等；
 - 事件：`TaskUpdated` 关键通道；`TransferProgress` 带可选 `task_id`/`direction`；
 - 外壳**不轮询**：列表只在启动/重连时拉一次，之后靠事件增量；
-- 控制面由 `UniFFI` 自动生成 C#/Swift/Kotlin 绑定；移除三份手写头文件与 34 函数 JSON ABI。
+- 控制面由 `UniFFI` 自动生成 C#/Swift/Kotlin 绑定；不使用三份手写头文件与 34 函数 JSON ABI。
 
 ### 10.3 L2 任务编排
 
@@ -545,32 +523,32 @@ v4 架构已经关闭原先多项开放项：
 
 ### 10.4 L2 会话与协议
 
-- 4 条控制消息：`TaskOffer / TaskReply / TaskFileDone / TaskControl`；数据面用 `BlobRequest` + `BaoChunk`；
+- 4 条控制消息：`TaskOffer / TaskReply / TaskFileDone / TaskControl`；数据面用 `BlobRequest` → `BlobResponse` + 单合并 `bao-tree 0.16` `ChunkRanges` 切片编码流；
 - **鉴权闸门**：任务消息只允许在 `OPAQUE + EKM` 绑定通过且信任状态为 `Trusted` 后处理；`PendingTrust` 不接收任务字节；未认证连接发任务消息 → 忽略 + 计数，不断会话；
 - 超时：offer 回复 60 s（超时回 `Queued`，可重试）；传输空闲 30 s（沿用传输层）；finalize 30 s；任务整体无进展 30 min → `Failed`；
 - 顺序：同一 peer 内**逐文件串行**（一个文件完成再拉下一个）；任务之间由调度器串行/全局 2；
-- `TaskControl`：任一方 pause → 双方置 `Paused`；resume → 双方回 `Queued`；cancel → 终态 + 本地取消在途 `cb/blob/4` 流；
+- `TaskControl`：任一方 pause → 双方置 `Paused`；resume → 双方回 `Queued`；cancel → 终态 + 本地取消在途 `cb/blob/1` 流；
 - 会话死亡/网络重建 → 任务回 `Queued`（不是 `Failed`）；重连续传靠已验组位图；`iroh` 路径切换由底层处理，不要求任务重开会话；
-- 版本/能力协商在 `cb/ctrl/4` 会话建立时完成；`TaskOffer` 跨版本兼容靠能力位，不靠严格相等。
+- 版本/能力协商在 `cb/ctrl/1` 会话建立时完成；`TaskOffer` 跨版本兼容靠能力位，不靠严格相等。
 
 ### 10.5 L1 传输 / `iroh 1.x`（"传输层怎么办"的直接回答）
 
-v4 的传输底座是 `iroh 1.x`（底层 `noq` QUIC）：
+当前传输底座是 `iroh 1.x`（底层 `noq` QUIC）：
 
-| 项 | v4 选择 | 依据 |
+| 项 | 当前选择 | 依据 |
 |---|---|---|
-| Endpoint | Core 唯一 `iroh::Endpoint`；`EndpointId` 即 Ed25519 公钥 | [architecture-v4.md](../architecture-v4.md) §2.1、§3.1 |
-| ALPN 路由 | `Router` 按 ALPN 分发 `cb/ctrl/4`、`cb/blob/4` | 控制/数据物理分离 |
+| Endpoint | Core 唯一 `iroh::Endpoint`；`EndpointId` 即 Ed25519 公钥 | [architecture.md](../architecture.md) §2.1、§3.1 |
+| ALPN 路由 | `Router` 按 ALPN 分发 `cb/ctrl/1`、`cb/blob/1` | 控制/数据物理分离 |
 | 发现与直连 | mDNS 局域网发现；地址簿保存最近可用地址 | 零外网依赖、零中继流量 |
 | 跨网 | QNT NAT 穿透 + QUIC Multipath；先 Relay 后直连 | 移动端切网自动兜底 |
 | Relay | 自托管 `iroh-relay`；`relay_mode = Disabled/Custom/Default` | 只转发密文，个人可自托管 |
 | 信任 | RFC 7250 RPK 双向 TLS 1.3 + EKM/OPAQUE 绑定 + `PendingTrust`/`Trusted` | 消除自签证书与 TOFU |
-| 协议演进 | 版本区间 + `Capabilities`（`TASK_TRANSFER` 等） | 平滑 v4.x 兼容 |
+| 协议演进 | 版本区间 + `Capabilities`（`TASK_TRANSFER` 等） | 平滑后续版本兼容 |
 | 会话唯一性 | 唯一 `MeshManager` + `session_epoch`；双边建连按 `EndpointId` 字典序裁决 | 消除双轨状态机 |
 
 **任务层不自行改传输参数**，只约束"怎么用"：
 
-1. **连接拓扑**：任务与剪贴板共用唯一 `Endpoint`；数据走 `cb/blob/4`，控制走 `cb/ctrl/4`；不引入数据端点/连接池，不做"单文件跨连接分片"；
+1. **连接拓扑**：任务与剪贴板共用唯一 `Endpoint`；数据走 `cb/blob/1`，控制走 `cb/ctrl/1`；不引入数据端点/连接池，不做"单文件跨连接分片"；
 2. **流预算**：任务每 peer 同时 1 个文件（1–6 条区间流）；全局 2 个任务文件（不同 peer）；具体流上限与背压由统一传输引擎按架构约束设置；
 3. **控制面公平性**：控制与数据位于不同 ALPN，控制面不被数据流队头阻塞；任务传输期间心跳/查询仍应保持低延迟；
 4. **0-RTT**：任务层不引入应用层 0-RTT/重放窗口；是否需要底层 0-RTT 由 `iroh` 传输层安全评估，任务不依赖；
@@ -578,8 +556,8 @@ v4 的传输底座是 `iroh 1.x`（底层 `noq` QUIC）：
 6. **限速/pacing**：不做应用层 pacing；将来加后台车道时在统一传输引擎的写循环加令牌桶（QUIC 无应用级速率 API 时在传输层实现），常量放在 runtime 预算；
 7. **发送端哈希**：创建任务时一次流式 BLAKE3 并缓存 Root Hash；重试前用 `(size, mtime)` 校验源文件，变了报 `TASK_SOURCE_CHANGED`；不再在传输中重哈希；
 8. **背压**：接收端写入预算 + `iroh`/QUIC 流控；任务不额外加缓冲；任务侧唯一新增背压是调度器的"每 peer 1 文件"；
-9. **取消**：`TaskControl{cancel}` → 本地传输引擎取消并 reset 对应 `cb/blob/4` 流；不新增传输层消息；
-10. **哈希 CPU**：创建时流式 BLAKE3 走 CPU 槽位，与 Argon2 等共享预算；4 GiB 文件在 BLAKE3 多线程实现下远快于 v3 SHA-256 量级，任务 `Queued{reason:"hashing"}` 可见；
+9. **取消**：`TaskControl{cancel}` → 本地传输引擎取消并 reset 对应 `cb/blob/1` 流；不新增传输层消息；
+10. **哈希 CPU**：创建时流式 BLAKE3 走 CPU 槽位，与 Argon2 等共享预算；4 GiB 文件在 BLAKE3 多线程实现下远快于 SHA-256 量级，任务 `Queued{reason:"hashing"}` 可见；
 11. **不引入重型上层生态**：只用 `iroh` 的传输/发现/中继；不引入 `iroh-docs` / `iroh-gossip`，业务控制面保持自有轻量协议。
 
 ### 10.6 L0 存储与文件系统
@@ -591,7 +569,7 @@ v4 的传输底座是 `iroh 1.x`（底层 `noq` QUIC）：
 - **预分配**：M2 可选 `set_len`（Unix 稀疏 / Windows 零填充），先不做；
 - **路径安全**：`validate_rel_name` + `safe_join_rel` + `ensure_within_root`；重名加后缀；Windows 长路径由 `std::fs` 的 verbatim 处理；符号链接由 `ensure_within_root` 的 canonicalize 拦住；
 - **Android**：Core 只写应用私有目录（不碰 `content://`），SAF 导入是壳的职责（见 §10.1）；
-- **保留与清理**：完成记录保留 N 条/30 天（可配）；启动扫 orphan 暂存；`clear_cache` 不清理 `staging/tasks/`、不把任务标 `Failed`；删除/取消任务时才清理其暂存；fsync 策略沿用 v4 存储策略（大文件可后台补齐，`durable` 仅在真实 fsync 后置位）；
+- **保留与清理**：完成记录默认保留 200 条/30 天（可配）；启动扫 orphan 暂存；`evict_item_local_cache` / `trigger_gc(GcScope::Cache)` 不清理 `staging/tasks/`、不把任务标 `Failed`；删除/取消任务时才清理其暂存；fsync 策略沿用当前存储策略（大文件可后台补齐，`durable` 仅在真实 fsync 后置位）；
 - **与 CAS 的关系**：`staging/tasks/` 不进入 `blobs`，不受 LRU/GC 影响；CAS 的 `staging/blobs/<blake3_hex>.part` 与 `blobs/` 仍由剪贴板路径管理。
 
 ### 10.7 运行时与资源
@@ -609,14 +587,14 @@ v4 的传输底座是 `iroh 1.x`（底层 `noq` QUIC）：
 | 威胁模型新增 | offer 洪水（文件数/总字节/每设备任务额度上限 + 速率限制）；路径穿越/保留名/符号链接（§4.8）；磁盘耗尽（磁盘守卫 + 每任务配额）；哈希预言机（不做跨设备去重）；重放（`task_id` 幂等）；bao 证明滥用（每帧/每组大小上限、非法证明立即断流） |
 | 崩溃一致性 | §10.6 的提交顺序 + 恢复优先级；目标目录永不出现半文件（先 `rename` 后上报）；已验组位图与数据持久性顺序 |
 | 可观测性 | 结构化日志带 `task_id/file_index`；类型化 `TaskUpdated` 带 `reason/error_code`；诊断查询能回答"排队/在传/失败"与原因；主契约不引入 `logs.db` 查询面 |
-| 版本/回滚 | v4 版本区间 + 能力位（不再严格相等）；CI 锁 `uniffi`/`uniffi-bindgen-cs` 版本；Profile `state.db` 新布局；不保留 v3 双轨 |
+| 版本/回滚 | 版本区间 + 能力位（不要求严格相等）；CI 锁 `uniffi`/`uniffi-bindgen-cs` 版本；Profile `state.db` 新布局；不保留旧实现双轨 |
 | 测试矩阵 | 纯函数单测；双 Core 集成（真实 `iroh` ALPN）；WAN 延迟/丢包代理；kill -9 崩溃点；跨卷/磁盘满/权限拒绝；篡改 16 KiB 组；Windows CI + Android/macOS 手工；跨端绑定编译 |
 
 ## 11. 传输层决策清单（一页速查）
 
 | # | 问题 | 决定 | 理由 | 何时重新评估 |
 |---|---|---|---|---|
-| 1 | 任务走哪个传输面 | 控制 `cb/ctrl/4`，数据 `cb/blob/4` | 控制/数据物理分离，v4 架构规定 | 需要跨 ALPN 协调新场景 |
+| 1 | 任务走哪个传输面 | 控制 `cb/ctrl/1`，数据 `cb/blob/1` | 控制/数据物理分离，架构规定 | 需要跨 ALPN 协调新场景 |
 | 2 | 每文件几条流 | 1–6 条 bidi 自适应 | 沿用 ADR-002 的多流理念，由统一引擎控制 | 多源下载上线后按数据源扩展 |
 | 3 | 同时几个任务文件 | 每 peer 1，全局 2 | 与交互优先和传输引擎预算兼容 | 出现"多任务并行"明确需求 |
 | 4 | 是否自行调 QUIC 窗口 | 否；由 `iroh`/统一传输引擎决定 | 任务层不持有传输参数 | 真实链路出现明确瓶颈 |
@@ -645,16 +623,16 @@ v4 的传输底座是 `iroh 1.x`（底层 `noq` QUIC）：
 
 | 系统 | 关键事实 | 对我们的影响 |
 |---|---|---|
-| [Bao / BLAKE3 Verified Streaming](https://raw.githubusercontent.com/PetarKirov/sparkles/refs/heads/main/docs/research/content-addressing/bao-blake3.md) | 以 Root Hash 绑定整文件，16 KiB 组可独立验真；乱序区间可并发验证 | v4 全路径统一校验与续传基础；≤16 KiB 不生成 outboard；不需要落盘后整文件重读 |
-| [tus 1.0.0](https://tus.io/protocols/resumable-upload) | `HEAD Upload-Offset`；PATCH 偏移不符 409；`Upload-Expires`；Checksum 扩展；Concatenation | 顺序上传才能用单 offset；我们的多流不是顺序的，**不能照搬**；v4 使用缺失 `ChunkRange` 集合 |
-| [aria2 控制文件](https://aria2.org/zh/aria2-file/) | 位图（1 MiB 块 + 未完成块内 16 KiB 子位图）；每 60s 保存；删控制文件后 `-c` 会拼出"中间是零"的文件 | 续传必须以**已验组位图**为准，检查点要周期性原子落库；v3 曾照搬 1 MiB sidecar，v4 改用 bao-tree 16 KiB 验证组与 `verified_groups`，不再使用 `.cbpart`；"单 offset 会拼出中间零"的教训仍成立 |
+| [Bao / BLAKE3 Verified Streaming](https://raw.githubusercontent.com/PetarKirov/sparkles/refs/heads/main/docs/research/content-addressing/bao-blake3.md) | 以 Root Hash 绑定整文件，16 KiB 组可独立验真；乱序区间可并发验证 | 当前全路径统一校验与续传基础；≤16 KiB 不生成 outboard；不需要落盘后整文件重读 |
+| [tus 1.0.0](https://tus.io/protocols/resumable-upload) | `HEAD Upload-Offset`；PATCH 偏移不符 409；`Upload-Expires`；Checksum 扩展；Concatenation | 顺序上传才能用单 offset；我们的多流不是顺序的，**不能照搬**；当前使用缺失 `ChunkRange` 集合 |
+| [aria2 控制文件](https://aria2.org/zh/aria2-file/) | 位图（1 MiB 块 + 未完成块内 16 KiB 子位图）；每 60s 保存；删控制文件后 `-c` 会拼出"中间是零"的文件 | 续传必须以**已验组位图**为准，检查点要周期性原子落库；本设计使用 bao-tree 16 KiB 验证组与 `verified_groups`，不使用 `.cbpart`；"单 offset 会拼出中间零"的教训仍成立 |
 | [RFC 9110 If-Range](https://www.rfc-editor.org/rfc/rfc9110.html) | 强校验器变了就不能续 | `(blake3_hex, size_bytes)` 作强校验器；变更则丢弃暂存重传（`TASK_SOURCE_CHANGED`） |
 
 ### A.3 设备间传输协议
 
 | 系统 | 关键设计 | 采纳 | 不采纳 |
 |---|---|---|---|
-| [LocalSend v2.2](https://github.com/localsend/protocol) | 元数据 offer → 接受/部分接受/拒绝 → 会话 + 每文件 token → 并行上传 → sha 不符 422 → cancel | offer/reply 两步、接收方 BLAKE3/bao 校验、单会话互斥、整文件哈希不符的拒绝语义（v4 提前到 16 KiB 组） | 部分接受、每文件 token（已有 OPAQUE/EKM + `Trusted` + 准入 facts）、发送方推 |
+| [LocalSend v2.2](https://github.com/localsend/protocol) | 元数据 offer → 接受/部分接受/拒绝 → 会话 + 每文件 token → 并行上传 → sha 不符 422 → cancel | offer/reply 两步、接收方 BLAKE3/bao 校验、单会话互斥、整文件哈希不符的拒绝语义（拒绝粒度提前到 16 KiB 组） | 部分接受、每文件 token（已有 OPAQUE/EKM + `Trusted` + 准入 facts）、发送方推 |
 | [PrivyDrop](https://github.com/david-bai00/PrivyDrop/blob/main/docs/ai-playbook/flows.md) | 接收方 `getPartialFileSize()` 决定 offset；`fileReceiveComplete` 回执；目录两级完成；发送重试 5 次退避 | 完成回执（`TaskFileDone`）、两级完成、重试预算 | 以本地文件大小为续传真值（我们以已验证组位图与强校验器为准） |
 | [Quick Share](https://www.androidauthority.com/google-quick-share-resume-internet-connection-3522823/) | 直连断开可切互联网继续 | 路径可替换、任务只回 `Queued`；由 `iroh` 的 QNT/Relay/QUIC Multipath 在传输层承接 | 公网中继由 `mesh`/`iroh` 统一处理，任务层不自行实现 |
 | [Syncthing 教训](https://forum.syncthing.net/t/failed-items-blocks-scanning-sending/23788) | 失败项阻塞扫描/发送 | 每文件独立终态、失败不拖死任务 | 双向文件夹同步 |
@@ -663,7 +641,7 @@ v4 的传输底座是 `iroh 1.x`（底层 `noq` QUIC）：
 
 [DRY/KISS/YAGNI 的队列设计讨论](https://github.com/gw-dg/distributed-system-docs/blob/e9b7d4f6672d59311eecce147a74a95e3550f69f/04-oop-and-ood/dry-kiss-yagni.md)
 把过度设计点得很清楚：重试逻辑复制到十一个 handler、为没人要的三种 broker 加三层接口。
-本文据此删掉第一版的优先级车道、失败策略、部分接受、额外每块校验与中间态；v4 的 16 KiB 验证组由统一传输引擎的 bao-tree 提供，不是任务层自建的每块校验消息。
+本文据此不设优先级车道、失败策略、部分接受、额外每块校验与中间态；当前的 16 KiB 验证组由统一传输引擎的 bao-tree 提供，不是任务层自建的每块校验消息。
 
 ### A.5 参考
 

@@ -165,8 +165,8 @@
 ### 我们的明确取舍
 
 - **不做**单文件自解压（启动慢、每次解压）。
-- **不把 MSIX 当默认**：没有签名证书前，自签名 MSIX 的用户体验比"未签名 MSI"更差（要手动导入证书）。
-- **保持数据根目录 `%LOCALAPPDATA%\ClipBridge` 不变**，直到决定上 MSIX 时再做一次性迁移；v4 架构将在该根目录下启用按账号隔离的 `profiles/<profile_id>/` 目录结构与一次性 `cb_migrate_v3` 只读导入（见 [architecture-v4.md](<architecture-v4.md>) §5.1 / §8.2）。
+- **不提供 MSIX**：只交付 Unpackaged WinUI 3 的 MSI / 用户 EXE / 便携 ZIP，不把 MSIX 当作默认或备选交付渠道。
+- **数据根目录统一为 `%LOCALAPPDATA%\ClipBridge`**：在其下启用按账号隔离的 `profiles/<profile_id>/` 目录结构，不做旧数据导入（见 [architecture.md](<architecture.md>) §5.1 / §8）；不提供 MSIX 渠道。
 
 ---
 

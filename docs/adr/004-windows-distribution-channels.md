@@ -1,17 +1,17 @@
-# ADR-004：Windows 分发渠道与安装形态（v4.1，定稿）
+# ADR-004：Windows 分发渠道与安装形态（定稿）
 
 > **CI/版本流程更新（2026-11-17）**：本文中的 release-please/PAT 方案是历史设计，现已移除，不能据此恢复分支或 PR 自动化。版本人工修改后直接推 main，发行仅由手动入口授权；当前规则见 [CI 规范](<../ci-architecture.md>) 与 [Windows 发布规范](<../windows-release.md>)。
 
-> **实现状态（2026-11-15）**：本 ADR 是 v4.1 设计稿；P0/P1 已落地，实际行为与差异以
+> **实现状态（2026-11-15）**：本 ADR 是设计稿；P0/P1 已落地，实际行为与差异以
 > [ADR-005](005-windows-distribution-implementation.md) 为准（显式 RegRoot、RegistrySearch、卸载默认删数据、
 > 便携 DPAPI/settings、winget schema 修正、MSIX 构建已实现/Store 未提交）。与 005 冲突处以 005 为准。
 
-- 状态：**定稿；P0/P1 实现与差异见 [ADR-005](005-windows-distribution-implementation.md)**（v1 初稿 → v2 三路评审 → v3 成熟实践采纳 → v4 四路评审 + 源码对照）
+- 状态：**定稿；P0/P1 实现与差异见 [ADR-005](005-windows-distribution-implementation.md)**（初稿 → 三路评审 → 成熟实践采纳 → 四路评审 + 源码对照）
 - 日期：2026-11-08
 - 参考实现：`docs/windows-distribution-practices.md`、PowerToys 安装器源码、VS Code/Git/Python 的 winget 清单、Files 的 MSIX manifest
 - 范围：**仅 Windows 壳**；本文不含实现。
 
-> **v4 范围限定（2026-12-15）**：Windows 分发渠道与安装包决策保持有效；文中提及的 `core.db`/`tls`/`logs`/`Core_DeviceId` 导入路径属于 v3 数据布局，v4 切代后由 Profile 隔离目录与 `cb_migrate_v3` 承接（见 [ADR-012](012-architecture-v4-reset.md) 与 [architecture-v4.md](../architecture-v4.md) §5.1、§8.2）。安装包代码签名证书相关内容不受影响。本注记中的 v4 指 ADR-012 的架构切代，与本文标题的 v4.1 设计稿版本号无关。
+> **架构注记**：Windows 分发渠道与安装包决策保留；当前 Windows 只采用单一 Unpackaged WinUI 3 模式，公开产物为 MSI、用户 EXE 与便携 ZIP，不提供 MSIX/Store 渠道，也不做 MSIX 首次启动数据导入。文中 `core.db`/`tls`/`logs`/`Core_DeviceId` 等路径属于旧数据布局；现统一为 `profiles/<profile_id>/` 目录，不做旧数据导入（见 [ADR-012](012-architecture-reset.md) 与 [architecture.md](../architecture.md) §5.1、§8）。安装包代码签名证书相关内容不受影响。
 
 ## 0. 争议点的成熟答案（不再自行推演）
 
@@ -50,7 +50,7 @@ Windows 壳已有 WinUI 3 应用、WiX 3.14 MSI、MSTest；目前只有 per-mach
 **本轮不做**（D7）：自研更新器。
 **签名方向**（D4，本轮不申请）：MSIX 走 Store（免费代签）；MSI/EXE 走 SignPath（免费 OSS）或 Certum（约 ¥600/年）。
 
-## 2. 决策记录（v4）
+## 2. 决策记录
 
 | 编号 | 决策 | 选择 |
 |---|---|---|
@@ -333,7 +333,7 @@ Installers:
 - 官方文档：Single Package Authoring（仅作对照，已否决）、MSIX flexible virtualization、Store 包版本/签名、
   WiX RemoveFolderEx、AppLifecycle instancing。
 
-## 12. v4.1 验证记录（官方文档 / 源码）
+## 12. 验证记录（官方文档 / 源码）
 
 | 假设 | 验证结果 | 依据 |
 |---|---|---|

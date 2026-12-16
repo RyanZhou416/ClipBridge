@@ -1,17 +1,17 @@
-# ADR-005：Windows 分发渠道实现记录（v4.2）
+# ADR-005：Windows 分发渠道实现记录
 
 > **CI/版本流程更新（2026-11-17）**：本文的 release-please tag 描述保留为历史记录，当前不再使用该机器人。版本人工修改后直接推 main，发布 tag 只由独立手动发行入口创建，CI 不创建分支或 PR；以 [CI 规范](<../ci-architecture.md>) 与 [Windows 发布规范](<../windows-release.md>) 为准。
 
-- 状态：**P0/P1 已实现并验收；MSIX 构建、旧数据导入、StoreUpload 已实现并本地验收；Partner Center 提交待做**
+- 状态：**P0/P1 已实现并验收；MSIX 构建、StoreUpload 与旧数据导入为历史实现，当前已退出交付范围**
 - 日期：2026-11-15
-- 关系：本文是 [ADR-004](004-windows-distribution-channels.md)（v4.1 设计稿）的实现记录与差异说明。004 的争议答案、评审历史继续有效；**具体行为以本文为准**，004 中与本文冲突处（HKMU、ProductSearch、默认保留数据、MSIX 状态等）按本文执行。
-- 范围：Windows 壳的 MSI / Burn EXE / 便携 ZIP / winget 已落地；MSIX 构建/旧数据导入/StoreUpload/本地验收已落地，Partner Center 提交待做。
+- 关系：本文是 [ADR-004](004-windows-distribution-channels.md)（设计稿）的实现记录与差异说明。004 的争议答案、评审历史继续有效；**具体行为以本文为准**，004 中与本文冲突处（HKMU、ProductSearch、默认保留数据、MSIX 状态等）按本文执行。
+- 范围：Windows 壳的 MSI / Burn EXE / 便携 ZIP / winget 已落地；当前公开交付只保留 Unpackaged WinUI 3 的 MSI / 用户 EXE / 便携 ZIP，不提供 MSIX 渠道，也不做旧数据导入。
 
-> **v4 范围限定（2026-12-15）**：本文的 Windows 分发渠道与安装包实现记录保持有效；文中 `core.db`/`tls`/`logs`/`Core_DeviceId` 相关路径属于 v3 数据布局，v4 切代后由 Profile 隔离目录与 `cb_migrate_v3` 承接（见 [ADR-012](012-architecture-v4-reset.md) 与 [architecture-v4.md](../architecture-v4.md) §5.1、§8.2）。安装包代码签名证书相关内容不受影响。本注记中的 v4 指 ADR-012 的架构切代，与本文标题的 v4.2 版本号无关。
+> **架构注记**：本文的 Windows 分发渠道与安装包实现记录保留；文中 `core.db`/`tls`/`logs`/`Core_DeviceId` 相关路径属于旧数据布局，现统一为 `profiles/<profile_id>/` 目录且不做旧数据导入（见 [ADR-012](012-architecture-reset.md) 与 [architecture.md](../architecture.md) §5.1、§8）。MSIX 构建、StoreUpload 与旧数据导入仅作为历史实现记录；当前不提供 MSIX 渠道。安装包代码签名证书相关内容不受影响。
 
-## 1. 与 v4.1 的差异（实现修正）
+## 1. 与设计稿的差异（实现修正）
 
-| 项 | v4.1 设计稿 | 实际实现 | 原因 |
+| 项 | 设计稿 | 实际实现 | 原因 |
 |---|---|---|---|
 | 注册表根 | MSI 用 `HKMU` 自动切换 | **每变体显式 `RegRoot`**：machine=`HKLM`，user=`HKCU` | 避免 `HKMU` 在双用途/ICE 下的歧义，便于审阅 |
 | machine/user 互斥检测 | bundle 用 `util:ProductSearch` 同时探测两个 UpgradeCode | **bundle 用 `util:RegistrySearch` 读 HKLM 的 `Scope=machine` 标记** + `bal:Condition`；MSI 用 AppSearch 读对侧标记 + `Condition` | 标记语义明确；安装/卸载/修复都走同一条件 |

@@ -4,7 +4,7 @@
 - 日期：2026-11-05
 - 背景来源：依赖风险盘点（`cargo deny` + `cargo tree -d`）
 
-> **v4 架构注记（2026-12-15）**：本文"保留 OPAQUE"的结论继续成立，并由 [ADR-012](012-architecture-v4-reset.md) 与 [architecture-v4.md](../architecture-v4.md) 承接并升级：v4 在 `iroh 1.x` 的 RFC 7250 RPK 双向 TLS 1.3 之上，通过 EKM（TLS 导出密钥材料）与 OPAQUE `KeyConfirmation` 完成信道绑定；不再使用自签证书与 `PROTOCOL_VERSION += 1` 的协议版本闸门。本文中的依赖告警与 `Argon2id KSF` 实测属于 v3 历史记录。
+> **架构注记**：本文"保留 OPAQUE"的结论继续成立，并由 [ADR-012](012-architecture-reset.md) 与 [architecture.md](../architecture.md) 承接：当前架构在 `iroh 1.x` 的 RFC 7250 RPK 双向 TLS 1.3 之上，通过 EKM（TLS 导出密钥材料）与 OPAQUE `KeyConfirmation` 完成信道绑定；不再使用自签证书与 `PROTOCOL_VERSION += 1` 的协议版本闸门。本文中的依赖告警与 `Argon2id KSF` 实测是当时的历史记录。
 
 ## 1. 原始问题（仍然成立）
 
@@ -69,7 +69,7 @@ type KeyExchange = TripleDh<opaque_ke::Ristretto255, Sha512>;  // Sha512
 - **实现方式**：用项目已有的 `argon2 0.6` 自己实现 `Ksf`（`opaque-ke` 公开导出了 `ksf`、
   `errors`，并 `pub use generic_array`），**零新增依赖**；不启用 `opaque-ke` 自带的 argon2
   实现，以免再引入一份 `argon2 0.5`。
-- **盐**：固定域分离串 `"CB-OPAQUE-KSF-v1"`（不是秘密，只用于与其他 Argon2 用途隔开）。
+- **盐**：固定域分离串（当前架构统一为 `cb-opaque-argon2`，固定 16 字节；不是秘密，只用于与其他 Argon2 用途隔开）。
 - **参数固定**在常量里：`Ksf` trait 要求 `Default`，且参数一旦变化会让已注册的
   registration record 全部失效（协议级变更）。
 

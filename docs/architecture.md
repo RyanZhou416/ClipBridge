@@ -1,11 +1,17 @@
-# ClipBridge v4 目标架构设计
+# ClipBridge 架构设计
 
-- 状态：**已定稿（目标架构权威文档，待按路线图分阶段实施）**
+- 状态：**已定稿（架构权威文档，代码按路线图原地重构中）**
 - 日期：2026-12-15
-- 决策锚点：[ADR-012：ClipBridge v4 架构重置](adr/012-architecture-v4-reset.md)
+- 决策锚点：[ADR-012：ClipBridge 架构重置](adr/012-architecture-reset.md)
 - 与现有文档关系：
-  - 本文档是 **v4 下一代终态架构** 的唯一权威设计文档；
-  - `ClipBridge项目核心文档.md` §4 继续作为当前仓库 **v3 已实现代码** 的事实记录，直至 v4 切代完成。
+  - 本文档是架构的**顶层总览与决策导航**；
+  - 完整可实施的细粒度规格已直接沉淀到根目录 4 份主文档（全面消除双事实源）：
+    - 总纲、密码学握手、线协议（`cb/ctrl/1` CBOR & `cb/blob/1` `bao-tree`）与工程/CI 规范：[ClipBridge项目文档.md](../ClipBridge项目文档.md)
+    - Rust Core 详细规格（运行时/执行体、UniFFI 控制面全表、`cb_data_*` 零拷贝原语、`cb_log_store`、SQLite/FTS5 DDL、OpLog Version Vector 同步与传输引擎）：[ClipBridge项目核心文档.md](../ClipBridge项目核心文档.md)
+    - Windows 外壳详细规格：[ClipBridge项目Windows外壳文档.md](../ClipBridge项目Windows外壳文档.md)
+    - macOS 外壳详细规格：[ClipBridge项目MacOS外壳文档.md](../ClipBridge项目MacOS外壳文档.md)
+  - 工程实施、工具链精确版本锁与里程碑映射见 [engineering-plan.md](engineering-plan.md)；
+  - 历史实现与历史文档只保留在 Git 历史中。
 
 ---
 
@@ -20,11 +26,13 @@ ClipBridge 是一个**个人多设备点对点数据交换节点（Personal P2P 
 
 ### 0.2 长期演进全景（3–5 年不推翻重来）
 
-| 阶段 | 核心形态 | v4 架构如何原生承接 |
+| 阶段 | 核心形态 | 架构如何原生承接 |
 |---|---|---|
-| **近期（v4.0）** | LAN 直连 + NAT 打洞/自托管 Relay、剪贴板多格式（文本/图片/文件）、定向文件传输、Windows 主力壳 | `iroh 1.x` + `BLAKE3/bao-tree` + `UniFFI` + 零拷贝通道 + 双域内核 |
-| **中期（v4.x）** | Android 通知栏手动发送（[ADR-006](adr/006-android-notification-clipboard-send.md)）、macOS / Linux 外壳、QuickPaste 与系统级延迟渲染粘贴 | 原生 Mobile/Desktop 宿主分级 + 多端自动生成绑定 + Multi-Representation 条目模型 |
-| **远期（v5+）** | 云端 E2EE 账号与离线同步（官方轻服务 / 自建 / S3 / WebDAV）、同账号设备分组共享（如工作组/个人组） | 统一 E2EE OpLog + 不可变 Blobs + 预留 `space_id` 与 Space 对称密钥体系 |
+| **近期** | LAN 直连 + NAT 打洞/自托管 Relay、剪贴板多格式（文本/图片/文件）、定向文件传输、Windows 主力壳（含 QuickPaste 与离线 Monaco 日志页） | `iroh 1.x` + `BLAKE3/bao-tree` + `UniFFI` + 零拷贝通道 + 双域内核 |
+| **中期** | Android 通知栏手动发送（[ADR-006](adr/006-android-notification-clipboard-send.md)）、macOS / Linux 外壳、系统级延迟渲染粘贴 | 原生 Mobile/Desktop 宿主分级 + 多端自动生成绑定 + Multi-Representation 条目模型 |
+| **远期** | 云端 E2EE 账号与离线同步（官方轻服务 / 自建 / S3 / WebDAV）、同账号设备分组共享（如工作组/个人组） | 统一 E2EE OpLog + 不可变 Blobs + 预留 `space_id` 与 Space 对称密钥体系 |
+
+开发顺序上先做透 **Core + Windows**（M0 → M1 → M2 → M3 收口）；Android 与 macOS 的功能开发暂缓，待 Windows 成型后再推进（见 [engineering-plan.md](engineering-plan.md)）。
 
 ### 0.3 克制边界（明确不做的过度设计）
 
@@ -88,8 +96,7 @@ repo-root/
 ├── crates/
 │   ├── cb_core/            # 纯 Rust 核心引擎（rlib，零平台 UI 依赖）
 │   ├── cb_core_ffi/        # 唯一跨端导出面：UniFFI 控制面 + 零拷贝 C 数据面
-│   ├── cb_log_store/       # 可选独立轻量日志存储 crate（供桌面端日志页复用，不耦合 cb_core）
-│   └── cb_migrate_v3/      # 独立一次性 v3 core.db → v4 Profile 导入器（未来可整包删除）
+│   └── cb_log_store/       # 可选独立轻量日志存储 crate（供桌面端日志页复用，不耦合 cb_core）
 ├── platforms/
 │   ├── windows/            # WinUI3 C# 壳 + 自动生成的 UniFFI C# 绑定
 │   ├── macos/              # SwiftUI/AppKit 壳 + 自动生成的 UniFFI Swift 绑定
@@ -98,6 +105,8 @@ repo-root/
 └── tools/
     └── relay/              # 自托管 iroh-relay 部署模板与配置文档
 ```
+
+工作区按 [engineering-plan.md](engineering-plan.md) 原地重置，只包含上述三个 crate；不设双轨代码目录，历史实现只保留在 Git 历史中。
 
 ---
 
@@ -108,13 +117,13 @@ repo-root/
 为同时满足 **LAN 无服务器零门槛配对**、**强抗 MITM 与防冒充**、以及 **未来云端 E2EE 与设备分组**，全系统采用清晰的三层密钥：
 
 1. **设备身份密钥（`DeviceKey`，Ed25519）**：
-   - 每台设备首次初始化时随机生成，私钥托付 OS 原生密钥库（Windows DPAPI/Credential Manager、macOS Keychain、Android Keystore），Core 仅在内存中持有。
+   - **按 Profile 物理隔离**：每个 Profile 独立随机生成一份 Ed25519 `DeviceKey`（OS Keystore 命名空间 `clipbridge/profile/<profile_id>/device_key`），同机多账号网络层完全不可关联；私钥托付 OS 原生密钥库（Windows DPAPI/Credential Manager、macOS Keychain、Android Keystore），Core 仅在内存中持有。
    - 公钥直接作为 `iroh::EndpointId` 与全局唯一 **`DeviceId`**（32 字节公钥编码）。设备名（`device_name`）仅为可变展示字段，从密码学上彻底杜绝自报 `device_id` 抢注与冒充。
 2. **账号根密钥（`AccountRootKey`，256-bit）**：
-   - 由用户输入的高熵口令（壳侧创建时强制 ≥12 字符 + 熵门槛，并提供 160-bit 随机恢复密钥生成器，承接 [ADR-003](adr/003-account-password-entropy.md)）经 `Argon2id` 派生。
-   - 兼具两大用途：① 驱动局域网 **OPAQUE** 账号证明；② 作为未来 v2 云端 E2EE 与 Space 密钥包装的密码学根密钥，云端全程零明文。
+   - 由用户输入的高熵口令（壳侧创建时强制 ≥12 字符 + 熵门槛，并提供 160-bit 随机 `RecoveryKey`，承接 [ADR-003](adr/003-account-password-entropy.md)）+ 规范化 `account_uid` 确定性盐经 `Argon2id` 派生。
+   - 兼具两大用途：① 驱动纯 P2P **OPAQUE** 账号证明；② 作为包裹（Wrap）各 `SpaceKey` 的根 KEK。
 3. **空间数据密钥（`SpaceKey`，256-bit XChaCha20-Poly1305 / AES-256-GCM）**：
-   - 每个共享空间（`space_id`）对应独立对称密钥；默认存在一个全局空间 `default`（由 `AccountRootKey` 确定性派生）。未来支持“工作组 / 个人组”时，新增 Space 仅需生成独立 `SpaceKey` 并分发给组内已信任设备公钥。
+   - 每个共享空间（`space_id`，默认 `"default"`）**独立随机生成** 32 字节 `SpaceKey`（带 `space_epoch` 与 `space_key_id`），并同时由 `AccountRootKey` 与 `RecoveryKey` 各自 Wrap 存储；**修改账号密码只需重 Wrap 32 字节 `SpaceKey`，零全量重加密**。两台离线独立初始化的设备首次配对相遇时，按确定性规则（`space_epoch` → `created_ms` → `space_key_id`）收敛到单一权威 `SpaceKey` 并无损合并历史（详见 [ClipBridge项目文档.md](../ClipBridge项目文档.md) §3.1）。
 
 ### 2.2 传输认证与信道绑定握手（彻底闭合 MITM）
 
@@ -124,13 +133,13 @@ repo-root/
 
 ```text
 1. iroh TLS 1.3 (RFC 7250 RPK) 双向认证完成
-   → 双方获得不可伪造的 (local_endpoint_id, remote_endpoint_id) 与 TLS 握手导出材料 tls_ekm
-2. Control Stream 交换 Hello { min_ver, max_ver, capabilities, device_name, nonce }
+   → 双方获得不可伪造的 (local_endpoint_id, remote_endpoint_id)，并经 iroh 原生 RFC 5705 `Connection::export_keying_material` 导出 `tls_ekm_32`
+2. Control Stream 交换 Hello { min_ver, max_ver, capabilities, device_name, nonce, account_id_hash }
    → 预认证硬上限：单帧 ≤ 64 KiB、硬超时 10 s、所有对端字符串字段按字节白名单截断且不落持久化日志
-3. OPAQUE (Ristretto255 + Argon2id KSF) 账号证明
+3. 确定性角色 OPAQUE (Ristretto255 + Argon2id KSF) 账号证明（`EndpointId` 字典序大者充当 Server）
    → 产出共享 session_key（不再丢弃！）
 4. 双向 KeyConfirmation：
-   MAC = BLAKE3-Keyed(session_key, "cb-v4-bind" || sorted(local_id, remote_id) || tls_ekm || nonces)
+   MAC = BLAKE3-Keyed(session_key, "cb-bind" || role_tag || sorted(local_id, remote_id) || tls_ekm_32 || nonces)
    → 任一方校验失败立即断连，彻底切断无口令局域网中继 MITM
 5. 进入设备准入状态机判定（见 2.3）
 ```
@@ -164,8 +173,8 @@ Unknown ──(OPAQUE + 信道绑定通过)──► PendingTrust ──(用户�
 
 | ALPN | 职责 | 说明 |
 |---|---|---|
-| `cb/ctrl/4` | 握手、OPAQUE 绑定、心跳、OpLog 元数据同步、策略/删除通知、TaskOffer/Reply/Control | 单条长期可靠 bidi 流，优先级高、帧小（≤ 256 KiB） |
-| `cb/blob/4` | 统一 `BLAKE3 + bao-tree` 区间字节流传输（剪贴板 Lazy Fetch + 定向文件任务） | 每区间独立 bidi 流，天然避开控制面队头阻塞 |
+| `cb/ctrl/1` | 握手、OPAQUE 绑定、心跳、OpLog 元数据同步、策略/删除通知、TaskOffer/Reply/Control | 单条长期可靠 bidi 流，优先级高、帧小（≤ 256 KiB） |
+| `cb/blob/1` | 统一 `BLAKE3 + bao-tree` 区间字节流传输（剪贴板 Lazy Fetch + 定向文件任务） | 每区间独立 bidi 流，天然避开控制面队头阻塞 |
 
 ### 3.2 发现、穿透与自托管 Relay 拓扑
 
@@ -175,10 +184,11 @@ Unknown ──(OPAQUE + 信道绑定通过)──► PendingTrust ──(用户�
   - Core 支持配置 `relay_mode = Disabled (纯 LAN) | Custom(urls) | Default`；
   - 中继节点仅转发端到端加密的 QUIC 密文包，不持密钥、不落盘业务数据，个人/团队可几分钟自托管。
 - **持久化地址簿**：将已知 `Trusted` 设备的最近可用直连地址与 home relay 持久化到 Profile DB，在 mDNS 被企业/酒店 Wi-Fi 隔离时仍可直接按地址/Relay 重连。
+- **跨网首次配对票据**：对于从未在同一局域网出现过的陌生设备，支持导出/复制/扫码一次性连接票据 `cb-pair://<base64url(cbor(PairTicket))>`（内含 `endpoint_id`、home relay、直连候选地址、过期时间与防重放 nonce），经 Relay/QNT 完成首次认证与 `PendingTrust` 审批后永久写入持久化地址簿。
 
 ### 3.3 协议演化与唯一会话治理
 
-- **版本区间 + 能力位协商**：废弃 v3 的“严格单版本号相等”闸门。`Hello` 携带 `(min_protocol_version, max_protocol_version, capabilities: BitFlags)`，双方协商取交集版本与共同能力位（如 `CLIPBOARD_MULTI_MIME`、`TASK_TRANSFER`、`BAO_MULTI_RANGE`），未知的非关键扩展字段平滑忽略。
+- **版本区间 + 能力位协商**：不再要求单版本号严格相等。`Hello` 携带 `(min_protocol_version, max_protocol_version, capabilities: BitFlags)`，双方协商取交集版本与共同能力位（如 `CLIPBOARD_MULTI_MIME`、`TASK_TRANSFER`、`BAO_MULTI_RANGE`），未知的非关键扩展字段平滑忽略。
 - **唯一会话治理（消除双轨状态机）**：
   - 全局仅有一套 `MeshManager`，按 `EndpointId` 维护唯一会话槽位，每个槽位携带单调递增的 **`session_epoch`**；
   - 双边同时建连按确定性 `EndpointId` 字典序裁决保留唯一控制会话；迟到旧连接的退出事件因 `epoch` 过期被无条件丢弃，永不把已重连在线的对端误标离线；
@@ -216,9 +226,9 @@ pub trait ByteSink: Send + Sync {
 - **验证粒度**：采用 `bao-tree` 的 `BlockSize(4)`（即 `16 KiB` 验证组 = 16 个 1024 B BLAKE3 叶块）。
 - **小对象零开销规则**：内容大小 **≤ 16 KiB**（绝大多数剪贴板文本）不生成、不存储 `.obao` outboard 文件，直接用单个 32 字节 BLAKE3 哈希校验。
 - **大对象边收边验（零二次读盘）**：
-  - 接收端按需向发送端请求缺失的 `ChunkRange` 集合（`cb/blob/4` 协议，单传输按 RTT/体积自适应开启 1–6 条并行数据流，沿用 [ADR-002](adr/002-adaptive-large-file-transfer.md) 的自适应并发理念）；
+  - 接收端按需向发送端请求缺失的 `ChunkRange` 集合（`cb/blob/1` 协议，单传输按 RTT/体积自适应开启 1–6 条并行数据流，沿用 [ADR-002](adr/002-adaptive-large-file-transfer.md) 的自适应并发理念）；
   - 发送端流式附带 `bao-tree` 切片证明（额外开销 < 1%）；接收端每收到 16 KiB 即刻对照 Root Hash 验真后写入定位偏移，**任何 1 字节篡改在 16 KiB 粒度立即中止**；
-  - **写完即验真完毕**：彻底消除 v3 大文件落盘后必须整盘重读计算 SHA-256 的双倍 IO 损耗；
+   - **写完即验真完毕**：大文件落盘后无需整盘重读计算整文件哈希，消除双倍 IO 损耗；
   - **全路径统一续传**：由于每个已落盘 16 KiB 组均已经密码学验真，**剪贴板大文件 CAS 与定向文件传输统一支持多流断点续传**（不再因防投毒拒绝 CAS 续传），并由本地已验证块位图精确计算下次缺失区间；
   - **面向未来的多源下载**：只要多个在线对端都持有同一 `Blake3Hash`，接收端天然可将不同 `ChunkRange` 派发给不同对端并行拉取。
 
@@ -321,21 +331,21 @@ oplog(
    - **`local_source`**：默认受保护，**绝不被缓存容量 GC 误删**，仅随历史保留策略或用户显式删除清理；
    - **`staging/tasks/`**：定向传输半成品独立暂存，终验后原子 `rename` 到用户目标目录（跨卷走同目录临时文件 + `fsync` + `rename`），不进入 `blobs`。
 2. **删除原子性**：软删条目、递减 `blobs.ref_count`、在 `ref_count == 0` 时标记 `pending_gc = 1` 必须在**同一个 SQLite 写事务**内完成；后台清扫器删除物理文件前在事务内复核 `pending_gc == 1 && ref_count == 0`，彻底根除“并发复用刚被标删的 blob”竞态。
-3. **一致读快照**：`list_history` 首拉/翻页与返回 `sync_seq` 必须在同一个 `BEGIN DEFERRED` 只读事务内读取，防止跳过并发写入。
+3. **一致读快照**：`list_history` 首拉/翻页使用 keyset 游标 `(sort_ts_ms, item_id)` 并在同一个 `BEGIN DEFERRED` 只读事务内完成读取，防止跳过并发写入。
 4. **高并发单写者 + 只读连接池**：写操作全部走有界单写者执行体（区分可靠写 / 可重试 / 可丢维护三类语义）；读查询走独立只读连接池，严禁写阻塞健康检查或 UI 列表读取；`status()/health()` 必须为**纯原子无锁快照**（零 SQL、零跨线程往返）。
 
 ### 5.4 高性能本地全文检索（SQLite FTS5 铁律）
 
 为避免剪贴板历史达数万条后搜索卡死（吸取 [Deck SQLite Benchmark](https://newreleases.io/project/github/yuzeguitarist/Deck/release/v1.4.5) 的 278 倍实测教训），检索架构强制两条硬规矩：
 
-1. **选择性更新 FTS5**：`clipboard_items_fts` 仅在 `search_text` 发生真实变化（新建/编辑/删除）时更新；置顶、缓存状态、访问时间变化**严禁触发 FTS 删除与重建**，杜绝 SQLite WAL 写放大。
+1. **选择性更新 FTS5**：`clipboard_items` 采用稳定整数 `seq_id INTEGER PRIMARY KEY AUTOINCREMENT`（`content_rowid='seq_id'`），由单条合并 `AFTER UPDATE OF search_text, is_deleted` 触发器驱动 `clipboard_items_fts` 更新；置顶、缓存状态、访问时间变化**严禁触发 FTS 删除与重建**，并在 `VACUUM` 后保持 `FTS5 integrity-check` 全绿。
 2. **有界候选集检索**：搜索查询严格采用 **`rowid DESC` 有界候选窗口（如最近 500–2000 命中候选）再回主表做条件过滤与时间排序**，严禁对全表 FTS 结果做无界 `bm25 + timestamp` 临时排序。
 
 ### 5.5 混合同步架构（LAN P2P 与未来云端同步零割裂）
 
 - **同一份 OpLog 与不可变 Blobs 驱动两种通道**：
-  - **LAN / 直连（v4.0）**：对端在线时，在 `cb/ctrl/4` 上基于 `(space_id, last_known_hlc)` 增量交换 `oplog` 条目，按需在 `cb/blob/4` 上拉取 `blobs`；
-  - **云端同步（v5+，可选 `SyncTransport` Adapter）**：将相同的 `oplog` 条目与加密后的 `blobs` 块推送至远端存储（官方轻节点 / 自托管 / S3 / WebDAV），客户端本地加密解密、服务端零明文，离线设备上线即可自动追平历史。
+  - **LAN / 直连**：对端在线时，在 `cb/ctrl/1`（整数键 CBOR）上基于 **Per-Origin Version Vector（`sync_watermarks.max_origin_seq`）** 交换 `OpLogVector / OpLogBatch / OpLogAck`（单一永久账本，不做 Compaction/Snapshot Rebase），按需在 `cb/blob/1` 上拉取单合并 `bao-tree 0.16` `ChunkRanges` 切片流校验的 `blobs`；删除默认为全设备同步（OpLog Tombstone，带 30 天保留窗口防复活），另提供独立的“仅清本机缓存”操作；
+  - **云端同步（远期可选 `SyncTransport` Adapter）**：推送相同的 `SpaceKey` 加密 `oplog`；每个 Blob 由独立随机 32 字节 `blob_dek`（存于加密 OpLog 中）分块加密并生成密文 `bao-tree` 上传至远端存储（官方轻节点 / 自托管 / S3 / WebDAV），服务端零明文且零收敛加密侧信道。
 
 ---
 
@@ -358,7 +368,7 @@ oplog(
 ### 6.3 剥离 `logs.db` 出 Core 主契约
 
 - Core 不再暴露任何日志查询/分页/删除/统计 API；仅通过单一的 `LogSinkCallback`（或异步批量日志流）向外输出结构化日志记录（时间戳、级别、模块、trace_id、结构化字段）。
-- 桌面端（如 Windows 的 Monaco 实时日志页，[ADR-009](adr/009-windows-log-monaco-host.md) / [ADR-010](adr/010-windows-logs-page-residency.md)）接入独立的轻量日志存储模块（`cb_log_store` 或宿主本地日志组件）消费该流，保留全部日志排查体验的同时，让 Core 跨端主契约保持极致精简。
+- 桌面端（如 Windows 的 Monaco 实时日志页，[ADR-009](adr/009-windows-log-monaco-host.md) / [ADR-010](adr/010-windows-logs-page-residency.md)）通过单原生交付库 `crates/cb_core_ffi` 导出的独立 `cb_log_store` UniFFI namespace（与 `cb_core` 零 Cargo 耦合）消费该流，保留全部日志排查体验的同时，让 Core 跨端主契约保持极致精简。Windows 保留离线 Monaco 主视图并对日志页模块做模块化瘦身；工程实施、工具链精确版本锁与里程碑映射见 [engineering-plan.md](engineering-plan.md)，Android 最小宿主契约见 [ClipBridge项目文档.md](../ClipBridge项目文档.md) §8。
 
 ### 6.4 领域策略权威与单向数据流（UDF）
 
@@ -376,7 +386,7 @@ oplog(
 
 | 宿主模式 | 适用平台 | 运行特征 | 壳 → Core 必须上报的宿主信号 |
 |---|---|---|---|
-| **Desktop 常驻模式** | Windows / macOS / Linux | 托盘/菜单栏常驻、持续监听剪贴板、全局热键（`Ctrl+Shift+V`）呼出 QuickPaste、维持长连接 | `on_network_changed`、`on_system_sleep / wake`、`on_window_visibility` |
+| **Desktop 常驻模式** | Windows（Unpackaged WinUI 3）/ macOS / Linux | 托盘/菜单栏常驻、持续监听剪贴板、全局热键（默认 `Alt+V`）呼出 QuickPaste、维持长连接 | `on_network_changed`、`on_system_sleep / wake`、`on_window_visibility` |
 | **Mobile 按需模式** | Android（[ADR-006](adr/006-android-notification-clipboard-send.md)）/ 未来 iOS | 受系统后台与剪贴板焦点限制（通知栏透明 Activity 捕获、前台服务传大文件、随时可能被系统杀进程） | `on_foreground / on_background`（后台自动降频保活或暂停非任务连接）、`on_network_changed`、前台传输任务接管信号 |
 
 ### 7.2 跨端薄壳四律
@@ -397,38 +407,46 @@ oplog(
 | 25,000 条历史多条件全文搜索 | p95 ≤ 150 ms | FTS5 `rowid DESC` 有界候选集 + 选择性索引更新 |
 | 桌面托盘后台空闲 | CPU < 0.5% 单核，常驻零轮询 | 纯事件驱动 + 可见性门控 + 无锁 `health()` |
 
+### 7.4 Windows 外壳架构决策（当前）
+
+Windows 只采用单一 **Unpackaged WinUI 3** 模式，公开产物为 MSI、用户 EXE 与便携 ZIP；不提供 MSIX/Store 打包路径，也不做 MSIX 首次启动数据导入。
+
+- **`CoreState` 与自动解锁**：Shell 对 UI 暴露的 `CoreState` 包含 `SetupRequired`、`Locked` 与 `Loading`、`Ready`、`Degraded`、`ShuttingDown` 等生命周期状态；无 Profile 时为 `SetupRequired`，已有 Profile 但尚未解锁时为 `Locked`。Windows 用 DPAPI（CurrentUser）保护的本地解锁凭据（`LocalUnlockStore`，命名空间 `clipbridge/profile/<profile_id>/account_credential`，与 `DeviceKey` 分开）实现启动自动解锁；`DeviceKey` 仍由 DPAPI / Credential Manager 托管。
+- **QuickPaste**：默认热键 `Alt+V` 呼出；确认条目后由唯一写剪贴板链路写入系统剪贴板，并自动粘贴到先前的前台应用。大内容仍按需经 Core Lazy Fetch 拉取。
+- **Home 浏览与写入分离**：Home 只负责浏览，新条目到达或选中条目不得自动写系统剪贴板；写入只由用户显式的复制/粘贴动作触发，并统一走唯一写剪贴板链路。不设 `SelectionMode=Locked` 这一 UX 状态，Pin 与浏览选择互不替代。
+- **剪贴板隐私标记**：`ClipboardAdapter` 采集时跳过带 Windows 隐私标记的格式/内容（如 `ExcludeClipboardContentFromMonitorProcessing`、`CanIncludeInClipboardHistory=0`、`Clipboard Viewer Ignore`），不入库、不同步、不记录正文。
+- **Logs 页**：保留独立 `cb_log_store`（独立 `logs.db`）与离线 Monaco 主视图、会话内常驻/5 分钟回收；日志页与日志层做模块化瘦身，Core 主契约保持纯结构化日志流回调，不引入 CDN 或在线资源。
+- **Control/Data 与 FFI**：控制面走 UniFFI 生成的 C# 绑定，数据面只走 `cb_data.h` 的 5 个零拷贝原语；不恢复手写 P/Invoke 控制面胶水。
+
 ---
 
-## 8. 干净切代策略（v3 → v4）与一次性迁移
+## 8. 原地重置（不做历史迁移）
 
-### 8.1 Breaking Cutover 边界
+### 8.1 工作区原地收敛
 
-- **线协议**：v4 启用全新 `iroh` ALPN（`cb/ctrl/4`、`cb/blob/4`），不与 v3 互通；升级后多台设备需同步升至 v4（此后 v4.x 依赖版本区间 + 能力位实现平滑兼容）。
-- **FFI 边界**：彻底移除 v3 的 34 函数手写 JSON C ABI 与三份手写 `clipbridge_core.h`，切换为 `UniFFI` 控制面 + 极窄零拷贝 C 数据面。
-- **存储目录**：启用全新的 `<data_root>/profiles/<profile_id>/` 目录布局，不原地魔改 v3 表结构。
+- 主干直接原地重置为新的架构工作区，只含 `crates/cb_core`、`crates/cb_core_ffi`、`crates/cb_log_store` 三个 crate；
+- 不设双轨代码目录，不提供旧数据导入 crate 或一次性导入器；
+- 历史实现与历史文档只保留在 Git 历史中，不参与构建、测试与发布。
 
-### 8.2 一次性 v3 本地历史导入（`crates/cb_migrate_v3`）
+### 8.2 Breaking Cutover 边界
 
-- 独立 crate，与 `cb_core` 运行态零耦合，未来不再需要兼容 v3 时可整包删除。
-- 首次以 v4 启动若在旧数据根检测到 v3 `core.db` 且未迁移，则以**只读方式**打开旧库，执行一次性单向导入：
-  - 导入未删除的文本/图片/文件历史元数据至 v4 `clipboard_items` + `item_representations`；
-  - 对本地仍存在的旧 CAS blob 重算 `BLAKE3`（>16 KiB 同步生成 `.obao`），按 `origin = local_source / remote_cache` 写入新 Profile；
-  - 迁移用户设备名称备注与软硬限额配置；
-  - 迁移完成后写入标记文件，**保留旧目录只读不动**（用户确认无误后可手动清理），确保零数据丢失风险。
+- **线协议**：启用 `iroh` 的 `cb/ctrl/1`、`cb/blob/1` 两个 ALPN，不与旧实现互通；此后通过版本区间 + 能力位实现平滑演进。
+- **FFI 边界**：移除手写 34 函数 JSON C ABI 与三份手写 `clipbridge_core.h`，统一为 `UniFFI` 控制面 + 极窄零拷贝 C 数据面（唯一头文件 `cb_data.h`，5 个数据面原语）。
+- **存储目录**：启用 `<data_root>/profiles/<profile_id>/` 目录布局，不改造旧表结构，也不导入旧数据。
 
-### 8.3 v3 退役模块清单
+### 8.3 历史实现退场模块
 
-以下历史模块在 v4 切代完成后整体退役删除：
+以下历史模块随原地重置整体退役删除：
 - 自研自签 X.509 证书管理与 `BlindVerifier`（由 `iroh` Ed25519 RFC 7250 取代）；
-- `cb_core` 内旧 `quinn` 手动端点重建与两套并行的会话退避/拨号状态机（由 `iroh 1.x` + 唯一 `MeshManager` 取代）；
+- `cb_core` 内旧 `quinn` 手动端点重建与并行的会话退避/拨号状态机（由 `iroh 1.x` + 唯一 `MeshManager` 取代）；
 - 手写 34 函数 JSON C ABI 与三份同步头文件（由 `UniFFI` + 零拷贝通道取代）；
-- Core 内置的 `logs.db` 查询与 10 个日志 FFI 接口（由独立轻量日志层取代）。
+- Core 内置的 `logs.db` 查询与日志 FFI 接口（由独立轻量日志层取代）。
 
 ---
 
 ## 9. 架构即代码（机械门禁）与分阶段落地路线
 
-### 9.1 v4 机械门禁（保留并升级原 v3 的“架构即代码”工程纪律）
+### 9.1 机械门禁（“架构即代码”工程纪律）
 
 | 门禁类别 | 强制约束 | 检查手段 |
 |---|---|---|
@@ -445,5 +463,5 @@ oplog(
 | **M0：基础骨架与 FFI 探针验证** | 跑通新 workspace、锁死工具链、验证跨端 FFI 热/冷路径 | ① `crates/cb_core` + `cb_core_ffi` + `cb_log_store` 骨架；② `UniFFI` + `uniffi-bindgen-cs` 在 .NET 10 WinUI3（含 R2R/Native AOT）与 Swift/Kotlin 下生成并跑通最小 async + 回调静默闸门 + 零拷贝字节通道测试 |
 | **M1：安全组网底座 + 剪贴板核心闭环** | `iroh 1.x` + 身份信道绑定 + Profile 存储 + 文本/图片/文件剪贴板同步 | ① `iroh` Endpoint/Router + mDNS + 自托管 Relay 配置 + OPAQUE/EKM 双向绑定 + `PendingTrust` 状态机；② Profile 隔离 SQLite（`blobs`/`clipboard_items`/`item_representations`/`oplog` + FTS5 有界搜索）；③ 双节点端到端文本/图片/文件 Lazy Fetch 与 FTS5 25k 行性能基线达标 |
 | **M2：统一 `bao-tree` 传输引擎与定向文件任务** | 落地 `BLAKE3 + bao-tree` 边收边验与 ADR-011 定向文件任务 | ① `TransferRef / ByteSource / ByteSink` 三接缝与 16 KiB 流式校验；② 全路径多流断点续传 + 崩溃恢复 + 跨卷原子落盘；③ 2 GB 传输 finalize < 50 ms 与篡改 16 KiB 即拒测试通过 |
-| **M3：多端薄壳升级与 v3 数据迁移** | Windows 壳切换 v4、补齐薄壳规范、上线一次性 v3 导入器 | ① Windows 壳切 `UniFFI` + 零拷贝剪贴板适配器 + 独立 `cb_log_store` 承接 Monaco 日志页 + 消除影子开关与 FFI 粗锁；② `cb_migrate_v3` 只读导入验收；③ 推进 macOS 真实绑定与 Android [ADR-006](adr/006-android-notification-clipboard-send.md) |
-| **M4：云端 E2EE Sync 与设备分组（Space）** | 释放远期架构潜力，零内核重构 | ① 实现 `SyncTransport` 云端适配器（复用现有 E2EE OpLog + Blobs，支持自托管/S3）；② 激活多 `space_id` 与 Space 密钥分发 UI |
+| **M3：Windows 外壳收口与发布** | 完成 Core + Windows 的首个可用闭环；Android / macOS 功能开发暂缓 | ① Windows 壳切 `UniFFI` + 零拷贝剪贴板适配器 + 唯一 `ClipboardAdapter`（跳过 Windows 隐私标记格式）；② 独立 `cb_log_store` 承接日志页（离线 Monaco、模块化瘦身）、`CoreState` 含 `SetupRequired`/`Locked` + DPAPI 自动解锁；③ QuickPaste 默认 `Alt+V` 并自动粘贴、Home 浏览与写入分离；④ Unpackaged WinUI 3（MSI / 用户 EXE / 便携 ZIP）安装、升级、卸载与发布回归通过，不提供 MSIX 渠道 |
+| **M4（后续，暂缓）** | Android / macOS 外壳与云端 E2EE、多 Space | ① 在 Windows 成型后推进 Android（[ADR-006](adr/006-android-notification-clipboard-send.md)）与 macOS 外壳；② 实现 `SyncTransport` 云端适配器（复用现有 E2EE OpLog + Blobs，支持自托管/S3）；③ 激活多 `space_id` 与 Space 密钥分发 UI |
