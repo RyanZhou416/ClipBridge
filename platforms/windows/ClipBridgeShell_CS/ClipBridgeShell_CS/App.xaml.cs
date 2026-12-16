@@ -1,4 +1,3 @@
-using ClipBridgeShell_CS.Core.Models;
 using ClipBridgeShell_CS.Core.Services;
 using ClipBridgeShell_CS.Helpers;
 using ClipBridgeShell_CS.Services;
@@ -7,6 +6,9 @@ using ClipBridgeShell_CS.Views;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
+
+using NativeCore = global::ClipBridge.Native.Core;
+using NativeLog = global::ClipBridge.Native.LogStore;
 
 namespace ClipBridgeShell_CS;
 
@@ -61,10 +63,10 @@ public partial class App : Application
             themeSelector.ApplyToMainWindow();
 
             var logStore = GetService<LogStoreBridge>();
-            logStore.Push(new LogRecord(
+            logStore.Push(new NativeLog.StoreLogRecord(
                 DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-                LogLevel.Info,
-                LogSource.Bootstrap,
+                NativeLog.StoreLogLevel.Info,
+                NativeLog.StoreLogSource.Bootstrap,
                 "shell.startup",
                 null,
                 null,
@@ -75,7 +77,7 @@ public partial class App : Application
             var host = GetService<CoreLifecycleHost>();
             await Task.Run(host.ListProfiles);
         }
-        catch (CoreBridgeException)
+        catch (NativeCore.CoreException)
         {
             // CoreLifecycleHost records the typed error and exposes Degraded diagnostics.
         }
@@ -112,7 +114,7 @@ public partial class App : Application
         var services = new ServiceCollection();
 
         services.AddSingleton(paths);
-        services.AddSingleton<IHostKeyStore, HostKeyStorePlaceholder>();
+        services.AddSingleton<NativeCore.KeyStoreProvider, HostKeyStorePlaceholder>();
         services.AddSingleton(new LocalSettingsService(paths.AppDataDir));
         services.AddSingleton(new LogStoreBridge(paths.LogDir));
         services.AddSingleton(provider =>
@@ -121,7 +123,7 @@ public partial class App : Application
             return new CoreLifecycleHost(
                 paths.DataRoot,
                 paths.LogDir,
-                provider.GetRequiredService<IHostKeyStore>(),
+                provider.GetRequiredService<NativeCore.KeyStoreProvider>(),
                 onLogBatch: records =>
                 {
                     _ = logStore.PushBatch(records);

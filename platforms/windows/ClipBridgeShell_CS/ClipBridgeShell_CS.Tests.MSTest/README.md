@@ -3,7 +3,7 @@
 M5.0 native probe suites for the Windows shell. All tests are plain
 `[TestMethod]`s; none touch the WinUI app model or the real user data root.
 Every host under test receives a unique temporary directory as its data root,
-and an in-memory `IHostKeyStore`.
+and an in-memory implementation of the generated UniFFI `KeyStoreProvider`.
 
 ## Required suites
 
@@ -11,7 +11,8 @@ The CI entry (`scripts/ci/windows.ps1`) identifies mandatory suites by TRX class
 name:
 
 - `ClipBridgeShell_CS.Tests.MSTest.CoreBindingProbeTests` — profile round-trip,
-  duplicate profile lock, typed error mapping, data-root isolation.
+  duplicate profile lock, typed error mapping, data-root isolation, and the
+  concurrent `trigger_gc` async probe.
 - `ClipBridgeShell_CS.Tests.MSTest.DataPlaneProbeTests` — all five `cb_data_*`
   primitives plus post-shutdown `InvalidInstance`.
 - `ClipBridgeShell_CS.Tests.MSTest.CallbackSilenceProbeTests` — 50 lifecycle

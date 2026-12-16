@@ -1,8 +1,9 @@
 //! `cb_core` UniFFI namespace 的控制面门面：`CoreClient` 与顶层 Profile 工具。
 //!
 //! 门面只做类型/生命周期编排，不承载业务判定：所有逻辑都在 `cb_core::api`。
-//! `CoreClient` 的方法表在 M0 只包含生命周期与健康（`new`/`health_snapshot`/
-//! `shutdown`）；大载荷走 `crate::data_plane` 的 `cb_data_*` 五个 C 原语。
+//! `CoreClient` 的方法表在 M0 包含生命周期与健康（`new`/`health_snapshot`/
+//! `shutdown`）以及第一条异步维护入口 `trigger_gc`；大载荷走 `crate::data_plane`
+//! 的 `cb_data_*` 五个 C 原语。
 
 use std::sync::Arc;
 
@@ -13,7 +14,7 @@ use crate::callback_gate::{
 };
 use crate::data_plane;
 use crate::error::CoreError;
-use crate::types::{CoreConfig, HealthSnapshot, ProfileSummary, ShutdownReport};
+use crate::types::{CoreConfig, GcReport, GcScope, HealthSnapshot, ProfileSummary, ShutdownReport};
 
 /// 读取 `<data_root>/profiles.json` 中的 Profile 元数据列表。
 ///
@@ -106,6 +107,22 @@ impl CoreClient {
 			Ok(report) => Ok(report.into()),
 			Err(error) => Err(error.into()),
 		}
+	}
+}
+
+/// 控制面异步维护入口（UniFFI `tokio` 运行时桥）。
+///
+/// 独立于同步 `impl` 块，避免 `async_runtime` 属性改变 `new`/`health_snapshot`/
+/// `shutdown` 的同步导出形态。
+#[uniffi::export(async_runtime = "tokio")]
+impl CoreClient {
+	/// 按 `scope` 执行维护/GC，并返回逐作用域报告。
+	pub async fn trigger_gc(&self, scope: GcScope) -> Result<GcReport, CoreError> {
+		self.core
+			.trigger_gc(scope.into())
+			.await
+			.map(Into::into)
+			.map_err(Into::into)
 	}
 }
 

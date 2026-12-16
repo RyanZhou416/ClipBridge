@@ -1,3 +1,5 @@
 [bindings.csharp]
 cdylib_name = "cb_core_ffi"
 namespace = "ClipBridge.Native.LogStore"
+# 生成的 C# 类型/对象为 `public`，Shell 直接消费绑定 DTO，不再维护第二套镜像类型。
+access_modifier = "public"

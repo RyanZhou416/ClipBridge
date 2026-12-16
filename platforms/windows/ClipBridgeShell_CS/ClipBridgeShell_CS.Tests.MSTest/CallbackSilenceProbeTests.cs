@@ -1,5 +1,7 @@
 using ClipBridgeShell_CS.Core.Models;
 
+using NativeCore = global::ClipBridge.Native.Core;
+
 namespace ClipBridgeShell_CS.Tests.MSTest;
 
 [TestClass]
@@ -34,7 +36,7 @@ public sealed class CallbackSilenceProbeTests
                 $"cycle {cycle}: Core structured logs must reach the host");
 
             var health = host.GetHealthSnapshot();
-            Assert.AreEqual(CorePhase.Running, health.Phase, $"cycle {cycle}: health phase");
+            Assert.AreEqual(NativeCore.CorePhase.Running, health.Phase, $"cycle {cycle}: health phase");
             Assert.AreEqual(host.InstanceId, health.InstanceId, $"cycle {cycle}: health instance id");
             Assert.AreEqual(0u, health.ActiveIngestLeases, $"cycle {cycle}: ingest leases must be released");
             Assert.AreEqual(0u, health.ActiveReadLeases, $"cycle {cycle}: read leases must be released");
@@ -45,7 +47,7 @@ public sealed class CallbackSilenceProbeTests
 
             var report = await host.ShutdownAsync();
             Assert.IsNotNull(report, $"cycle {cycle}: shutdown report");
-            Assert.AreEqual(CorePhase.Stopped, report!.Phase, $"cycle {cycle}: shutdown phase");
+            Assert.AreEqual(NativeCore.CorePhase.Stopped, report!.Phase, $"cycle {cycle}: shutdown phase");
             Assert.IsTrue(report.Clean, $"cycle {cycle}: shutdown must release the profile lock");
             Assert.AreEqual(CoreState.NotLoaded, host.State, $"cycle {cycle}: state after shutdown");
 

@@ -5,9 +5,12 @@ using NativeCore = global::ClipBridge.Native.Core;
 namespace ClipBridgeShell_CS.Core.Services;
 
 /// <summary>
-/// Owns the single live Core instance: lifecycle serialization, state machine,
-/// diagnostics, and typed error mapping. Only lifecycle operations are
-/// serialized; <see cref="GetHealthSnapshot"/> is lock-free.
+/// Owns the single live Core instance: lifecycle serialization, state machine, and
+/// diagnostics. All Core DTOs, enums, events and errors are the generated public
+/// UniFFI types; the only projection is the top-level <c>core_error_code</c> call
+/// (variant 1:1, no string parsing) used to fill <see cref="CoreDiagnostics"/>.
+/// Only lifecycle operations are serialized; <see cref="GetHealthSnapshot"/> and
+/// <see cref="TriggerGcAsync"/> never take the lifecycle lock.
 /// </summary>
 public sealed class CoreLifecycleHost : IDisposable
 {
@@ -16,9 +19,9 @@ public sealed class CoreLifecycleHost : IDisposable
     private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
     private readonly string _dataRoot;
     private readonly string _logDir;
-    private readonly IHostKeyStore _keyStore;
-    private readonly Action<CoreEventEnvelope>? _onEvent;
-    private readonly Action<LogRecord[]>? _onLogBatch;
+    private readonly NativeCore.KeyStoreProvider _keyStore;
+    private readonly Action<NativeCore.CoreEventEnvelope>? _onEvent;
+    private readonly Action<NativeCore.LogRecord[]>? _onLogBatch;
     private readonly Func<bool>? _logStoreAvailable;
 
     private NativeCore.CoreClient? _client;
@@ -34,9 +37,9 @@ public sealed class CoreLifecycleHost : IDisposable
     public CoreLifecycleHost(
         string dataRoot,
         string logDir,
-        IHostKeyStore keyStore,
-        Action<CoreEventEnvelope>? onEvent = null,
-        Action<LogRecord[]>? onLogBatch = null,
+        NativeCore.KeyStoreProvider keyStore,
+        Action<NativeCore.CoreEventEnvelope>? onEvent = null,
+        Action<NativeCore.LogRecord[]>? onLogBatch = null,
         Func<bool>? logStoreAvailable = null)
     {
         _dataRoot = NormalizeDirectory(dataRoot, nameof(dataRoot));
@@ -69,7 +72,7 @@ public sealed class CoreLifecycleHost : IDisposable
                 Volatile.Read(ref _instanceId),
                 _dataRoot,
                 _logDir,
-                errorCode < 0 ? null : (CoreErrorCode)errorCode,
+                errorCode < 0 ? null : (NativeCore.CoreErrorCode)errorCode,
                 Volatile.Read(ref _lastErrorMessage),
                 _logStoreAvailable?.Invoke() ?? false);
         }
@@ -77,20 +80,14 @@ public sealed class CoreLifecycleHost : IDisposable
 
     /// <summary>
     /// Top-level <c>list_profiles</c>; also refreshes SetupRequired/Locked when no
-    /// Core instance is loaded.
+    /// Core instance is loaded. Returns the generated <c>ProfileSummary</c> records.
     /// </summary>
-    public IReadOnlyList<CoreProfileSummary> ListProfiles()
+    public NativeCore.ProfileSummary[] ListProfiles()
     {
         ThrowIfDisposed();
         try
         {
-            var nativeProfiles = NativeCore.CbCoreMethods.ListProfiles(_dataRoot);
-            var profiles = new CoreProfileSummary[nativeProfiles.Length];
-            for (var index = 0; index < nativeProfiles.Length; index++)
-            {
-                profiles[index] = CoreMapping.ToPublic(nativeProfiles[index]);
-            }
-
+            var profiles = NativeCore.CbCoreMethods.ListProfiles(_dataRoot);
             if (Volatile.Read(ref _client) is null
                 && State is (CoreState.NotLoaded or CoreState.SetupRequired or CoreState.Locked))
             {
@@ -101,20 +98,20 @@ public sealed class CoreLifecycleHost : IDisposable
         }
         catch (Exception error)
         {
-            var mapped = CoreMapping.MapError(error);
-            RecordError(mapped);
+            RecordError(error);
             if (Volatile.Read(ref _client) is null)
             {
                 SetState(CoreState.Degraded);
             }
 
-            throw mapped;
+            throw;
         }
     }
 
     /// <summary>
     /// Creates the Core instance for the requested Profile. Lifecycle operations are
-    /// serialized; health snapshots and data plane calls are not.
+    /// serialized; health snapshots, GC and data plane calls are not. The instance id
+    /// and data root of <c>CoreConfig</c> are owned by this host.
     /// </summary>
     public async Task InitializeAsync(
         CoreProfileOpenRequest request,
@@ -128,15 +125,13 @@ public sealed class CoreLifecycleHost : IDisposable
             ThrowIfDisposed();
             if (State == CoreState.ShuttingDown)
             {
-                throw new CoreBridgeException(CoreErrorCode.ShuttingDown, "Core is shutting down.");
+                throw new NativeCore.CoreException.ShuttingDown();
             }
 
             if (Volatile.Read(ref _client) is not null
                 || State is (CoreState.Loading or CoreState.Ready))
             {
-                throw new CoreBridgeException(
-                    CoreErrorCode.InvalidArgument,
-                    "Core is already initialized.");
+                throw new NativeCore.CoreException.Busy("Core is already initialized.");
             }
 
             SetState(CoreState.Loading);
@@ -150,7 +145,7 @@ public sealed class CoreLifecycleHost : IDisposable
                     request.ProfileId,
                     request.DeviceName,
                     request.AccountUid,
-                    CoreMapping.ToNative(request.Auth));
+                    request.Auth);
                 NativeCore.CoreClient client;
                 try
                 {
@@ -182,10 +177,9 @@ public sealed class CoreLifecycleHost : IDisposable
             catch (Exception error)
             {
                 bridge.Seal();
-                var mapped = CoreMapping.MapError(error);
-                RecordError(mapped);
+                RecordError(error);
                 SetState(CoreState.Degraded);
-                throw mapped;
+                throw;
             }
         }
         finally
@@ -197,26 +191,53 @@ public sealed class CoreLifecycleHost : IDisposable
     /// <summary>
     /// Lock-free <c>health_snapshot</c> read. Never takes the lifecycle lock.
     /// </summary>
-    public CoreHealthSnapshot GetHealthSnapshot()
+    public NativeCore.HealthSnapshot GetHealthSnapshot()
     {
         ThrowIfDisposed();
         var client = Volatile.Read(ref _client);
         if (client is null)
         {
-            throw new CoreBridgeException(CoreErrorCode.NotReady, "Core is not initialized.");
+            throw new NativeCore.CoreException.NotReady("Core is not initialized.");
         }
 
         try
         {
             var health = client.HealthSnapshot();
             Volatile.Write(ref _coreVersion.Value, health.CoreVersion);
-            return CoreMapping.ToPublic(health);
+            return health;
         }
         catch (Exception error)
         {
-            var mapped = CoreMapping.MapError(error);
-            RecordError(mapped);
-            throw mapped;
+            RecordError(error);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Runs the UniFFI <c>async fn trigger_gc</c> against the live client. This never
+    /// takes the lifecycle lock, so concurrent maintenance calls are allowed; a real
+    /// shutdown race is reported by Core through the async bridge as
+    /// <c>CoreException.ShuttingDown</c>. When no client is live
+    /// (never initialized or after <see cref="ShutdownAsync"/>) the call fails with the
+    /// same typed UniFFI error, so callers only handle one error shape.
+    /// </summary>
+    public async Task<NativeCore.GcReport> TriggerGcAsync(NativeCore.GcScope scope)
+    {
+        ThrowIfDisposed();
+        try
+        {
+            var client = Volatile.Read(ref _client);
+            if (client is null)
+            {
+                throw new NativeCore.CoreException.ShuttingDown();
+            }
+
+            return await client.TriggerGc(scope).ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            RecordError(error);
+            throw;
         }
     }
 
@@ -224,7 +245,7 @@ public sealed class CoreLifecycleHost : IDisposable
     /// Shuts down the Core instance. Order is fixed: <c>CoreClient.Shutdown()</c>
     /// (physical callback silence) -> <c>CallbackBridge.Seal()</c> -> release client.
     /// </summary>
-    public async Task<CoreShutdownReport?> ShutdownAsync(
+    public async Task<NativeCore.ShutdownReport?> ShutdownAsync(
         CancellationToken cancellationToken = default)
     {
         ThrowIfDisposed();
@@ -241,15 +262,15 @@ public sealed class CoreLifecycleHost : IDisposable
             }
 
             SetState(CoreState.ShuttingDown);
-            CoreShutdownReport? report = null;
-            CoreBridgeException? failure = null;
+            NativeCore.ShutdownReport? report = null;
+            Exception? failure = null;
             try
             {
-                report = CoreMapping.ToPublic(client.Shutdown());
+                report = client.Shutdown();
             }
             catch (Exception error)
             {
-                failure = CoreMapping.MapError(error);
+                failure = error;
             }
             finally
             {
@@ -277,7 +298,7 @@ public sealed class CoreLifecycleHost : IDisposable
     }
 
     /// <summary>
-    /// Top-level <c>delete_profile</c>. The cached key store adapter is released
+    /// Top-level <c>delete_profile</c>. The one-shot key store adapter is released
     /// immediately after the call.
     /// </summary>
     public async Task DeleteProfileAsync(
@@ -292,8 +313,7 @@ public sealed class CoreLifecycleHost : IDisposable
             ThrowIfDisposed();
             if (Volatile.Read(ref _client) is not null)
             {
-                throw new CoreBridgeException(
-                    CoreErrorCode.Busy,
+                throw new NativeCore.CoreException.Busy(
                     "Stop the running Core before deleting its profile.");
             }
 
@@ -304,11 +324,10 @@ public sealed class CoreLifecycleHost : IDisposable
             }
             catch (Exception error)
             {
-                var mapped = CoreMapping.MapError(error);
                 bridge.Seal();
-                RecordError(mapped);
+                RecordError(error);
                 SetState(CoreState.Degraded);
-                throw mapped;
+                throw;
             }
 
             bridge.Seal();
@@ -320,10 +339,9 @@ public sealed class CoreLifecycleHost : IDisposable
             }
             catch (Exception error)
             {
-                var mapped = CoreMapping.MapError(error);
-                RecordError(mapped);
+                RecordError(error);
                 SetState(CoreState.Degraded);
-                throw mapped;
+                throw;
             }
         }
         finally
@@ -405,10 +423,29 @@ public sealed class CoreLifecycleHost : IDisposable
     private void ThrowIfDisposed() =>
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
 
-    private void RecordError(CoreBridgeException error)
+    /// <summary>
+    /// Records the UniFFI error projection of the failure. The thrown exception is
+    /// always the original UniFFI exception; this method only fills diagnostics.
+    /// </summary>
+    private void RecordError(Exception error)
     {
-        Volatile.Write(ref _lastErrorCode, (int)error.Code);
+        var code = error is NativeCore.CoreException coreError
+            ? ProjectErrorCode(coreError)
+            : NativeCore.CoreErrorCode.Internal;
+        Volatile.Write(ref _lastErrorCode, (int)code);
         Volatile.Write(ref _lastErrorMessage, error.Message);
+    }
+
+    private static NativeCore.CoreErrorCode ProjectErrorCode(NativeCore.CoreException error)
+    {
+        try
+        {
+            return NativeCore.CbCoreMethods.CoreErrorCode(error);
+        }
+        catch (Exception)
+        {
+            return NativeCore.CoreErrorCode.Internal;
+        }
     }
 
     private void ClearError()

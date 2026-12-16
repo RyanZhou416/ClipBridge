@@ -78,6 +78,37 @@ pub struct ShutdownReport {
 	pub clean: bool,
 }
 
+/// 维护/GC 的作用域。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum GcScope {
+	Cache,
+	History,
+	Tombstones,
+	Staging,
+	All,
+}
+
+/// 单个作用域的 GC 报告。
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct GcScopeReport {
+	pub scope: GcScope,
+	pub elapsed_ms: u64,
+	pub bytes_freed: u64,
+	pub blobs_evicted: u32,
+	pub blobs_deleted: u32,
+	pub items_tombstoned: u32,
+	pub tombstones_purged: u32,
+	pub staging_files_removed: u32,
+}
+
+/// `trigger_gc` 的汇总报告：`scopes` 按执行顺序逐作用域列出。
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct GcReport {
+	pub scopes: Vec<GcScopeReport>,
+	pub elapsed_ms: u64,
+	pub total_bytes_freed: u64,
+}
+
 /// 统一 5 级日志级别。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum LogLevel {
@@ -305,6 +336,80 @@ impl From<ShutdownReport> for core_api::ShutdownReport {
 			phase: value.phase.into(),
 			released_leases: value.released_leases,
 			clean: value.clean,
+		}
+	}
+}
+
+impl From<core_api::GcScope> for GcScope {
+	fn from(value: core_api::GcScope) -> Self {
+		match value {
+			core_api::GcScope::Cache => Self::Cache,
+			core_api::GcScope::History => Self::History,
+			core_api::GcScope::Tombstones => Self::Tombstones,
+			core_api::GcScope::Staging => Self::Staging,
+			core_api::GcScope::All => Self::All,
+		}
+	}
+}
+
+impl From<GcScope> for core_api::GcScope {
+	fn from(value: GcScope) -> Self {
+		match value {
+			GcScope::Cache => Self::Cache,
+			GcScope::History => Self::History,
+			GcScope::Tombstones => Self::Tombstones,
+			GcScope::Staging => Self::Staging,
+			GcScope::All => Self::All,
+		}
+	}
+}
+
+impl From<core_api::GcScopeReport> for GcScopeReport {
+	fn from(value: core_api::GcScopeReport) -> Self {
+		Self {
+			scope: value.scope.into(),
+			elapsed_ms: value.elapsed_ms,
+			bytes_freed: value.bytes_freed,
+			blobs_evicted: value.blobs_evicted,
+			blobs_deleted: value.blobs_deleted,
+			items_tombstoned: value.items_tombstoned,
+			tombstones_purged: value.tombstones_purged,
+			staging_files_removed: value.staging_files_removed,
+		}
+	}
+}
+
+impl From<GcScopeReport> for core_api::GcScopeReport {
+	fn from(value: GcScopeReport) -> Self {
+		Self {
+			scope: value.scope.into(),
+			elapsed_ms: value.elapsed_ms,
+			bytes_freed: value.bytes_freed,
+			blobs_evicted: value.blobs_evicted,
+			blobs_deleted: value.blobs_deleted,
+			items_tombstoned: value.items_tombstoned,
+			tombstones_purged: value.tombstones_purged,
+			staging_files_removed: value.staging_files_removed,
+		}
+	}
+}
+
+impl From<core_api::GcReport> for GcReport {
+	fn from(value: core_api::GcReport) -> Self {
+		Self {
+			scopes: value.scopes.into_iter().map(Into::into).collect(),
+			elapsed_ms: value.elapsed_ms,
+			total_bytes_freed: value.total_bytes_freed,
+		}
+	}
+}
+
+impl From<GcReport> for core_api::GcReport {
+	fn from(value: GcReport) -> Self {
+		Self {
+			scopes: value.scopes.into_iter().map(Into::into).collect(),
+			elapsed_ms: value.elapsed_ms,
+			total_bytes_freed: value.total_bytes_freed,
 		}
 	}
 }

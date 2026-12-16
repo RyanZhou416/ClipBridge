@@ -1,35 +1,42 @@
-using ClipBridgeShell_CS.Core.Models;
-
+using NativeCore = global::ClipBridge.Native.Core;
 using NativeLog = global::ClipBridge.Native.LogStore;
 
 namespace ClipBridgeShell_CS.Core.Services;
 
 /// <summary>
-/// Wraps the independent <c>cb_log_store</c> UniFFI namespace. The log store has
-/// its own <c>logs.db</c> and is deliberately decoupled from Core and its lifecycle.
+/// Thin wrapper over the independent <c>cb_log_store</c> UniFFI namespace. The
+/// wrapper owns only the client lifetime and health flags; records, queries, pages,
+/// stats and errors are the generated public types. The store has its own
+/// <c>logs.db</c> and is deliberately decoupled from Core and its lifecycle.
 /// </summary>
 public sealed class LogStoreBridge : IDisposable
 {
+    private const uint DefaultMaxAgeDays = 30;
+
     private readonly NativeLog.LogStoreClient _client;
     private volatile bool _started;
     private volatile bool _available;
     private string? _lastError;
     private int _disposed;
 
-    public LogStoreBridge(string logDir, LogRetention? retention = null)
+    public LogStoreBridge(string logDir, NativeLog.LogRetention? retention = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(logDir);
         LogDir = Path.GetFullPath(logDir);
+        NativeLog.LogStoreClient client;
         try
         {
-            _client = new NativeLog.LogStoreClient(
+            client = new NativeLog.LogStoreClient(
                 LogDir,
-                ToNative(retention ?? new LogRetention()));
+                retention ?? new NativeLog.LogRetention(MaxRows: null, MaxAgeDays: DefaultMaxAgeDays));
         }
         catch (Exception error)
         {
-            throw MapError(error);
+            Volatile.Write(ref _lastError, Describe(error));
+            throw;
         }
+
+        _client = client;
     }
 
     public string LogDir
@@ -47,7 +54,7 @@ public sealed class LogStoreBridge : IDisposable
     /// Non-blocking enqueue. Works both before <see cref="Start"/> (bounded
     /// pre-start buffer) and while running.
     /// </summary>
-    public bool Push(LogRecord record)
+    public bool Push(NativeLog.StoreLogRecord record)
     {
         if (record is null || Volatile.Read(ref _disposed) != 0)
         {
@@ -56,7 +63,7 @@ public sealed class LogStoreBridge : IDisposable
 
         try
         {
-            return _client.Push(ToNative(record));
+            return _client.Push(record);
         }
         catch (Exception error)
         {
@@ -68,28 +75,43 @@ public sealed class LogStoreBridge : IDisposable
     /// <summary>
     /// Non-blocking batch enqueue; returns the number of retained records.
     /// </summary>
-    public uint PushBatch(IReadOnlyList<LogRecord> records)
+    public uint PushBatch(NativeLog.StoreLogRecord[] records)
     {
-        if (records is null || records.Count == 0 || Volatile.Read(ref _disposed) != 0)
+        if (records is null || records.Length == 0 || Volatile.Read(ref _disposed) != 0)
         {
             return 0;
         }
 
         try
         {
-            var nativeRecords = new NativeLog.StoreLogRecord[records.Count];
-            for (var index = 0; index < records.Count; index++)
-            {
-                nativeRecords[index] = ToNative(records[index]);
-            }
-
-            return _client.PushBatch(nativeRecords);
+            return _client.PushBatch(records);
         }
         catch (Exception error)
         {
             SetFailure(error);
             return 0;
         }
+    }
+
+    /// <summary>
+    /// Forwards the Core log callback's batch to the store. The two UniFFI namespaces
+    /// declare the same record fields with their own enums, so this overload is the
+    /// single conversion point between them.
+    /// </summary>
+    public uint PushBatch(NativeCore.LogRecord[] records)
+    {
+        if (records is null || records.Length == 0 || Volatile.Read(ref _disposed) != 0)
+        {
+            return 0;
+        }
+
+        var storeRecords = new NativeLog.StoreLogRecord[records.Length];
+        for (var index = 0; index < records.Length; index++)
+        {
+            storeRecords[index] = ToStoreRecord(records[index]);
+        }
+
+        return PushBatch(storeRecords);
     }
 
     /// <summary>
@@ -108,7 +130,7 @@ public sealed class LogStoreBridge : IDisposable
         catch (Exception error)
         {
             SetFailure(error);
-            throw MapError(error);
+            throw;
         }
     }
 
@@ -129,56 +151,47 @@ public sealed class LogStoreBridge : IDisposable
         }
     }
 
-    public LogPage Query(LogQuery query)
+    public NativeLog.LogPage Query(NativeLog.LogQuery query)
     {
         ArgumentNullException.ThrowIfNull(query);
         ThrowIfDisposed();
         try
         {
-            return ToPublic(_client.Query(ToNative(query)));
+            return _client.Query(query);
         }
         catch (Exception error)
         {
-            var mapped = MapError(error);
-            RecordFailure(error, mapped);
-            throw mapped;
+            RecordFailure(error);
+            throw;
         }
     }
 
-    public LogStats Stats()
+    public NativeLog.LogStats Stats()
     {
         ThrowIfDisposed();
         try
         {
-            return ToPublic(_client.Stats());
+            return _client.Stats();
         }
         catch (Exception error)
         {
-            var mapped = MapError(error);
-            RecordFailure(error, mapped);
-            throw mapped;
+            RecordFailure(error);
+            throw;
         }
     }
 
-    public ulong DeleteIds(IReadOnlyList<long> logIds)
+    public ulong DeleteIds(long[] logIds)
     {
         ArgumentNullException.ThrowIfNull(logIds);
         ThrowIfDisposed();
         try
         {
-            var ids = new long[logIds.Count];
-            for (var index = 0; index < logIds.Count; index++)
-            {
-                ids[index] = logIds[index];
-            }
-
-            return _client.DeleteIds(ids);
+            return _client.DeleteIds(logIds);
         }
         catch (Exception error)
         {
-            var mapped = MapError(error);
-            RecordFailure(error, mapped);
-            throw mapped;
+            RecordFailure(error);
+            throw;
         }
     }
 
@@ -191,9 +204,8 @@ public sealed class LogStoreBridge : IDisposable
         }
         catch (Exception error)
         {
-            var mapped = MapError(error);
-            RecordFailure(error, mapped);
-            throw mapped;
+            RecordFailure(error);
+            throw;
         }
     }
 
@@ -217,7 +229,7 @@ public sealed class LogStoreBridge : IDisposable
         catch (Exception error)
         {
             SetFailure(error);
-            throw MapError(error);
+            throw;
         }
     }
 
@@ -257,131 +269,46 @@ public sealed class LogStoreBridge : IDisposable
     private void SetFailure(Exception error)
     {
         _available = false;
-        Volatile.Write(ref _lastError, $"{error.GetType().Name}: {error.Message}");
+        Volatile.Write(ref _lastError, Describe(error));
     }
 
-    private void RecordFailure(Exception error, LogStoreBridgeException mapped)
+    private void RecordFailure(Exception error)
     {
-        if (mapped.Code is LogStoreErrorCode.Io or LogStoreErrorCode.Db)
+        if (error is NativeLog.LogStoreException.Io or NativeLog.LogStoreException.Db)
         {
             SetFailure(error);
         }
     }
 
-    private static LogStoreBridgeException MapError(Exception error)
-    {
-        if (error is LogStoreBridgeException bridgeError)
-        {
-            return bridgeError;
-        }
+    private static string Describe(Exception error) => $"{error.GetType().Name}: {error.Message}";
 
-        if (error is NativeLog.LogStoreException storeError)
-        {
-            var code = storeError switch
-            {
-                NativeLog.LogStoreException.InvalidArgument _ => LogStoreErrorCode.InvalidArgument,
-                NativeLog.LogStoreException.Io _ => LogStoreErrorCode.Io,
-                NativeLog.LogStoreException.Db _ => LogStoreErrorCode.Db,
-                NativeLog.LogStoreException.AlreadyShutDown _ => LogStoreErrorCode.AlreadyShutdown,
-                _ => LogStoreErrorCode.Db,
-            };
-            return new LogStoreBridgeException(code, storeError.Message);
-        }
-
-        return new LogStoreBridgeException(LogStoreErrorCode.Db, error.Message);
-    }
-
-    private static NativeLog.StoreLogRecord ToNative(LogRecord record) => new(
+    private static NativeLog.StoreLogRecord ToStoreRecord(NativeCore.LogRecord record) => new(
         record.TsMs,
-        ToNative(record.Level),
-        ToNative(record.Source),
+        ToStoreLevel(record.Level),
+        ToStoreSource(record.Source),
         record.Module,
         record.TraceId,
         record.ProfileId,
         record.Message,
         record.FieldsJson);
 
-    private static NativeLog.StoreLogLevel ToNative(LogLevel level) => level switch
+    private static NativeLog.StoreLogLevel ToStoreLevel(NativeCore.LogLevel level) => level switch
     {
-        LogLevel.Trace => NativeLog.StoreLogLevel.Trace,
-        LogLevel.Debug => NativeLog.StoreLogLevel.Debug,
-        LogLevel.Info => NativeLog.StoreLogLevel.Info,
-        LogLevel.Warn => NativeLog.StoreLogLevel.Warn,
-        LogLevel.Error => NativeLog.StoreLogLevel.Error,
+        NativeCore.LogLevel.Trace => NativeLog.StoreLogLevel.Trace,
+        NativeCore.LogLevel.Debug => NativeLog.StoreLogLevel.Debug,
+        NativeCore.LogLevel.Info => NativeLog.StoreLogLevel.Info,
+        NativeCore.LogLevel.Warn => NativeLog.StoreLogLevel.Warn,
+        NativeCore.LogLevel.Error => NativeLog.StoreLogLevel.Error,
         _ => NativeLog.StoreLogLevel.Info,
     };
 
-    private static NativeLog.StoreLogSource ToNative(LogSource source) => source switch
+    private static NativeLog.StoreLogSource ToStoreSource(NativeCore.LogSource source) => source switch
     {
-        LogSource.Core => NativeLog.StoreLogSource.Core,
-        LogSource.HostILogger => NativeLog.StoreLogSource.HostILogger,
-        LogSource.OsLog => NativeLog.StoreLogSource.OsLog,
-        LogSource.Bootstrap => NativeLog.StoreLogSource.Bootstrap,
-        LogSource.LogStore => NativeLog.StoreLogSource.LogStore,
+        NativeCore.LogSource.Core => NativeLog.StoreLogSource.Core,
+        NativeCore.LogSource.HostILogger => NativeLog.StoreLogSource.HostILogger,
+        NativeCore.LogSource.OsLog => NativeLog.StoreLogSource.OsLog,
+        NativeCore.LogSource.Bootstrap => NativeLog.StoreLogSource.Bootstrap,
+        NativeCore.LogSource.LogStore => NativeLog.StoreLogSource.LogStore,
         _ => NativeLog.StoreLogSource.Core,
     };
-
-    private static NativeLog.LogQuery ToNative(LogQuery query) => new(
-        query.AfterId,
-        query.BeforeId,
-        query.MinLevel is { } minLevel ? ToNative(minLevel) : null,
-        query.Source is { } source ? ToNative(source) : null,
-        query.ModulePrefix,
-        query.TraceId,
-        query.ProfileId,
-        query.StartMs,
-        query.EndMs,
-        query.Keyword,
-        query.Limit);
-
-    private static NativeLog.LogRetention ToNative(LogRetention retention) =>
-        new(retention.MaxRows, retention.MaxAgeDays);
-
-    private static LogLevel ToPublic(NativeLog.StoreLogLevel level) => level switch
-    {
-        NativeLog.StoreLogLevel.Trace => LogLevel.Trace,
-        NativeLog.StoreLogLevel.Debug => LogLevel.Debug,
-        NativeLog.StoreLogLevel.Info => LogLevel.Info,
-        NativeLog.StoreLogLevel.Warn => LogLevel.Warn,
-        NativeLog.StoreLogLevel.Error => LogLevel.Error,
-        _ => LogLevel.Info,
-    };
-
-    private static LogSource ToPublic(NativeLog.StoreLogSource source) => source switch
-    {
-        NativeLog.StoreLogSource.Core => LogSource.Core,
-        NativeLog.StoreLogSource.HostILogger => LogSource.HostILogger,
-        NativeLog.StoreLogSource.OsLog => LogSource.OsLog,
-        NativeLog.StoreLogSource.Bootstrap => LogSource.Bootstrap,
-        NativeLog.StoreLogSource.LogStore => LogSource.LogStore,
-        _ => LogSource.Core,
-    };
-
-    private static StoredLogEntry ToPublic(NativeLog.StoredLogEntry entry) => new(
-        entry.LogId,
-        entry.TsMs,
-        ToPublic(entry.Level),
-        ToPublic(entry.Source),
-        entry.Module,
-        entry.TraceId,
-        entry.ProfileId,
-        entry.Message,
-        entry.FieldsJson);
-
-    private static LogPage ToPublic(NativeLog.LogPage page)
-    {
-        var entries = new StoredLogEntry[page.Entries.Length];
-        for (var index = 0; index < page.Entries.Length; index++)
-        {
-            entries[index] = ToPublic(page.Entries[index]);
-        }
-
-        return new LogPage(entries, page.NextAfterId, page.HasMore);
-    }
-
-    private static LogStats ToPublic(NativeLog.LogStats stats) => new(
-        stats.TotalRows,
-        stats.DbBytes,
-        stats.DroppedTotal,
-        stats.FlushFailures);
 }

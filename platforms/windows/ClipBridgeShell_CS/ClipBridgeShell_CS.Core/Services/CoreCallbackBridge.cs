@@ -1,13 +1,13 @@
-using ClipBridgeShell_CS.Core.Models;
-
 using NativeCore = global::ClipBridge.Native.Core;
 
 namespace ClipBridgeShell_CS.Core.Services;
 
 /// <summary>
-/// Adapts the UniFFI callback interfaces to the shell. All host callbacks pass
-/// through the shell-side silence gate; no managed exception is ever thrown back
-/// into native code (key store failures are converted to typed UniFFI errors).
+/// Adapts the UniFFI callback interfaces to the shell. The host key store is itself
+/// the generated <c>KeyStoreProvider</c>; this bridge only adds the
+/// silence gate. All host callbacks pass through that gate; no managed exception is
+/// ever thrown back into native code (key store failures are converted to typed
+/// UniFFI errors). Events and log records are forwarded as the generated public types.
 /// </summary>
 internal sealed class CoreCallbackBridge :
     NativeCore.KeyStoreProvider,
@@ -15,18 +15,18 @@ internal sealed class CoreCallbackBridge :
     NativeCore.LogSinkCallback
 {
     private readonly object _gate = new();
-    private readonly IHostKeyStore _keyStore;
+    private readonly NativeCore.KeyStoreProvider _keyStore;
 
-    private Action<CoreEventEnvelope>? _onEvent;
-    private Action<LogRecord[]>? _onLogBatch;
+    private Action<NativeCore.CoreEventEnvelope>? _onEvent;
+    private Action<NativeCore.LogRecord[]>? _onLogBatch;
     private Action<Exception>? _onCallbackError;
     private int _sealed;
     private int _inFlight;
 
     public CoreCallbackBridge(
-        IHostKeyStore keyStore,
-        Action<CoreEventEnvelope>? onEvent,
-        Action<LogRecord[]>? onLogBatch,
+        NativeCore.KeyStoreProvider keyStore,
+        Action<NativeCore.CoreEventEnvelope>? onEvent,
+        Action<NativeCore.LogRecord[]>? onLogBatch,
         Action<Exception>? onCallbackError = null)
     {
         _keyStore = keyStore ?? throw new ArgumentNullException(nameof(keyStore));
@@ -152,7 +152,7 @@ internal sealed class CoreCallbackBridge :
                 return;
             }
 
-            receiver(ToPublic(envelope));
+            receiver(envelope);
         }
         catch (Exception error)
         {
@@ -179,13 +179,7 @@ internal sealed class CoreCallbackBridge :
                 return;
             }
 
-            var converted = new LogRecord[records.Length];
-            for (var index = 0; index < records.Length; index++)
-            {
-                converted[index] = ToPublic(records[index]);
-            }
-
-            receiver(converted);
+            receiver(records);
         }
         catch (Exception error)
         {
@@ -241,56 +235,4 @@ internal sealed class CoreCallbackBridge :
     }
 
     private static string Describe(Exception error) => $"{error.GetType().Name}: {error.Message}";
-
-    private static CoreEventEnvelope ToPublic(NativeCore.CoreEventEnvelope envelope) =>
-        new(envelope.Seq, envelope.TsMs, ToPublic(envelope.Event));
-
-    private static CoreEvent ToPublic(NativeCore.CoreEvent coreEvent) => coreEvent switch
-    {
-        NativeCore.CoreEvent.PhaseChanged phaseChanged => new CoreEvent.PhaseChanged(
-            ToPublic(phaseChanged.Phase),
-            phaseChanged.Reason),
-        NativeCore.CoreEvent.StreamGap streamGap => new CoreEvent.StreamGap(streamGap.DroppedCount),
-        _ => throw new InvalidOperationException("Unsupported CoreEvent variant."),
-    };
-
-    private static CorePhase ToPublic(NativeCore.CorePhase phase) => phase switch
-    {
-        NativeCore.CorePhase.Starting => CorePhase.Starting,
-        NativeCore.CorePhase.Running => CorePhase.Running,
-        NativeCore.CorePhase.Degraded => CorePhase.Degraded,
-        NativeCore.CorePhase.Stopping => CorePhase.Stopping,
-        NativeCore.CorePhase.Stopped => CorePhase.Stopped,
-        _ => CorePhase.Degraded,
-    };
-
-    private static LogRecord ToPublic(NativeCore.LogRecord record) => new(
-        record.TsMs,
-        ToPublic(record.Level),
-        ToPublic(record.Source),
-        record.Module,
-        record.TraceId,
-        record.ProfileId,
-        record.Message,
-        record.FieldsJson);
-
-    private static LogLevel ToPublic(NativeCore.LogLevel level) => level switch
-    {
-        NativeCore.LogLevel.Trace => LogLevel.Trace,
-        NativeCore.LogLevel.Debug => LogLevel.Debug,
-        NativeCore.LogLevel.Info => LogLevel.Info,
-        NativeCore.LogLevel.Warn => LogLevel.Warn,
-        NativeCore.LogLevel.Error => LogLevel.Error,
-        _ => LogLevel.Info,
-    };
-
-    private static LogSource ToPublic(NativeCore.LogSource source) => source switch
-    {
-        NativeCore.LogSource.Core => LogSource.Core,
-        NativeCore.LogSource.HostILogger => LogSource.HostILogger,
-        NativeCore.LogSource.OsLog => LogSource.OsLog,
-        NativeCore.LogSource.Bootstrap => LogSource.Bootstrap,
-        NativeCore.LogSource.LogStore => LogSource.LogStore,
-        _ => LogSource.Core,
-    };
 }

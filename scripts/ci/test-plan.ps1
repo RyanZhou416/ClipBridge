@@ -5,7 +5,8 @@
 
 .DESCRIPTION
     覆盖 schemaVersion=2 的日常 CI 契约：
-      - 分类矩阵：共享 Rust/ABI（crates/cb_core、crates/cb_core_ffi、crates/cb_log_store）、
+      - 分类矩阵：共享 Rust/ABI（crates/cb_core、crates/cb_core_ffi、crates/cb_log_store；
+        Android/macOS 开发暂缓期间只路由 rust + windows，不触发 android/macos）、
         平台内嵌套 Cargo 清单、工具链、平台生产/测试/资源、
         打包与发布输入、CI 公共脚本、文档、本地渠道、未知路径与回退
       - plan schema 严格校验（无 packages 字段；拒绝 legacy schemaVersion=1、
@@ -198,19 +199,19 @@ try {
         @{ Name = 'bundle wxs'; Paths = @('platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS.Bundle/Bundle.wxs'); Tasks = $cfg; Scope = 'affected' }
         @{ Name = 'bundle wixproj'; Paths = @('platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS.Bundle/ClipBridgeShell_CS.Bundle.wixproj'); Tasks = $cfg; Scope = 'affected' }
         @{ Name = 'scripts readme'; Paths = @('scripts/README.md'); Tasks = $cfg; Scope = 'affected' }
-        # ---- 共享 Rust / ABI：rust + 三个平台消费者 ----
-        @{ Name = 'rust toolchain'; Paths = @('rust-toolchain.toml'); Tasks = $allTasks; Scope = 'affected' }
-        @{ Name = 'root cargo manifest'; Paths = @('Cargo.toml'); Tasks = $allTasks; Scope = 'affected' }
-        @{ Name = 'root cargo lock'; Paths = @('Cargo.lock'); Tasks = $allTasks; Scope = 'affected' }
-        @{ Name = 'cargo config'; Paths = @('.cargo/config.toml'); Tasks = $allTasks; Scope = 'affected' }
-        @{ Name = 'shared rust core'; Paths = @('crates/cb_core/src/lib.rs'); Tasks = $allTasks; Scope = 'affected' }
-        @{ Name = 'cb_core manifest'; Paths = @('crates/cb_core/Cargo.toml'); Tasks = $allTasks; Scope = 'affected' }
-        @{ Name = 'shared log store'; Paths = @('crates/cb_log_store/src/lib.rs'); Tasks = $allTasks; Scope = 'affected' }
-        @{ Name = 'log store manifest'; Paths = @('crates/cb_log_store/Cargo.toml'); Tasks = $allTasks; Scope = 'affected' }
-        @{ Name = 'shared c abi implementation'; Paths = @('crates/cb_core_ffi/src/lib.rs'); Tasks = $allTasks; Scope = 'affected' }
-        @{ Name = 'shared c abi manifest'; Paths = @('crates/cb_core_ffi/Cargo.toml'); Tasks = $allTasks; Scope = 'affected' }
-        @{ Name = 'shared rust crate'; Paths = @('crates/cb_util/src/lib.rs'); Tasks = $allTasks; Scope = 'affected' }
-        @{ Name = 'rust source manifest'; Paths = @('crates/cb_util/Cargo.lock'); Tasks = $allTasks; Scope = 'affected' }
+        # ---- 共享 Rust / ABI：只路由 rust + windows（Android/macOS 开发暂缓）----
+        @{ Name = 'rust toolchain'; Paths = @('rust-toolchain.toml'); Tasks = $cfgRustWin; Scope = 'affected' }
+        @{ Name = 'root cargo manifest'; Paths = @('Cargo.toml'); Tasks = $cfgRustWin; Scope = 'affected' }
+        @{ Name = 'root cargo lock'; Paths = @('Cargo.lock'); Tasks = $cfgRustWin; Scope = 'affected' }
+        @{ Name = 'cargo config'; Paths = @('.cargo/config.toml'); Tasks = $cfgRustWin; Scope = 'affected' }
+        @{ Name = 'shared rust core'; Paths = @('crates/cb_core/src/lib.rs'); Tasks = $cfgRustWin; Scope = 'affected' }
+        @{ Name = 'cb_core manifest'; Paths = @('crates/cb_core/Cargo.toml'); Tasks = $cfgRustWin; Scope = 'affected' }
+        @{ Name = 'shared log store'; Paths = @('crates/cb_log_store/src/lib.rs'); Tasks = $cfgRustWin; Scope = 'affected' }
+        @{ Name = 'log store manifest'; Paths = @('crates/cb_log_store/Cargo.toml'); Tasks = $cfgRustWin; Scope = 'affected' }
+        @{ Name = 'shared c abi implementation'; Paths = @('crates/cb_core_ffi/src/lib.rs'); Tasks = $cfgRustWin; Scope = 'affected' }
+        @{ Name = 'shared c abi manifest'; Paths = @('crates/cb_core_ffi/Cargo.toml'); Tasks = $cfgRustWin; Scope = 'affected' }
+        @{ Name = 'shared rust crate'; Paths = @('crates/cb_util/src/lib.rs'); Tasks = $cfgRustWin; Scope = 'affected' }
+        @{ Name = 'rust source manifest'; Paths = @('crates/cb_util/Cargo.lock'); Tasks = $cfgRustWin; Scope = 'affected' }
         # ---- 平台目录内嵌套 Cargo 清单：rust + 对应消费者 ----
         @{ Name = 'windows nested manifest'; Paths = @('platforms/windows/extra/Cargo.toml'); Tasks = $cfgRustWin; Scope = 'affected' }
         # ---- Rust 策略 / 工具链 ----
@@ -269,14 +270,14 @@ try {
         @{ Name = 'local script with trailing space'; Paths = @('scripts/build-windows-msix.ps1 '); Tasks = $allTasks; Scope = 'full' }
         # ---- 空变更与混合范围（按路径取并集）----
         @{ Name = 'empty change set'; Paths = @(); Tasks = $cfg; Scope = 'affected' }
-        @{ Name = 'mixed core + docs'; Paths = @('crates/cb_core/src/lib.rs', 'docs/windows-build.md'); Tasks = $allTasks; Scope = 'affected' }
+        @{ Name = 'mixed core + docs'; Paths = @('crates/cb_core/src/lib.rs', 'docs/windows-build.md'); Tasks = $cfgRustWin; Scope = 'affected' }
         @{ Name = 'mixed windows code + installer'; Paths = @('platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS/App.xaml.cs', 'platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS.Installer/Product.wxs'); Tasks = $cfgWin; Scope = 'affected' }
         @{ Name = 'mixed windows + android production'; Paths = @('platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS/App.xaml.cs', 'platforms/android/ClipBridgeShellAndroid/app/build.gradle.kts'); Tasks = $cfgWinAndroid; Scope = 'affected' }
-        @{ Name = 'mixed log store + windows production'; Paths = @('crates/cb_log_store/src/lib.rs', 'platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS/App.xaml.cs'); Tasks = $allTasks; Scope = 'affected' }
+        @{ Name = 'mixed log store + windows production'; Paths = @('crates/cb_log_store/src/lib.rs', 'platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS/App.xaml.cs'); Tasks = $cfgRustWin; Scope = 'affected' }
         @{ Name = 'mixed docs + packaging'; Paths = @('docs/windows-release.md', 'scripts/ci/setup-wix.ps1'); Tasks = $cfg; Scope = 'affected' }
         @{ Name = 'mixed docs + unknown'; Paths = @('docs/windows-release.md', 'mystery/file.bin'); Tasks = $allTasks; Scope = 'full' }
         @{ Name = 'mixed release workflow + docs'; Paths = @('.github/workflows/release-windows.yml', 'docs/ci-architecture.md'); Tasks = $cfg; Scope = 'affected' }
-        @{ Name = 'mixed installer + shared core'; Paths = @('platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS.Bundle/Bundle.wxs', 'crates/cb_core/src/lib.rs'); Tasks = $allTasks; Scope = 'affected' }
+        @{ Name = 'mixed installer + shared core'; Paths = @('platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS.Bundle/Bundle.wxs', 'crates/cb_core/src/lib.rs'); Tasks = $cfgRustWin; Scope = 'affected' }
     )
 
     foreach ($case in $classificationCases) {
@@ -301,6 +302,28 @@ try {
         Assert-Equal $cfg (Get-PlanTaskSet $setup) 'packaging script change must stay config-only'
         $release = Get-CiPlanFromChangedPaths -Paths @('.github/workflows/release-windows.yml') -Commit $script:testCommit
         Assert-Equal 'affected' $release.scope 'release orchestration change must stay affected/config-only'
+    }
+
+    Test-Case 'classification: shared crates stay rust+windows while platform dirs keep their job' {
+        foreach ($shared in @(
+                'crates/cb_core/src/lib.rs',
+                'crates/cb_core_ffi/src/lib.rs',
+                'crates/cb_log_store/src/lib.rs',
+                'Cargo.toml',
+                'Cargo.lock',
+                'rust-toolchain.toml',
+                '.cargo/config.toml'
+            )) {
+            $plan = Get-CiPlanFromChangedPaths -Paths @($shared) -Commit $script:testCommit
+            $tasks = @(Get-PlanTaskSet $plan)
+            Assert-Equal $cfgRustWin $tasks "shared input $shared must require only rust + windows"
+            Assert-True ($tasks -notcontains 'android') "shared input $shared must not trigger android while deferred"
+            Assert-True ($tasks -notcontains 'macos') "shared input $shared must not trigger macos while deferred"
+        }
+        $androidPlan = Get-CiPlanFromChangedPaths -Paths @('platforms/android/ClipBridgeShellAndroid/app/build.gradle.kts') -Commit $script:testCommit
+        Assert-Equal $cfgAndroid (Get-PlanTaskSet $androidPlan) 'an explicit Android input must still trigger android'
+        $macosPlan = Get-CiPlanFromChangedPaths -Paths @('platforms/macos/ClipBridgeShell_macOS/ClipBridge/ContentView.swift') -Commit $script:testCommit
+        Assert-Equal $cfgMac (Get-PlanTaskSet $macosPlan) 'an explicit macOS input must still trigger macos'
     }
 
     Test-Case 'classification: reasons are sanitized and cannot inject control characters' {
@@ -344,11 +367,11 @@ try {
         Assert-Equal 'affected' $plan.scope 'rename must stay affected'
     }
 
-    Test-Case 'rename union across shared crates keeps every consumer' {
+    Test-Case 'rename union across shared crates keeps every active consumer' {
         $entries = @(ConvertFrom-GitDiffNameStatusZ -Text "R100`0crates/cb_core_ffi/src/lib.rs`0crates/cb_log_store/src/lib.rs`0")
         $paths = @($entries | ForEach-Object { if ($_.OldPath) { $_.OldPath }; if ($_.Path) { $_.Path } })
         $plan = Get-CiPlanFromChangedPaths -Paths $paths -Commit $script:testCommit
-        Assert-Equal $allTasks (Get-PlanTaskSet $plan) 'rename union must include every consumer of the shared crates'
+        Assert-Equal $cfgRustWin (Get-PlanTaskSet $plan) 'rename union must include every active consumer of the shared crates'
     }
 
     Test-Case 'deleted inputs are still classified' {
@@ -357,7 +380,7 @@ try {
         Assert-Equal $cfg (Get-PlanTaskSet $plan) 'deleted installer must stay config-only'
         $sharedCrate = @(ConvertFrom-GitDiffNameStatusZ -Text "D`0crates/cb_log_store/src/lib.rs`0")
         $sharedCratePlan = Get-CiPlanFromChangedPaths -Paths @($sharedCrate[0].Path) -Commit $script:testCommit
-        Assert-Equal $allTasks (Get-PlanTaskSet $sharedCratePlan) 'deleted shared crate input must still be checked'
+        Assert-Equal $cfgRustWin (Get-PlanTaskSet $sharedCratePlan) 'deleted shared crate input must still be checked'
     }
 
     Test-Case 'malformed diff status fails' {
@@ -423,7 +446,7 @@ try {
         Assert-True ($json -notmatch '"packages"') 'serialized plan must not contain packages'
         $parsed = ConvertFrom-CiPlanJson -Json $json
         Assert-Equal $plan.commit $parsed.commit 'commit round-trip'
-        Assert-Equal $allTasks (Get-PlanTaskSet $parsed) 'task set round-trip'
+        Assert-Equal $cfgRustWin (Get-PlanTaskSet $parsed) 'task set round-trip'
         Assert-CleanSchema2Plan $parsed 'parsed plan'
     }
 
@@ -554,7 +577,7 @@ try {
         $code = Invoke-CiScript (Join-Path $PSScriptRoot 'get-plan.ps1') @('-Commit', $script:testCommit, '-ChangedFilesFile', $file, '-OutFile', $out)
         Assert-Equal 0 $code 'changed-files file exit code'
         $plan = Read-CiPlan -Path $out
-        Assert-Equal $allTasks (Get-PlanTaskSet $plan) 'shared core + log store must require all consumers'
+        Assert-Equal $cfgRustWin (Get-PlanTaskSet $plan) 'shared core + log store must require only the active consumers'
     }
 
     Test-Case 'get-plan: changed-files file does not trim path identity' {

@@ -13,8 +13,8 @@ use crate::api::events::{
 	LogSource,
 };
 use crate::api::types::{
-	BlobLeaseInfo, BlobOpenKind, BlobReceipt, CoreConfig, CorePhase, HealthSnapshot,
-	ProfileSummary, ShutdownReport,
+	BlobLeaseInfo, BlobOpenKind, BlobReceipt, CoreConfig, CorePhase, GcReport, GcScope,
+	GcScopeReport, HealthSnapshot, ProfileSummary, ShutdownReport,
 };
 use crate::runtime::health::HealthCounters;
 use crate::runtime::lifecycle::{Lifecycle, ProfileLock};
@@ -145,6 +145,59 @@ impl Core {
 			phase: CorePhase::Stopped,
 			released_leases,
 			clean: lock_released,
+		})
+	}
+
+	/// Run the maintenance pass selected by `scope` and report per-scope work.
+	///
+	/// `GcScope::All` expands to cache, history, tombstones and staging in that
+	/// order. The pass yields once before doing any work so this is a real
+	/// async state machine, and each scope is timed with `util::time::now_ms`.
+	pub async fn trigger_gc(&self, scope: GcScope) -> Result<GcReport, CoreError> {
+		self.ensure_running()?;
+		tokio::task::yield_now().await;
+		self.ensure_running()?;
+
+		let started = now_ms();
+		let scopes: Vec<GcScope> = match scope {
+			GcScope::All => vec![
+				GcScope::Cache,
+				GcScope::History,
+				GcScope::Tombstones,
+				GcScope::Staging,
+			],
+			single => vec![single],
+		};
+		let mut reports = Vec::with_capacity(scopes.len());
+		let mut total_bytes_freed: u64 = 0;
+		for scope in scopes {
+			let scope_started = now_ms();
+			let mut report = GcScopeReport {
+				scope,
+				elapsed_ms: 0,
+				bytes_freed: 0,
+				blobs_evicted: 0,
+				blobs_deleted: 0,
+				items_tombstoned: 0,
+				tombstones_purged: 0,
+				staging_files_removed: 0,
+			};
+			if scope == GcScope::Staging {
+				let (files_removed, bytes_freed) = self.blobs.purge_expired_staging_temp_files()?;
+				report.staging_files_removed = files_removed;
+				report.bytes_freed = bytes_freed;
+			}
+			let elapsed_ms = i64::saturating_sub(now_ms(), scope_started);
+			report.elapsed_ms = u64::try_from(elapsed_ms).unwrap_or(0);
+			total_bytes_freed = total_bytes_freed.saturating_add(report.bytes_freed);
+			reports.push(report);
+		}
+
+		let elapsed_ms = i64::saturating_sub(now_ms(), started);
+		Ok(GcReport {
+			scopes: reports,
+			elapsed_ms: u64::try_from(elapsed_ms).unwrap_or(0),
+			total_bytes_freed,
 		})
 	}
 

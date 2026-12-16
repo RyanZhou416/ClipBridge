@@ -13,7 +13,8 @@ cb_core = { path = "../cb_core" }
 cb_log_store = { path = "../cb_log_store" }
 parking_lot = "0.12"
 thiserror = "2"
-uniffi = "=0.31.0"
+tokio = { version = "1", features = ["rt-multi-thread"] }
+uniffi = { version = "=0.31.0", features = ["tokio"] }
 
 [dev-dependencies]
 tempfile = "3"

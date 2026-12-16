@@ -112,7 +112,7 @@ cargo build -p cb_core_ffi --release --target aarch64-apple-darwin
 
 ### 0.1.6 生成绑定与本地 / CI 共用入口
 
-* **生成入口**：M0 建立 `scripts/ci/generate-bindings.ps1` 与 `scripts/ci/generate-bindings.sh`，本地与 CI 共用；它们只调用上述锁定版本生成器。工具安装例（C#，锁定上游 tag）：
+* **生成入口**：M0 建立 `scripts/generate-bindings.ps1` 与 `scripts/generate-bindings.sh`，本地与 CI 共用；它们只调用上述锁定版本生成器。工具安装例（C#，锁定上游 tag）：
 
 ```bash
 cargo install uniffi-bindgen-cs \
@@ -1330,7 +1330,7 @@ job 集合：changes、ci-config、rust、windows、android、macos、ci-result�
 * **单一 pin 来源**：版本 pin 必须由仓库内单一来源校验（`Cargo.lock` 与 [工程计划](docs/engineering-plan.md) 规定的工具版本清单及 CI / 生成脚本相互校验）；任何在多个 workflow / 脚本中各自写死版本的行为都视为缺陷。升级时三件套、生成快照与平台编译在同一维护者提交中更新。
 * **生成绑定 diff**：C# / Kotlin / Swift 的生成文件作为**只读快照**提交在仓库；CI 用锁定的生成器重新生成到临时目录、统一 LF 规范化后与提交快照逐字节比较，出现 diff 即失败。不得只检查“文件存在”，不得把手写控制面绑定放入白名单，也不得让生成器输出成为未跟踪文件。生成文件头必须标识生成器与版本，并禁止人工编辑。
 * **三端消费**：每个平台任务必须用提交的生成绑定编译真实目标并做绑定冒烟（异步调用、类型化错误、回调静默关闭、`cb_data_*` 零拷贝路径）；C# 覆盖 JIT 与 R2R / Native AOT。仅生成不编译、仅单元测试不加载原生库、或仅构建原生库而不消费绑定，都不算通过。
-* 本地与 CI 共用 `scripts/ci/generate-bindings.ps1` / `.sh`（M0 建立）；未安装 / 版本不符 / 无法验证生成器版本时明确失败，不静默使用系统上的任意版本。
+* 本地与 CI 共用 `scripts/generate-bindings.ps1` / `.sh`（M0 建立）；未安装 / 版本不符 / 无法验证生成器版本时明确失败，不静默使用系统上的任意版本。
 
 ### 6.4.2 依赖安全门禁（不得降级）
 

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -286,6 +286,65 @@ impl BlobStore {
 		released
 	}
 
+	/// Remove expired temporary files under `<profile>/staging` that no lease
+	/// references. Only direct children whose name marks a temp file are
+	/// considered, so `staging/tasks/` is never touched. Returns
+	/// `(files_removed, bytes_freed)`; files that vanish or cannot be removed
+	/// (for example an in-flight temp on Windows) are skipped.
+	pub fn purge_expired_staging_temp_files(&self) -> Result<(u32, u64), CoreError> {
+		let now = now_ms();
+		let leased: HashSet<PathBuf> = {
+			let leases = self.leases.read();
+			leases
+				.values()
+				.filter(|lease| lease.expires_ms > now)
+				.map(|lease| lease.path.clone())
+				.collect()
+		};
+		let entries = match fs::read_dir(&self.staging_dir) {
+			Ok(entries) => entries,
+			Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok((0, 0)),
+			Err(error) => {
+				return Err(CoreError::io(
+					format!("scan staging directory {}", self.staging_dir.display()),
+					error,
+				));
+			}
+		};
+		let mut removed = 0u32;
+		let mut bytes_freed = 0u64;
+		for entry in entries.flatten() {
+			let Ok(file_type) = entry.file_type() else {
+				continue;
+			};
+			if !file_type.is_file() {
+				continue;
+			}
+			let path = entry.path();
+			let name = entry.file_name();
+			let Some(name) = name.to_str() else {
+				continue;
+			};
+			if !is_staging_temp_file_name(name) || leased.contains(&path) {
+				continue;
+			}
+			let Ok(metadata) = entry.metadata() else {
+				continue;
+			};
+			let Some(modified_ms) = mtime_ms(&metadata) else {
+				continue;
+			};
+			if now.saturating_sub(modified_ms) < INGEST_LEASE_TTL_MS {
+				continue;
+			}
+			if fs::remove_file(&path).is_ok() {
+				removed = removed.saturating_add(1);
+				bytes_freed = bytes_freed.saturating_add(metadata.len());
+			}
+		}
+		Ok((removed, bytes_freed))
+	}
+
 	fn blob_path(&self, hex: &str) -> PathBuf {
 		self.blobs_dir.join(&hex[..2]).join(hex)
 	}
@@ -497,4 +556,14 @@ fn is_blob_file_name(name: &str) -> bool {
 		&& name
 			.bytes()
 			.all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn is_staging_temp_file_name(name: &str) -> bool {
+	name.ends_with(".tmp") || name.contains(".tmp.")
+}
+
+fn mtime_ms(metadata: &fs::Metadata) -> Option<i64> {
+	let modified = metadata.modified().ok()?;
+	let elapsed = modified.duration_since(std::time::UNIX_EPOCH).ok()?;
+	i64::try_from(elapsed.as_millis()).ok()
 }

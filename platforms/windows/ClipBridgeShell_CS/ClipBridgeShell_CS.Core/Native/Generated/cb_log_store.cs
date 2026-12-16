@@ -189,38 +189,38 @@ struct UniffiRustCallStatus {
 }
 
 // Base class for all uniffi exceptions
-internal class UniffiException: System.Exception {
+public class UniffiException: System.Exception {
     public UniffiException(): base() {}
     public UniffiException(string message): base(message) {}
 }
 
-internal class UndeclaredErrorException: UniffiException {
+public class UndeclaredErrorException: UniffiException {
     public UndeclaredErrorException(string message): base(message) {}
 }
 
-internal class PanicException: UniffiException {
+public class PanicException: UniffiException {
     public PanicException(string message): base(message) {}
 }
 
-internal class AllocationException: UniffiException {
+public class AllocationException: UniffiException {
     public AllocationException(string message): base(message) {}
 }
 
-internal class InternalException: UniffiException {
+public class InternalException: UniffiException {
     public InternalException(string message): base(message) {}
 }
 
-internal class InvalidEnumException: InternalException {
+public class InvalidEnumException: InternalException {
     public InvalidEnumException(string message): base(message) {
     }
 }
 
-internal class UniffiContractVersionException: UniffiException {
+public class UniffiContractVersionException: UniffiException {
     public UniffiContractVersionException(string message): base(message) {
     }
 }
 
-internal class UniffiContractChecksumException: UniffiException {
+public class UniffiContractChecksumException: UniffiException {
     public UniffiContractChecksumException(string message): base(message) {
     }
 }
@@ -1801,7 +1801,7 @@ class FfiConverterString: FfiConverter<string, RustBuffer> {
 /// `logs.db` and launches the single flush thread. `push`/`push_batch` never
 /// touch SQLite. Reads remain available after `flush_and_shutdown` for diagnostics.
 /// </summary>
-internal interface ILogStoreClient {
+public interface ILogStoreClient {
     /// <summary>
     /// Deletes specific records through the single writer thread.
     /// </summary>
@@ -1848,7 +1848,7 @@ internal interface ILogStoreClient {
 /// `logs.db` and launches the single flush thread. `push`/`push_batch` never
 /// touch SQLite. Reads remain available after `flush_and_shutdown` for diagnostics.
 /// </summary>
-internal class LogStoreClient : ILogStoreClient, IDisposable {
+public class LogStoreClient : ILogStoreClient, IDisposable {
     protected ulong pointer;
     private int _wasDestroyed = 0;
     private long _callCounter = 1;
@@ -2074,7 +2074,7 @@ class FfiConverterTypeLogStoreClient: FfiConverter<LogStoreClient, ulong> {
 /// <summary>
 /// One page of records in ascending `log_id` order.
 /// </summary>
-internal record LogPage (
+public record LogPage (
     StoredLogEntry[] Entries, 
     long? NextAfterId, 
     bool HasMore
@@ -2111,7 +2111,7 @@ class FfiConverterTypeLogPage: FfiConverterRustBuffer<LogPage> {
 /// <summary>
 /// Filter and keyset-pagination query. `limit` is clamped to `1..=2000`.
 /// </summary>
-internal record LogQuery (
+public record LogQuery (
     long? AfterId, 
     long? BeforeId, 
     StoreLogLevel? MinLevel, 
@@ -2180,7 +2180,7 @@ class FfiConverterTypeLogQuery: FfiConverterRustBuffer<LogQuery> {
 /// <summary>
 /// Bounded retention policy applied by the flush thread.
 /// </summary>
-internal record LogRetention (
+public record LogRetention (
     ulong? MaxRows, 
     uint? MaxAgeDays
 ) {
@@ -2213,7 +2213,7 @@ class FfiConverterTypeLogRetention: FfiConverterRustBuffer<LogRetention> {
 /// <summary>
 /// Health counters surfaced to the host log page.
 /// </summary>
-internal record LogStats (
+public record LogStats (
     ulong TotalRows, 
     ulong DbBytes, 
     ulong DroppedTotal, 
@@ -2254,7 +2254,7 @@ class FfiConverterTypeLogStats: FfiConverterRustBuffer<LogStats> {
 /// <summary>
 /// A log record as pushed by Core, the host logger, OSLog and pre-start buffering.
 /// </summary>
-internal record StoreLogRecord (
+public record StoreLogRecord (
     long TsMs, 
     StoreLogLevel Level, 
     StoreLogSource Source, 
@@ -2311,7 +2311,7 @@ class FfiConverterTypeStoreLogRecord: FfiConverterRustBuffer<StoreLogRecord> {
 /// <summary>
 /// A persisted log record with its globally monotonic `log_id`.
 /// </summary>
-internal record StoredLogEntry (
+public record StoredLogEntry (
     long LogId, 
     long TsMs, 
     StoreLogLevel Level, 
@@ -2374,7 +2374,7 @@ class FfiConverterTypeStoredLogEntry: FfiConverterRustBuffer<StoredLogEntry> {
 /// <summary>
 /// Error type returned by every fallible [`crate::LogStoreClient`] entry point.
 /// </summary>
-internal class LogStoreException: UniffiException {
+public class LogStoreException: UniffiException {
     LogStoreException() : base() {}
     LogStoreException(String @Message) : base(@Message) {}
 
@@ -2505,7 +2505,7 @@ class FfiConverterTypeLogStoreError : FfiConverterRustBuffer<LogStoreException>,
 /// <summary>
 /// Unified five-level severity shared with the Core log stream.
 /// </summary>
-internal enum StoreLogLevel: int {
+public enum StoreLogLevel: int {
     Trace,
     Debug,
     Info,
@@ -2553,7 +2553,7 @@ class FfiConverterTypeStoreLogLevel: FfiConverterRustBuffer<StoreLogLevel> {
 /// <summary>
 /// Origin of a log record; all sources share one bounded ring and one `dropped_total`.
 /// </summary>
-internal enum StoreLogSource: int {
+public enum StoreLogSource: int {
     Core,
     HostILogger,
     OsLog,
@@ -2918,6 +2918,6 @@ class FfiConverterSequenceTypeStoredLogEntry: FfiConverterRustBuffer<StoredLogEn
     }
 }
 #pragma warning restore 8625
-internal static class CbLogStoreMethods {
+public static class CbLogStoreMethods {
 }
 

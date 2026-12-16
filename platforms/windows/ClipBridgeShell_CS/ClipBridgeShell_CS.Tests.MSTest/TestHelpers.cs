@@ -3,6 +3,8 @@ using System.Diagnostics;
 using ClipBridgeShell_CS.Core.Models;
 using ClipBridgeShell_CS.Core.Services;
 
+using NativeCore = global::ClipBridge.Native.Core;
+
 namespace ClipBridgeShell_CS.Tests.MSTest;
 
 internal static class TestData
@@ -52,7 +54,10 @@ internal sealed class TempDirectory : IDisposable
     }
 }
 
-internal sealed class InMemoryHostKeyStore : IHostKeyStore
+/// <summary>
+/// In-memory implementation of the generated UniFFI <c>KeyStoreProvider</c>.
+/// </summary>
+internal sealed class InMemoryHostKeyStore : NativeCore.KeyStoreProvider
 {
     private readonly ConcurrentDictionary<string, byte[]> _keys = new(StringComparer.Ordinal);
 
@@ -80,21 +85,21 @@ internal sealed class CoreCallbackRecorder
 
     public int CoreLogCount => Volatile.Read(ref _coreLogs);
 
-    public void OnEvent(CoreEventEnvelope envelope)
+    public void OnEvent(NativeCore.CoreEventEnvelope envelope)
     {
         Interlocked.Increment(ref _events);
-        if (envelope.Event is CoreEvent.PhaseChanged { Phase: CorePhase.Running })
+        if (envelope.Event is NativeCore.CoreEvent.PhaseChanged { Phase: NativeCore.CorePhase.Running })
         {
             Interlocked.Increment(ref _runningPhases);
         }
     }
 
-    public void OnLogBatch(LogRecord[] records)
+    public void OnLogBatch(NativeCore.LogRecord[] records)
     {
         foreach (var record in records)
         {
             Interlocked.Increment(ref _logs);
-            if (record.Source == LogSource.Core)
+            if (record.Source == NativeCore.LogSource.Core)
             {
                 Interlocked.Increment(ref _coreLogs);
             }
@@ -106,13 +111,13 @@ internal static class ProbeHost
 {
     public static CoreLifecycleHost Create(
         TempDirectory temp,
-        IHostKeyStore keyStore,
+        NativeCore.KeyStoreProvider keyStore,
         CoreCallbackRecorder? recorder = null)
     {
         var dataRoot = Path.Combine(temp.Root, "data");
         var logDir = Path.Combine(temp.Root, "app_data", "logs");
-        Action<CoreEventEnvelope>? onEvent = null;
-        Action<LogRecord[]>? onLogBatch = null;
+        Action<NativeCore.CoreEventEnvelope>? onEvent = null;
+        Action<NativeCore.LogRecord[]>? onLogBatch = null;
         if (recorder is not null)
         {
             onEvent = recorder.OnEvent;
@@ -128,13 +133,13 @@ internal static class ProbeHost
         profileId,
         TestData.DeviceName,
         TestData.AccountUid,
-        new CoreAuthMode.CreateProfile(TestData.AccountPassword, TestData.RecoveryKey));
+        new NativeCore.CoreAuthMode.CreateProfile(TestData.AccountPassword, TestData.RecoveryKey));
 
     public static CoreProfileOpenRequest Unlock(string profileId, string? password = null) => new(
         profileId,
         TestData.DeviceName,
         TestData.AccountUid,
-        new CoreAuthMode.Unlock(password ?? TestData.AccountPassword));
+        new NativeCore.CoreAuthMode.Unlock(password ?? TestData.AccountPassword));
 }
 
 internal static class TestWait

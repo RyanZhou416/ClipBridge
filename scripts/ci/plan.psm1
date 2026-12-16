@@ -105,14 +105,17 @@ $script:CiRules = @(
     @{ Name = 'packaging-windows-script'; Pattern = '^scripts/build-windows-(?:installers|all|machine-msi|msi|user-exe|portable-zip)\.ps1$'; Tasks = @(); Reason = 'Windows packaging entry only'; Context = 'Windows installer packaging change; real package builds run only through the explicit release workflow' }
     @{ Name = 'packaging-wix-project'; Pattern = '^platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS\.(?:Installer|Bundle)/'; Tasks = @(); Reason = 'WiX installer/bundle project only'; Context = 'WiX installer/bundle project change; real package builds run only through the explicit release workflow' }
     @{ Name = 'scripts-readme'; Pattern = '^scripts/README\.md$'; Tasks = @(); Reason = 'documentation only'; Context = 'documentation-only change; no build is required' }
-    # ---- 共享 Rust / ABI：所有平台消费者 ----
-    @{ Name = 'shared-c-abi'; Pattern = '^crates/cb_core_ffi/'; Tasks = @('rust', 'windows', 'android', 'macos'); Reason = 'shared native delivery library (UniFFI namespaces + cb_data_* data plane) is consumed by every platform' }
-    @{ Name = 'shared-rust-core'; Pattern = '^crates/cb_core/'; Tasks = @('rust', 'windows', 'android', 'macos'); Reason = 'shared Rust core (crates/cb_core) is a build input of every platform' }
-    @{ Name = 'shared-rust-log-store'; Pattern = '^crates/cb_log_store/'; Tasks = @('rust', 'windows', 'android', 'macos'); Reason = 'shared log store (crates/cb_log_store) is linked into the single native delivery library and built by every platform' }
-    @{ Name = 'shared-rust-crates'; Pattern = '^crates/'; Tasks = @('rust', 'windows', 'android', 'macos'); Reason = 'shared Rust crates are a build input of every platform' }
-    @{ Name = 'root-rust-manifest'; Pattern = '^(?:Cargo\.toml|Cargo\.lock)$'; Tasks = @('rust', 'windows', 'android', 'macos'); Reason = 'root Rust manifest/lockfile changes dependency resolution for every platform build' }
-    @{ Name = 'cargo-config'; Pattern = '^\.cargo/'; Tasks = @('rust', 'windows', 'android', 'macos'); Reason = 'cargo configuration affects every Rust build' }
-    @{ Name = 'rust-toolchain'; Pattern = '^rust-toolchain(?:\.toml)?$'; Tasks = @('rust', 'windows', 'android', 'macos'); Reason = 'Rust toolchain pin changes every Rust build' }
+    # ---- 共享 Rust / ABI：当前只路由给真实消费方 rust + windows ----
+    # Android 与 macOS 功能开发暂缓（Core + Windows 先行）；这两端的 shell 尚未接入
+    # 新架构的共享 crates，触发它们只会让已删除旧 core-ffi 的 job 失败。恢复这两端
+    # 接入新架构后，再把 'android' / 'macos' 加回下面这些共享输入的任务集合。
+    @{ Name = 'shared-c-abi'; Pattern = '^crates/cb_core_ffi/'; Tasks = @('rust', 'windows'); Reason = 'shared native delivery library (UniFFI namespaces + cb_data_* data plane) is built and consumed by the active Windows target' }
+    @{ Name = 'shared-rust-core'; Pattern = '^crates/cb_core/'; Tasks = @('rust', 'windows'); Reason = 'shared Rust core (crates/cb_core) is built and consumed by the active Windows target' }
+    @{ Name = 'shared-rust-log-store'; Pattern = '^crates/cb_log_store/'; Tasks = @('rust', 'windows'); Reason = 'shared log store (crates/cb_log_store) is linked into the single native delivery library built by the active Windows target' }
+    @{ Name = 'shared-rust-crates'; Pattern = '^crates/'; Tasks = @('rust', 'windows'); Reason = 'shared Rust crates are built and consumed by the active Windows target' }
+    @{ Name = 'root-rust-manifest'; Pattern = '^(?:Cargo\.toml|Cargo\.lock)$'; Tasks = @('rust', 'windows'); Reason = 'root Rust manifest/lockfile changes dependency resolution for the active Rust and Windows builds' }
+    @{ Name = 'cargo-config'; Pattern = '^\.cargo/'; Tasks = @('rust', 'windows'); Reason = 'cargo configuration affects the active Rust and Windows builds' }
+    @{ Name = 'rust-toolchain'; Pattern = '^rust-toolchain(?:\.toml)?$'; Tasks = @('rust', 'windows'); Reason = 'Rust toolchain pin changes the active Rust and Windows builds' }
     @{ Name = 'rust-policy'; Pattern = '^(?:rustfmt\.toml|deny\.toml)$'; Tasks = @('rust'); Reason = 'Rust formatting/dependency policy is enforced by the rust job' }
     @{ Name = 'ffi-surface-gate'; Pattern = '^scripts/verify-ffi-surface\.ps1$'; Tasks = @('rust', 'windows'); Reason = 'shared FFI surface gate is executed by the rust job and by the windows binary export check' }
     # ---- 工具链 / 编辑器配置 ----

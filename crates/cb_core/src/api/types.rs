@@ -99,3 +99,34 @@ pub enum BlobOpenKind {
 	Default,
 	Preview,
 }
+
+/// 维护/GC 的作用域。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GcScope {
+	Cache,
+	History,
+	Tombstones,
+	Staging,
+	All,
+}
+
+/// 单个作用域的 GC 报告。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GcScopeReport {
+	pub scope: GcScope,
+	pub elapsed_ms: u64,
+	pub bytes_freed: u64,
+	pub blobs_evicted: u32,
+	pub blobs_deleted: u32,
+	pub items_tombstoned: u32,
+	pub tombstones_purged: u32,
+	pub staging_files_removed: u32,
+}
+
+/// `trigger_gc` 的汇总报告：`scopes` 按执行顺序逐作用域列出。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GcReport {
+	pub scopes: Vec<GcScopeReport>,
+	pub elapsed_ms: u64,
+	pub total_bytes_freed: u64,
+}

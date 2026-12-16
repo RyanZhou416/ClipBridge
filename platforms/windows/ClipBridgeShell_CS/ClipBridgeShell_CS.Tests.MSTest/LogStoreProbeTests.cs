@@ -1,5 +1,6 @@
-using ClipBridgeShell_CS.Core.Models;
 using ClipBridgeShell_CS.Core.Services;
+
+using NativeLog = global::ClipBridge.Native.LogStore;
 
 namespace ClipBridgeShell_CS.Tests.MSTest;
 
@@ -11,15 +12,17 @@ public sealed class LogStoreProbeTests
     {
         using var temp = new TempDirectory();
         var logDir = Path.Combine(temp.Root, "app_data", "logs");
-        using var bridge = new LogStoreBridge(logDir, new LogRetention(MaxAgeDays: 30));
+        using var bridge = new LogStoreBridge(
+            logDir,
+            new NativeLog.LogRetention(MaxRows: null, MaxAgeDays: 30u));
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
         Assert.IsFalse(bridge.IsStarted, "the log store must not be open before Start");
 
-        var bootstrap = new LogRecord(
+        var bootstrap = new NativeLog.StoreLogRecord(
             now,
-            LogLevel.Info,
-            LogSource.Bootstrap,
+            NativeLog.StoreLogLevel.Info,
+            NativeLog.StoreLogSource.Bootstrap,
             "shell.bootstrap",
             null,
             null,
@@ -36,48 +39,48 @@ public sealed class LogStoreProbeTests
 
         var batch = new[]
         {
-            new LogRecord(now + 1, LogLevel.Info, LogSource.Core, "cb_core::probe", null, "profile-1", "alpha needle", null),
-            new LogRecord(now + 2, LogLevel.Warn, LogSource.Core, "cb_core::probe", null, "profile-1", "beta", null),
-            new LogRecord(now + 3, LogLevel.Error, LogSource.Core, "cb_core::store", null, "profile-1", "gamma", null),
-            new LogRecord(now + 4, LogLevel.Debug, LogSource.HostILogger, "shell::probe", null, null, "delta", null),
-            new LogRecord(now + 5, LogLevel.Trace, LogSource.HostILogger, "shell::probe", null, null, "epsilon", null),
+            new NativeLog.StoreLogRecord(now + 1, NativeLog.StoreLogLevel.Info, NativeLog.StoreLogSource.Core, "cb_core::probe", null, "profile-1", "alpha needle", null),
+            new NativeLog.StoreLogRecord(now + 2, NativeLog.StoreLogLevel.Warn, NativeLog.StoreLogSource.Core, "cb_core::probe", null, "profile-1", "beta", null),
+            new NativeLog.StoreLogRecord(now + 3, NativeLog.StoreLogLevel.Error, NativeLog.StoreLogSource.Core, "cb_core::store", null, "profile-1", "gamma", null),
+            new NativeLog.StoreLogRecord(now + 4, NativeLog.StoreLogLevel.Debug, NativeLog.StoreLogSource.HostILogger, "shell::probe", null, null, "delta", null),
+            new NativeLog.StoreLogRecord(now + 5, NativeLog.StoreLogLevel.Trace, NativeLog.StoreLogSource.HostILogger, "shell::probe", null, null, "epsilon", null),
         };
         Assert.AreEqual(5u, bridge.PushBatch(batch), "PushBatch must retain five records");
 
         TestWait.Until(() => bridge.Stats().TotalRows == 6UL, "six log records flushed");
 
-        var all = bridge.Query(new LogQuery(Limit: 100));
+        var all = bridge.Query(MakeQuery());
         Assert.AreEqual(6, all.Entries.Length, "all six records must be queryable");
 
-        var warnings = bridge.Query(new LogQuery(MinLevel: LogLevel.Warn, Limit: 10));
+        var warnings = bridge.Query(MakeQuery(minLevel: NativeLog.StoreLogLevel.Warn, limit: 10));
         Assert.AreEqual(2, warnings.Entries.Length, "MinLevel filter");
         Assert.AreEqual("beta", warnings.Entries[0].Message, "first warning-ish record");
         Assert.AreEqual("gamma", warnings.Entries[1].Message, "second warning-ish record");
 
-        var hostLogs = bridge.Query(new LogQuery(Source: LogSource.HostILogger, Limit: 10));
+        var hostLogs = bridge.Query(MakeQuery(source: NativeLog.StoreLogSource.HostILogger, limit: 10));
         Assert.AreEqual(2, hostLogs.Entries.Length, "Source filter");
         Assert.AreEqual("delta", hostLogs.Entries[0].Message, "first host log");
         Assert.AreEqual("epsilon", hostLogs.Entries[1].Message, "second host log");
 
-        var keyword = bridge.Query(new LogQuery(Keyword: "needle", Limit: 10));
+        var keyword = bridge.Query(MakeQuery(keyword: "needle", limit: 10));
         Assert.AreEqual(1, keyword.Entries.Length, "Keyword filter");
         Assert.AreEqual("alpha needle", keyword.Entries[0].Message, "keyword hit");
 
-        var modules = bridge.Query(new LogQuery(ModulePrefix: "cb_core", Limit: 10));
+        var modules = bridge.Query(MakeQuery(modulePrefix: "cb_core", limit: 10));
         Assert.AreEqual(3, modules.Entries.Length, "ModulePrefix filter");
 
-        var firstPage = bridge.Query(new LogQuery(Limit: 2));
+        var firstPage = bridge.Query(MakeQuery(limit: 2));
         Assert.AreEqual(2, firstPage.Entries.Length, "first page size");
         Assert.IsTrue(firstPage.HasMore, "first page must report more");
         Assert.IsTrue(
             firstPage.NextAfterId == firstPage.Entries[1].LogId,
             "first page cursor");
 
-        var secondPage = bridge.Query(new LogQuery(AfterId: firstPage.NextAfterId, Limit: 2));
+        var secondPage = bridge.Query(MakeQuery(afterId: firstPage.NextAfterId, limit: 2));
         Assert.AreEqual(2, secondPage.Entries.Length, "second page size");
         Assert.IsTrue(secondPage.HasMore, "second page must report more");
 
-        var thirdPage = bridge.Query(new LogQuery(AfterId: secondPage.NextAfterId, Limit: 2));
+        var thirdPage = bridge.Query(MakeQuery(afterId: secondPage.NextAfterId, limit: 2));
         Assert.AreEqual(2, thirdPage.Entries.Length, "third page size");
         Assert.IsFalse(thirdPage.HasMore, "third page must be the last page");
 
@@ -91,17 +94,17 @@ public sealed class LogStoreProbeTests
         var deleted = bridge.DeleteIds(new[] { ids[1], ids[3], ids[3] });
         Assert.AreEqual(2UL, deleted, "DeleteIds must deduplicate ids in the result count");
 
-        var remaining = bridge.Query(new LogQuery(Limit: 100)).Entries;
+        var remaining = bridge.Query(MakeQuery()).Entries;
         Assert.AreEqual(4, remaining.Length, "two rows must be deleted");
         Assert.IsFalse(
             remaining.Any(entry => entry.LogId == ids[1] || entry.LogId == ids[3]),
             "deleted ids must not be returned");
 
         Assert.IsTrue(
-            bridge.Push(new LogRecord(
+            bridge.Push(new NativeLog.StoreLogRecord(
                 now + 6,
-                LogLevel.Info,
-                LogSource.HostILogger,
+                NativeLog.StoreLogLevel.Info,
+                NativeLog.StoreLogSource.HostILogger,
                 "shell::probe",
                 null,
                 null,
@@ -110,7 +113,7 @@ public sealed class LogStoreProbeTests
             "Push after DeleteIds must be retained");
         TestWait.Until(() => bridge.Stats().TotalRows == 5UL, "post-delete record flushed");
 
-        var afterDelete = bridge.Query(new LogQuery(Limit: 100)).Entries;
+        var afterDelete = bridge.Query(MakeQuery()).Entries;
         Assert.AreEqual(5, afterDelete.Length, "row count after the new push");
         Assert.IsFalse(
             afterDelete.Any(entry => entry.LogId == ids[1] || entry.LogId == ids[3]),
@@ -124,10 +127,10 @@ public sealed class LogStoreProbeTests
         Assert.IsFalse(bridge.IsAvailable, "FlushAndShutdown must mark the store unavailable");
         bridge.FlushAndShutdown();
         Assert.IsFalse(
-            bridge.Push(new LogRecord(
+            bridge.Push(new NativeLog.StoreLogRecord(
                 now + 7,
-                LogLevel.Info,
-                LogSource.HostILogger,
+                NativeLog.StoreLogLevel.Info,
+                NativeLog.StoreLogSource.HostILogger,
                 "shell::probe",
                 null,
                 null,
@@ -135,7 +138,27 @@ public sealed class LogStoreProbeTests
                 null)),
             "Push after FlushAndShutdown must be rejected");
 
-        var afterShutdown = bridge.Query(new LogQuery(Limit: 100));
+        var afterShutdown = bridge.Query(MakeQuery());
         Assert.AreEqual(5, afterShutdown.Entries.Length, "reads must remain available after shutdown");
     }
+
+    private static NativeLog.LogQuery MakeQuery(
+        long? afterId = null,
+        NativeLog.StoreLogLevel? minLevel = null,
+        NativeLog.StoreLogSource? source = null,
+        string? modulePrefix = null,
+        string? keyword = null,
+        uint limit = 100) =>
+        new(
+            afterId,
+            null,
+            minLevel,
+            source,
+            modulePrefix,
+            null,
+            null,
+            null,
+            null,
+            keyword,
+            limit);
 }

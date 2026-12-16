@@ -1,3 +1,5 @@
+using NativeCore = global::ClipBridge.Native.Core;
+
 namespace ClipBridgeShell_CS.Core.Models;
 
 /// <summary>
@@ -15,49 +17,10 @@ public enum CoreState
 }
 
 /// <summary>
-/// Projection of the UniFFI <c>CorePhase</c> enum.
-/// </summary>
-public enum CorePhase
-{
-    Starting,
-    Running,
-    Degraded,
-    Stopping,
-    Stopped,
-}
-
-/// <summary>
-/// Stable cross-language error code, mapped 1:1 through the UniFFI top-level
-/// <c>core_error_code</c> function. Never derived from English error text.
-/// </summary>
-public enum CoreErrorCode
-{
-    InvalidArgument,
-    ProfileNotFound,
-    ProfileAlreadyExists,
-    ProfileLocked,
-    InvalidCredentials,
-    RecoveryKeyRequired,
-    KeyStoreFailure,
-    DeviceKeyInvalid,
-    NotFound,
-    NotReady,
-    Busy,
-    TooLarge,
-    PolicyDenied,
-    SoftLimitExceeded,
-    ShuttingDown,
-    CorruptData,
-    Io,
-    Internal,
-    Unsupported,
-    InvalidPairTicket,
-    VersionIncompatible,
-}
-
-/// <summary>
 /// Read-only, sanitized Core diagnostics. Never carries keys, passwords, recovery
-/// keys, SAS codes, clipboard content, or user file content.
+/// keys, SAS codes, clipboard content, or user file content. <see cref="LastErrorCode"/>
+/// is the UniFFI <c>CoreErrorCode</c> projected by the top-level <c>core_error_code</c>
+/// function; it is never derived from English error text.
 /// </summary>
 public sealed record CoreDiagnostics(
     CoreState State,
@@ -66,6 +29,18 @@ public sealed record CoreDiagnostics(
     ulong InstanceId,
     string DataRoot,
     string LogDir,
-    CoreErrorCode? LastErrorCode,
+    NativeCore.CoreErrorCode? LastErrorCode,
     string? LastErrorMessage,
     bool LogStoreAvailable);
+
+/// <summary>
+/// Host-owned request to open a Profile. The Core DTOs are consumed directly from
+/// <c>ClipBridge.Native.Core</c>; only <c>CoreConfig.InstanceId</c> and
+/// <c>CoreConfig.DataRoot</c> are owned by <c>CoreLifecycleHost</c>, so they are
+/// not part of the request.
+/// </summary>
+public sealed record CoreProfileOpenRequest(
+    string ProfileId,
+    string DeviceName,
+    string AccountUid,
+    NativeCore.CoreAuthMode Auth);

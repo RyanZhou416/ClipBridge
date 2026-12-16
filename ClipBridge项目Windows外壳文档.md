@@ -76,7 +76,7 @@ Windows 外壳是面向 Windows 10/11 的 Unpackaged WinUI 3 桌面常驻应用�
 
 | 阶段 | 交付物 | 验收门禁 |
 |---|---|---|
-| **M5.0 骨架与绑定** | WinUI 3 工程、导航、DI、LocalSettings、多语言/主题；接入锁定 `uniffi = "=0.31.0"` + `uniffi-bindgen-cs v0.11.0+v0.31.0`（SHA `e10ce410eb3a10cc19c7928b93ea8d84e038c034`）生成 `{cb_core, cb_log_store}` 双 namespace 绑定；`CoreHost` 骨架与五个数据面原语的薄封装；最小回调静默闸门探针 | .NET 10 WinUI3 在 R2R 与 Native AOT 下编译通过；生成绑定无手写控制面互操作；最小 async 调用、日志流、数据面字节/路径通道探针通过 |
+| **M5.0 骨架与绑定** | 拆分为 `ClipBridgeShell_CS.Core` 类库（UniFFI 双 namespace 生成绑定 + 5 个零拷贝数据面原语）与 WinUI 3 主程序工程；导航、DI、LocalSettings、多语言/主题；接入锁定 `uniffi = "=0.31.0"` + `uniffi-bindgen-cs v0.11.0+v0.31.0`（SHA `e10ce410eb3a10cc19c7928b93ea8d84e038c034`）生成 `{cb_core, cb_log_store}` 双 namespace 绑定；`CoreHost` 骨架与五个数据面原语的薄封装；最小回调静默闸门探针 | `ClipBridgeShell_CS.Core` 在 .NET 10 下强制零反射并通过 AOT / Trim Analyzer 0 警告；WinUI 3 主程序以 **Release x64 Self-Contained + R2R** 构建通过（不虚称整应用已过 `PublishAot=true`）；生成绑定无手写控制面互操作；最小 async 调用、日志流、数据面字节/路径通道探针通过 |
 | **M5.1 生命周期与安全存储** | `list_profiles` / `delete_profile` / `new` / `shutdown` / `health_snapshot`；`CoreConfig`（`CoreAuthMode`）；`SetupRequired`/`Locked` 引导与 DPAPI 自动解锁；数据根与 Profile 注入；`KeyStoreProvider`；降级 UI；单实例与启动顺序 | `new`/`shutdown` 50 次循环无泄漏；回调闸门通过；首次引导与开机静默自启自动解锁通过；DLL/绑定/安全存储/`.profile.lock` 失败均进入可解释降级；Shell 无明文私钥 |
 | **M5.2 事件与 Stores** | `EventPump`（关键/可合并通道）、`HistoryStore`/`PeerStore`/`TransferStore`/`StatusStore`/`PolicyStore`/`ContentStore`、`CoreAwaiter` | 高频事件不冻结 UI；关键事件不丢；可合并进度有界；重连/窗口恢复对账正确；Shutdown 后无事件触达 |
 | **M5.3 ClipboardAdapter 与摄取** | 多表示捕获、Windows 隐私标记跳过、先 `cb_data_ingest_*` 取 `CbBlobReceipt` 再 `ingest_clipboard_meta(..., acknowledge_over_soft)`、`SoftLimitExceeded` 超软限确认、五个数据面原语、读租约与 `ExportLease` 分离、自写回环抑制、Core 策略驱动的采集启停 | 文本/富文本/图片/文件列表可 ingest；密码管理器隐私标记跳过；超软限确认与取消/重试回流正确；回环不重复入库；64 KiB 以下文本复制到事件 p50/p99 不受 Shell 阻塞影响 |
@@ -105,7 +105,7 @@ Windows 外壳是面向 Windows 10/11 的 Unpackaged WinUI 3 桌面常驻应用�
 
 ### 5.0.7 Windows 外壳代码结构与 Native AOT 纪律
 
-为防止桌面壳膨胀成难以维护的巨型文件，并从首日起守住 .NET 10 R2R / Native AOT 兼容，Windows 外壳遵守以下结构纪律：
+为防止桌面壳膨胀成难以维护的巨型文件，并从首日起守住 .NET 10 R2R 与 AOT / Trim 兼容，Windows 外壳遵守以下结构纪律：
 
 1. **单文件行数预算**：手写 C# 业务代码（ViewModel / Service / Adapter / Host / View 后台代码）单文件目标 **≤ 500 行**，硬上限 **≤ 600 行**（不含 UniFFI 自动生成绑定与 WinUI XAML 生成代码）。超限必须按职责拆分，禁止堆叠上帝类。
 2. **Core Bridge 分域拆分**：`CoreHost` 不得做成单文件巨型门面，按职责拆分为：
@@ -116,9 +116,12 @@ Windows 外壳是面向 Windows 10/11 的 Unpackaged WinUI 3 桌面常驻应用�
 4. **窗口基础设施拆分**：窗口扩展拆分为 `WindowChrome`（标题栏/拖拽）、`WindowPlacement`（多屏/DPI 定位与尺寸持久化）、`WindowBackdrop`（Mica/Acrylic）与 `WindowVisibilityGate`（隐藏/恢复门控）。
 5. **性能探针编译期隔离**：帧率/拖拽/启动诊断探针必须隔离在 `#if CLIPBRIDGE_PERF_TRACE` 条件编译与独立 `Diagnostics/` 目录下，**零侵入**生产页面逻辑与默认发布路径。
 6. **Native AOT / R2R 纪律**：
+   * `ClipBridgeShell_CS.Core`（含 UniFFI 生成绑定与 5 个零拷贝数据面原语）强制零反射，必须通过 `.NET 10` AOT / Trim Analyzer 0 警告；
+   * WinUI 3 主程序 `ClipBridgeShell_CS` 的交付形态为 **Release x64 Self-Contained + R2R**，不宣称整应用已通过 `PublishAot=true`；
    * XAML 数据绑定一律使用编译期 `x:Bind`，禁止新增运行期反射 `Binding`；
    * 宿主偏好与内部消息序列化一律使用 `System.Text.Json` Source Generator（`[JsonSerializable]`），禁止反射序列化；
    * 禁止依赖动态代码生成（`System.Reflection.Emit`）或未标注 AOT 安全的第三方 UI 反射库。
+7. **生成绑定直接消费**：UniFFI 生成绑定配置 `access_modifier = "public"`；Shell 层直接消费生成的强类型 DTO、事件与异常，禁止手写第二套镜像 DTO 映射层。
 
 ---
 
@@ -195,7 +198,8 @@ Shell 生成以下目录并注入；所有权必须按表执行：
 
 * 组合固定为 **`uniffi = "=0.31.0"` + `NordSecurity/uniffi-bindgen-cs` tag `v0.11.0+v0.31.0`**（精确 commit SHA `e10ce410eb3a10cc19c7928b93ea8d84e038c034`）；版本单源见 [engineering-plan.md](<docs/engineering-plan.md>)，CI 中锁死并校验生成绑定零 diff。
 * 单原生交付库 **`cb_core_ffi.dll`** 同时导出两个独立 UniFFI namespace：**`cb_core`**（`CoreClient` + 顶层 `list_profiles`/`delete_profile`/`core_error_code`）与 **`cb_log_store`**（`LogStoreClient`），两 crate 在 Rust 侧零 Cargo 耦合。Shell 不得手写控制面互操作、字符串事件名或 JSON 命令信封。
-* 生成绑定必须能在 **.NET 10 / WinUI 3 / R2R 与 Native AOT** 下编译并运行；不得依赖运行期反射序列化、动态代码生成或手写原生互操作胶水。
+* 生成绑定编译进 `ClipBridgeShell_CS.Core`，必须在 `.NET 10` 下保持零反射并通过 AOT / Trim Analyzer 0 警告；不得依赖运行期反射序列化、动态代码生成或手写原生互操作胶水。
+* WinUI 3 主程序 `ClipBridgeShell_CS` 以 **Release x64 Self-Contained + R2R** 交付；不得宣称整应用已通过 `PublishAot=true`。
 * 唯一的原始 C 边界是五个 `cb_data_*` 原语（见 5.1.4.3），由 `CoreHost` 的内部薄封装承接；页面、ViewModel、Store 不得直接接触这些符号。
 * 生成绑定的版本、Core 的二进制版本与协议版本记录在 `CoreDiagnostics` 中；不匹配时进入 `Degraded` 并给出升级提示，不得继续运行在不确定的 ABI 上。
 

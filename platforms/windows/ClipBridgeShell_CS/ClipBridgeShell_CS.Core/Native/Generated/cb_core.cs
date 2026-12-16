@@ -17,6 +17,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
 namespace ClipBridge.Native.Core;
 
 
@@ -191,38 +192,38 @@ struct UniffiRustCallStatus {
 }
 
 // Base class for all uniffi exceptions
-internal class UniffiException: System.Exception {
+public class UniffiException: System.Exception {
     public UniffiException(): base() {}
     public UniffiException(string message): base(message) {}
 }
 
-internal class UndeclaredErrorException: UniffiException {
+public class UndeclaredErrorException: UniffiException {
     public UndeclaredErrorException(string message): base(message) {}
 }
 
-internal class PanicException: UniffiException {
+public class PanicException: UniffiException {
     public PanicException(string message): base(message) {}
 }
 
-internal class AllocationException: UniffiException {
+public class AllocationException: UniffiException {
     public AllocationException(string message): base(message) {}
 }
 
-internal class InternalException: UniffiException {
+public class InternalException: UniffiException {
     public InternalException(string message): base(message) {}
 }
 
-internal class InvalidEnumException: InternalException {
+public class InvalidEnumException: InternalException {
     public InvalidEnumException(string message): base(message) {
     }
 }
 
-internal class UniffiContractVersionException: UniffiException {
+public class UniffiContractVersionException: UniffiException {
     public UniffiContractVersionException(string message): base(message) {
     }
 }
 
-internal class UniffiContractChecksumException: UniffiException {
+public class UniffiContractChecksumException: UniffiException {
     public UniffiContractChecksumException(string message): base(message) {
     }
 }
@@ -807,6 +808,8 @@ static class _UniFFILib {
     
     
     
+    
+    
 
     static _UniFFILib() {
         _UniFFILib.uniffiCheckContractApiVersion();
@@ -870,6 +873,17 @@ static class _UniFFILib {
     public static extern
 #endif
      RustBuffer uniffi_cb_core_ffi_fn_method_coreclient_shutdown(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("cb_core_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("cb_core_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ulong uniffi_cb_core_ffi_fn_method_coreclient_trigger_gc(ulong @ptr,RustBuffer @scope
     );
 
     #if NET8_0_OR_GREATER
@@ -1573,6 +1587,17 @@ static class _UniFFILib {
     [DllImport("cb_core_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ushort uniffi_cb_core_ffi_checksum_method_coreclient_trigger_gc(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("cb_core_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("cb_core_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      ushort uniffi_cb_core_ffi_checksum_constructor_coreclient_new(
     );
 
@@ -1679,6 +1704,12 @@ static class _UniFFILib {
             var checksum = _UniFFILib.uniffi_cb_core_ffi_checksum_method_coreclient_shutdown();
             if (checksum != 2353) {
                 throw new UniffiContractChecksumException($"ClipBridge.Native.Core: uniffi bindings expected function `uniffi_cb_core_ffi_checksum_method_coreclient_shutdown` checksum `2353`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_cb_core_ffi_checksum_method_coreclient_trigger_gc();
+            if (checksum != 63083) {
+                throw new UniffiContractChecksumException($"ClipBridge.Native.Core: uniffi bindings expected function `uniffi_cb_core_ffi_checksum_method_coreclient_trigger_gc` checksum `63083`, library returned `{checksum}`");
             }
         }
         {
@@ -1902,7 +1933,7 @@ class FfiConverterByteArray: FfiConverterRustBuffer<byte[]> {
 /// <summary>
 /// 一个运行中的 Core 实例的控制面句柄。
 /// </summary>
-internal interface ICoreClient {
+public interface ICoreClient {
     /// <summary>
     /// 无锁健康快照（零 SQL、零通道、零互斥）。
     /// </summary>
@@ -1915,11 +1946,16 @@ internal interface ICoreClient {
     /// </summary>
     /// <exception cref="CoreException"></exception>
     ShutdownReport Shutdown();
+    /// <summary>
+    /// 按 `scope` 执行维护/GC，并返回逐作用域报告。
+    /// </summary>
+    /// <exception cref="CoreException"></exception>
+    Task<GcReport> TriggerGc(GcScope @scope);
 }
 /// <summary>
 /// 一个运行中的 Core 实例的控制面句柄。
 /// </summary>
-internal class CoreClient : ICoreClient, IDisposable {
+public class CoreClient : ICoreClient, IDisposable {
     protected ulong pointer;
     private int _wasDestroyed = 0;
     private long _callCounter = 1;
@@ -2045,6 +2081,31 @@ internal class CoreClient : ICoreClient, IDisposable {
     }
     
     
+    /// <summary>
+    /// 按 `scope` 执行维护/GC，并返回逐作用域报告。
+    /// </summary>
+    /// <exception cref="CoreException"></exception>
+    public async Task<GcReport> TriggerGc(GcScope @scope) {
+    return await _UniFFIAsync.UniffiRustCallAsync(
+        // Get rust future
+        CallWithPointer(thisPtr => {
+            return _UniFFILib.uniffi_cb_core_ffi_fn_method_coreclient_trigger_gc(thisPtr, FfiConverterTypeGcScope.INSTANCE.Lower(@scope));
+        }),
+        // Poll
+        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_cb_core_ffi_rust_future_poll_rust_buffer(future, continuation, data),
+        // Complete
+        (ulong future, ref UniffiRustCallStatus status) => {
+            return _UniFFILib.ffi_cb_core_ffi_rust_future_complete_rust_buffer(future, ref status);
+        },
+        // Free
+        (ulong future) => _UniFFILib.ffi_cb_core_ffi_rust_future_free_rust_buffer(future),
+        // Lift
+        (result) => FfiConverterTypeGcReport.INSTANCE.Lift(result),
+        // Error
+        FfiConverterTypeCoreError.INSTANCE
+    );
+    }
+    
 
     
 }
@@ -2078,7 +2139,7 @@ class FfiConverterTypeCoreClient: FfiConverter<CoreClient, ulong> {
 /// <summary>
 /// `CoreClient::new` 的构造配置（输入，不是可突变状态）。
 /// </summary>
-internal record CoreConfig (
+public record CoreConfig (
     ulong InstanceId, 
     string DataRoot, 
     string ProfileId, 
@@ -2127,7 +2188,7 @@ class FfiConverterTypeCoreConfig: FfiConverterRustBuffer<CoreConfig> {
 /// <summary>
 /// 事件信封：`seq` 在单实例内单调递增。
 /// </summary>
-internal record CoreEventEnvelope (
+public record CoreEventEnvelope (
     ulong Seq, 
     long TsMs, 
     CoreEvent Event
@@ -2162,9 +2223,103 @@ class FfiConverterTypeCoreEventEnvelope: FfiConverterRustBuffer<CoreEventEnvelop
 
 
 /// <summary>
+/// `trigger_gc` 的汇总报告：`scopes` 按执行顺序逐作用域列出。
+/// </summary>
+public record GcReport (
+    GcScopeReport[] Scopes, 
+    ulong ElapsedMs, 
+    ulong TotalBytesFreed
+) {
+}
+
+class FfiConverterTypeGcReport: FfiConverterRustBuffer<GcReport> {
+    public static FfiConverterTypeGcReport INSTANCE = new FfiConverterTypeGcReport();
+
+    public override GcReport Read(BigEndianStream stream) {
+        return new GcReport(
+            Scopes: FfiConverterSequenceTypeGcScopeReport.INSTANCE.Read(stream),
+            ElapsedMs: FfiConverterUInt64.INSTANCE.Read(stream),
+            TotalBytesFreed: FfiConverterUInt64.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(GcReport value) {
+        return 0
+            + FfiConverterSequenceTypeGcScopeReport.INSTANCE.AllocationSize(value.Scopes)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.ElapsedMs)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.TotalBytesFreed);
+    }
+
+    public override void Write(GcReport value, BigEndianStream stream) {
+            FfiConverterSequenceTypeGcScopeReport.INSTANCE.Write(value.Scopes, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.ElapsedMs, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.TotalBytesFreed, stream);
+    }
+}
+
+
+
+/// <summary>
+/// 单个作用域的 GC 报告。
+/// </summary>
+public record GcScopeReport (
+    GcScope Scope, 
+    ulong ElapsedMs, 
+    ulong BytesFreed, 
+    uint BlobsEvicted, 
+    uint BlobsDeleted, 
+    uint ItemsTombstoned, 
+    uint TombstonesPurged, 
+    uint StagingFilesRemoved
+) {
+}
+
+class FfiConverterTypeGcScopeReport: FfiConverterRustBuffer<GcScopeReport> {
+    public static FfiConverterTypeGcScopeReport INSTANCE = new FfiConverterTypeGcScopeReport();
+
+    public override GcScopeReport Read(BigEndianStream stream) {
+        return new GcScopeReport(
+            Scope: FfiConverterTypeGcScope.INSTANCE.Read(stream),
+            ElapsedMs: FfiConverterUInt64.INSTANCE.Read(stream),
+            BytesFreed: FfiConverterUInt64.INSTANCE.Read(stream),
+            BlobsEvicted: FfiConverterUInt32.INSTANCE.Read(stream),
+            BlobsDeleted: FfiConverterUInt32.INSTANCE.Read(stream),
+            ItemsTombstoned: FfiConverterUInt32.INSTANCE.Read(stream),
+            TombstonesPurged: FfiConverterUInt32.INSTANCE.Read(stream),
+            StagingFilesRemoved: FfiConverterUInt32.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(GcScopeReport value) {
+        return 0
+            + FfiConverterTypeGcScope.INSTANCE.AllocationSize(value.Scope)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.ElapsedMs)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.BytesFreed)
+            + FfiConverterUInt32.INSTANCE.AllocationSize(value.BlobsEvicted)
+            + FfiConverterUInt32.INSTANCE.AllocationSize(value.BlobsDeleted)
+            + FfiConverterUInt32.INSTANCE.AllocationSize(value.ItemsTombstoned)
+            + FfiConverterUInt32.INSTANCE.AllocationSize(value.TombstonesPurged)
+            + FfiConverterUInt32.INSTANCE.AllocationSize(value.StagingFilesRemoved);
+    }
+
+    public override void Write(GcScopeReport value, BigEndianStream stream) {
+            FfiConverterTypeGcScope.INSTANCE.Write(value.Scope, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.ElapsedMs, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.BytesFreed, stream);
+            FfiConverterUInt32.INSTANCE.Write(value.BlobsEvicted, stream);
+            FfiConverterUInt32.INSTANCE.Write(value.BlobsDeleted, stream);
+            FfiConverterUInt32.INSTANCE.Write(value.ItemsTombstoned, stream);
+            FfiConverterUInt32.INSTANCE.Write(value.TombstonesPurged, stream);
+            FfiConverterUInt32.INSTANCE.Write(value.StagingFilesRemoved, stream);
+    }
+}
+
+
+
+/// <summary>
 /// 无锁健康快照（零 SQL、零通道、零互斥）。
 /// </summary>
-internal record HealthSnapshot (
+public record HealthSnapshot (
     string CoreVersion, 
     CorePhase Phase, 
     string ProfileId, 
@@ -2229,7 +2384,7 @@ class FfiConverterTypeHealthSnapshot: FfiConverterRustBuffer<HealthSnapshot> {
 /// <summary>
 /// 结构化日志记录（与 `cb_core::api::LogRecord` 同字段）。
 /// </summary>
-internal record LogRecord (
+public record LogRecord (
     long TsMs, 
     LogLevel Level, 
     LogSource Source, 
@@ -2286,7 +2441,7 @@ class FfiConverterTypeLogRecord: FfiConverterRustBuffer<LogRecord> {
 /// <summary>
 /// `list_profiles` 返回的 Profile 元数据摘要。
 /// </summary>
-internal record ProfileSummary (
+public record ProfileSummary (
     string ProfileId, 
     string AccountUid, 
     string DeviceName, 
@@ -2335,7 +2490,7 @@ class FfiConverterTypeProfileSummary: FfiConverterRustBuffer<ProfileSummary> {
 /// <summary>
 /// `shutdown` 返回的关闭报告。
 /// </summary>
-internal record ShutdownReport (
+public record ShutdownReport (
     ulong ElapsedMs, 
     CorePhase Phase, 
     uint ReleasedLeases, 
@@ -2378,7 +2533,7 @@ class FfiConverterTypeShutdownReport: FfiConverterRustBuffer<ShutdownReport> {
 /// <summary>
 /// 构造配置中的认证方式。
 /// </summary>
-internal record CoreAuthMode {
+public record CoreAuthMode {
     
     public record CreateProfile (
         string AccountPassword,
@@ -2472,7 +2627,7 @@ class FfiConverterTypeCoreAuthMode : FfiConverterRustBuffer<CoreAuthMode>{
 /// <summary>
 /// `cb_core::api::CoreError` 的跨语言投影（21 个变体，字段一一对应）。
 /// </summary>
-internal class CoreException: UniffiException {
+public class CoreException: UniffiException {
     CoreException() : base() {}
     CoreException(String @Message) : base(@Message) {}
 
@@ -3020,7 +3175,7 @@ class FfiConverterTypeCoreError : FfiConverterRustBuffer<CoreException>, CallSta
 /// <summary>
 /// 稳定跨语言错误码：与 [`CoreError`] 变体 1:1 映射。
 /// </summary>
-internal enum CoreErrorCode: int {
+public enum CoreErrorCode: int {
     InvalidArgument,
     ProfileNotFound,
     ProfileAlreadyExists,
@@ -3116,7 +3271,7 @@ class FfiConverterTypeCoreErrorCode: FfiConverterRustBuffer<CoreErrorCode> {
 /// <summary>
 /// 强类型事件载荷。
 /// </summary>
-internal record CoreEvent {
+public record CoreEvent {
     
     public record PhaseChanged (
         CorePhase Phase,
@@ -3191,7 +3346,7 @@ class FfiConverterTypeCoreEvent : FfiConverterRustBuffer<CoreEvent>{
 /// <summary>
 /// 生命周期阶段。
 /// </summary>
-internal enum CorePhase: int {
+public enum CorePhase: int {
     Starting,
     Running,
     Degraded,
@@ -3237,9 +3392,57 @@ class FfiConverterTypeCorePhase: FfiConverterRustBuffer<CorePhase> {
 
 
 /// <summary>
+/// 维护/GC 的作用域。
+/// </summary>
+public enum GcScope: int {
+    Cache,
+    History,
+    Tombstones,
+    Staging,
+    All
+}
+
+class FfiConverterTypeGcScope: FfiConverterRustBuffer<GcScope> {
+    public static FfiConverterTypeGcScope INSTANCE = new FfiConverterTypeGcScope();
+
+    public override GcScope Read(BigEndianStream stream) {
+        var value = stream.ReadInt();
+        switch (value) {
+            case 1: return GcScope.Cache;
+            case 2: return GcScope.History;
+            case 3: return GcScope.Tombstones;
+            case 4: return GcScope.Staging;
+            case 5: return GcScope.All;
+            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeGcScope.Read()", value));
+        }
+    }
+
+    public override int AllocationSize(GcScope value) {
+        return 4;
+    }
+
+    public override void Write(GcScope value, BigEndianStream stream) {
+        switch (value) {
+            case GcScope.Cache: stream.WriteInt(1); break;
+            case GcScope.History: stream.WriteInt(2); break;
+            case GcScope.Tombstones: stream.WriteInt(3); break;
+            case GcScope.Staging: stream.WriteInt(4); break;
+            case GcScope.All: stream.WriteInt(5); break;
+            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeGcScope.Write()", value));
+        }
+    }
+}
+
+
+
+
+
+
+
+/// <summary>
 /// 统一 5 级日志级别。
 /// </summary>
-internal enum LogLevel: int {
+public enum LogLevel: int {
     Trace,
     Debug,
     Info,
@@ -3287,7 +3490,7 @@ class FfiConverterTypeLogLevel: FfiConverterRustBuffer<LogLevel> {
 /// <summary>
 /// 日志记录来源。
 /// </summary>
-internal enum LogSource: int {
+public enum LogSource: int {
     Core,
     HostILogger,
     OsLog,
@@ -3333,7 +3536,7 @@ class FfiConverterTypeLogSource: FfiConverterRustBuffer<LogSource> {
 /// <summary>
 /// 宿主事件回调。
 /// </summary>
-internal interface CoreEventSink {
+public interface CoreEventSink {
     void OnEvent(CoreEventEnvelope @envelope);
 }
 
@@ -3479,7 +3682,7 @@ class FfiConverterTypeCoreEventSink: FfiConverter<CoreEventSink, ulong> {
 /// 这是唯一允许 32-byte DeviceKey seed 以 `Vec<u8>` 跨 UniFFI 的地方（Core 文档 §4.5.8）；
 /// 其它控制面 DTO 严禁出现 `Vec<u8>`。
 /// </summary>
-internal interface KeyStoreProvider {
+public interface KeyStoreProvider {
     /// <summary>
     /// 返回 32-byte Ed25519 seed；无条目返回 `None`。
     /// </summary>
@@ -3666,7 +3869,7 @@ class FfiConverterTypeKeyStoreProvider: FfiConverter<KeyStoreProvider, ulong> {
 /// <summary>
 /// 宿主结构化日志回调（每批 ≤64 条）。
 /// </summary>
-internal interface LogSinkCallback {
+public interface LogSinkCallback {
     void OnLogBatch(LogRecord[] @records);
 }
 
@@ -3857,6 +4060,52 @@ class FfiConverterOptionalByteArray: FfiConverterRustBuffer<byte[]?> {
 
 
 
+class FfiConverterSequenceTypeGcScopeReport: FfiConverterRustBuffer<GcScopeReport[]> {
+    public static FfiConverterSequenceTypeGcScopeReport INSTANCE = new FfiConverterSequenceTypeGcScopeReport();
+
+    public override GcScopeReport[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new GcScopeReport[length];
+        var readFn = FfiConverterTypeGcScopeReport.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(GcScopeReport[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterTypeGcScopeReport.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(GcScopeReport[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterTypeGcScopeReport.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+
+
+
 class FfiConverterSequenceTypeLogRecord: FfiConverterRustBuffer<LogRecord[]> {
     public static FfiConverterSequenceTypeLogRecord INSTANCE = new FfiConverterSequenceTypeLogRecord();
 
@@ -3945,8 +4194,137 @@ class FfiConverterSequenceTypeProfileSummary: FfiConverterRustBuffer<ProfileSumm
         value.ForEach(item => writerFn(item, stream));
     }
 }
+
+
+
+
+
+[UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+delegate void UniFfiFutureCallback(ulong continuationHandle, byte pollResult);
+
+internal sealed class UniffiForeignFutureHandle : System.IDisposable {
+    internal CancellationTokenSource Cts { get; } = new CancellationTokenSource();
+#if NET9_0_OR_GREATER
+    private readonly Lock _lock = new Lock();
+#else
+    private readonly object _lock = new object();
+#endif
+
+    internal void MarkDropped() {
+        lock (_lock) {
+            if (!_callbackInvoked) { Cts.Cancel(); }
+        }
+    }
+
+    private bool _callbackInvoked = false;
+
+    internal void InvokeCallbackOnce(Action invoke) {
+        bool shouldInvoke;
+        lock (_lock) {
+            shouldInvoke = !_callbackInvoked;
+            if (shouldInvoke) _callbackInvoked = true;
+        }
+        if (shouldInvoke) invoke();
+    }
+
+    // Dispose() is called exactly once — from the worker's finally (Task.Run path) or from the
+    // synchronous early-return path — always after InvokeCallbackOnce has set _callbackInvoked = true.
+    public void Dispose() { Cts.Dispose(); }
+}
+
+internal static class _UniFFIAsync {
+    internal const byte UNIFFI_RUST_FUTURE_POLL_READY = 0;
+    // internal const byte UNIFFI_RUST_FUTURE_POLL_MAYBE_READY = 1;
+
+    internal static ConcurrentHandleMap<TaskCompletionSource<byte>> _async_handle_map = new ConcurrentHandleMap<TaskCompletionSource<byte>>();
+    public static ConcurrentHandleMap<UniffiForeignFutureHandle> _foreign_futures_map = new ConcurrentHandleMap<UniffiForeignFutureHandle>();
+
+    // FFI type for Rust future continuations
+    internal class UniffiRustFutureContinuationCallback
+    {
+        public static UniFfiFutureCallback callback = Callback;
+
+        public static void Callback(ulong continuationHandle, byte pollResult)
+        {
+            if (_async_handle_map.Remove(continuationHandle, out TaskCompletionSource<byte>? task))
+            {
+                task.SetResult(pollResult);
+            }
+            // else: continuation already completed (e.g. waker called more than once), ignore
+        }
+    }
+
+    public class UniffiForeignFutureDroppedCallbackImpl
+    {
+        public static _UniFFILib.UniffiForeignFutureDroppedCallback callback = Callback;
+
+        public static void Callback(ulong handle)
+        {
+            if (_foreign_futures_map.Remove(handle, out UniffiForeignFutureHandle? futureHandle) && futureHandle is not null) {
+                futureHandle.MarkDropped();
+            }
+        }
+    }
+
+    public delegate F CompleteFuncDelegate<F>(ulong handle, ref UniffiRustCallStatus status);
+
+    public delegate void CompleteActionDelegate(ulong handle, ref UniffiRustCallStatus status);
+
+    private static async Task PollFuture(ulong rustFuture, Action<ulong, IntPtr, ulong> pollFunc)
+    {
+        byte pollResult;
+        do
+        {
+            var tcs = new TaskCompletionSource<byte>(TaskCreationOptions.RunContinuationsAsynchronously);
+            IntPtr callback = Marshal.GetFunctionPointerForDelegate(UniffiRustFutureContinuationCallback.callback);
+            ulong mapEntry = _async_handle_map.Insert(tcs);
+            pollFunc(rustFuture, callback, mapEntry);
+            pollResult = await tcs.Task;
+        }
+        while(pollResult != UNIFFI_RUST_FUTURE_POLL_READY);
+    }
+
+    public static async Task<T> UniffiRustCallAsync<T, F, E>(
+        ulong rustFuture,
+        Action<ulong, IntPtr, ulong> pollFunc,
+        CompleteFuncDelegate<F> completeFunc,
+        Action<ulong> freeFunc,
+        Func<F, T> liftFunc,
+        CallStatusErrorHandler<E> errorHandler
+    ) where E : System.Exception
+    {
+        try {
+            await PollFuture(rustFuture, pollFunc);
+            var result = _UniffiHelpers.RustCallWithError(errorHandler, (ref UniffiRustCallStatus status) => completeFunc(rustFuture, ref status));
+            return liftFunc(result);
+        }
+        finally
+        {
+            freeFunc(rustFuture);
+        }
+    }
+
+    public static async Task UniffiRustCallAsync<E>(
+        ulong rustFuture,
+        Action<ulong, IntPtr, ulong> pollFunc,
+        CompleteActionDelegate completeFunc,
+        Action<ulong> freeFunc,
+        CallStatusErrorHandler<E> errorHandler
+    ) where E : System.Exception
+    {
+         try {
+            await PollFuture(rustFuture, pollFunc);
+            _UniffiHelpers.RustCallWithError(errorHandler, (ref UniffiRustCallStatus status) => completeFunc(rustFuture, ref status));
+
+        }
+        finally
+        {
+            freeFunc(rustFuture);
+        }
+    }
+}
 #pragma warning restore 8625
-internal static class CbCoreMethods {
+public static class CbCoreMethods {
     /// <summary>
     /// 删除一个未被 `.profile.lock` 占用且非当前运行的 Profile。
     ///

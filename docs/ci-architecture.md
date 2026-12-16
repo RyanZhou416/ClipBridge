@@ -5,6 +5,7 @@
 - 适用范围：Rust 核心、共享 C ABI、Windows、Android、macOS 的日常构建与测试；Windows 机器级 MSI、用户级 EXE、便携 ZIP 只在人工触发的 Windows 发布中构建和验收（见 [Windows 发布规范](<windows-release.md>)）。
 - 现状核对基线：`2d7129a`（引入 `schemaVersion=2` 前的设计基线；此提交上的旧契约运行不代表新契约已验收）。
 - 架构注记（2026-12-15）：本文记录现行 CI 契约（共享 C ABI 34 函数）；按 [architecture.md](<architecture.md>) §9 推进架构重置后，CI 将新增 `uniffi` / `uniffi-bindgen-cs` 版本锁定、生成绑定差异检查以及三端生成绑定编译与冒烟门禁。
+- 阶段路由注记（当前）：聚焦 Core + Windows 阶段，`crates/*` 等共享 Rust/ABI 变更只路由到 `rust` + `windows`；`android` / `macos` 仅在改动各自平台目录或专用输入时触发，7-job / 5-task 架构保留。待 Windows 成型并重启这两端后再恢复共享传播。
 - 架构决策：脚本驱动的扁平多任务 CI；日常只做受影响平台的构建与测试及轻量配置检查；安装器打包从日常 CI 移出，仅由手动发布入口按选择构建。
 - 渠道边界：MSIX、StoreUpload、winget 不进入 GitHub CI 或发布工作流；保留本地脚本和人工渠道流程。这是项目范围决策，不是对 GitHub Actions 技术能力的判断。
 - 发布设计：[Windows 手动触发自动发布规范](<windows-release.md>)。工作流与脚本正在据此重构；本地契约测试不代替托管 runner、签名或真实发布验收。
@@ -69,7 +70,7 @@ Android 的 debug APK 与 macOS 的 Xcode `.app` 是各平台集成测试的输�
 | 调度与权限 | 基线的 [CI 工作流](<../.github/workflows/ci.yml>) 已支持 PR、main push、只读 token 和取消过时运行 | 基线缺少最终汇总检查和明确超时；变更分类没有完整覆盖依赖链 |
 | Rust | Linux 上执行格式、clippy、测试、cargo-deny 和导出名称检查 | Windows job 只有 `cargo check`；原生链接和真实消费者验证不足 |
 | Windows | C# 构建、MSTest 和安装器构建入口已经存在 | [项目中的 Rust 构建](<../platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS/ClipBridgeShell_CS.csproj>) 失败或 DLL 缺失可只产生警告；restore/build 参数需要一致 |
-| Windows 正向冒烟 | [CoreHostSmokeTests](<../platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS.Tests.MSTest/CoreHostSmokeTests.cs>) 执行初始化与关闭 | 断言接受 `Degraded`；临时路径只用于设置，核心仍通过 [CoreHostService](<../platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS/Services/CoreHostService.cs>) 取得默认数据根 |
+| Windows 正向冒烟 | 基线的 `CoreHostSmokeTests` 执行初始化与关闭（现由 `CoreBindingProbeTests.cs` 覆盖） | 断言接受 `Degraded`；临时路径只用于设置，核心仍通过 `CoreHostService` 取得默认数据根（现由 `CoreLifecycleHost.cs` 承担） |
 | Android | 两种 ABI 的 Rust SO、APK 构建和包内容检查 | 触发规则漏掉部分公共构建输入；没有实际设备运行保证 |
 | macOS | SwiftPM 编译检查、真实 Xcode 工程和原生构建脚本均存在 | CI 仅构建 SwiftPM 桩；[Xcode 嵌入阶段](<../platforms/macos/ClipBridgeShell_macOS/ClipBridge/ClipBridge.xcodeproj/project.pbxproj#L235-L252>) 在缺少 dylib 时可返回成功 |
 | Windows 打包 | 各渠道本地脚本已实现；旧版日常 CI 曾包含 `windows-packages` job，并调用 winget 清单生成/校验 | 已按新决定移除日常打包 job：普通 push/PR 不构建 MSI/EXE/ZIP，打包/发布输入只触发 `ci-config` 轻量检查；winget 不在 GitHub 范围；真实包只在手动发布中构建 |
@@ -162,7 +163,7 @@ PR 验证合并结果；main 验证实际 push 的提交。若未来启用 merge
 - 发布工作流、发布脚本与安装器工程输入只路由到 `ci-config` 轻量检查，不得因位于 Windows 平台目录或 `.github/` 下而重新触发 `windows` 或全量平台构建。
 - PR 使用与目标分支的合并基点计算变更；main push 覆盖整个 push 范围，不只最后一个提交。
 - 支持新增、删除、重命名。重命名按旧路径和新路径共同计算影响。
-- 平台入口/工具链变化只路由到该平台（如 Windows 的 .NET SDK pin 只触发 `windows`）；所有 Rust 消费平台共享的 `rust-toolchain.toml` 路由到 rust/windows/android/macos，不把整个 workflow 标为 full。
+- 平台入口/工具链变化只路由到该平台（如 Windows 的 .NET SDK pin 只触发 `windows`）；`rust-toolchain.toml` 等共享 Rust 输入当前只路由到 `rust` + `windows`，`android` / `macos` 仅在各自平台目录或专用输入变化时触发，不把整个 workflow 标为 full；待 Windows 成型并重启这两端后恢复共享传播。
 - 共享分类/聚合实现或 `ci.yml` 变化触发全量验证，避免修改检查本身却没有运行它。
 - diff 无法取得、基点无效或存在未分类路径时，保守执行全部检查，并在摘要说明原因。
 - 仅明确列入文档清单且不被构建消费的路径才可免重型检查；应用图标、资源、许可证、安装器素材不能因位于 assets 或文档目录就被排除。
@@ -172,12 +173,14 @@ PR 验证合并结果；main 验证实际 push 的提交。若未来启用 merge
 
 下表中的路径表达式是实施时的分类契约，不是现有过滤器的描述。
 
+当前阶段聚焦 Core + Windows：`crates/*`、根 Cargo 清单/锁文件等共享 Rust/ABI 输入只路由到 `rust` + `windows`；`android` / `macos` 仅在改动各自平台目录或专用输入时触发。7-job / 5-task 架构保持不变，待 Windows 成型并重启这两端后再恢复共享传播。
+
 | 变更输入 | 构建/测试范围 | 轻量检查 / 说明 |
 |---|---|---|
-| `cb_core/**`、`crates/**`、根 `Cargo.toml`/`Cargo.lock`、`.cargo/**`、`rust-toolchain.toml` | rust + windows + android + macos | `ci-config` 恒跑；不构建安装器；全部 Rust 消费平台 |
+| `cb_core/**`、`crates/**`、根 `Cargo.toml`/`Cargo.lock`、`.cargo/**`、`rust-toolchain.toml` | rust + windows | `ci-config` 恒跑；不构建安装器；当前活跃 Rust 消费方为 `rust` 与 `windows`，Android/macOS 重启后恢复共享传播 |
 | 平台内 Cargo 清单/锁文件（如 `platforms/<p>/**/Cargo.toml`、`Cargo.lock`） | rust + 该平台 | 只扩大该平台的 Rust 构建输入 |
 | `platforms/<p>/include/**` 导出头文件 | rust + 该平台 | 共享 ABI 声明一致性与导出面仍由 rust 检查 |
-| `crates/cb_core_ffi/**` 共享 C ABI | rust + windows + android + macos | 被各平台嵌入 |
+| `crates/cb_core_ffi/**` 共享 C ABI | rust + windows | 被当前 Windows 交付库嵌入；Android/macOS 重启后恢复共享传播 |
 | 单平台 `platforms/<p>/core-ffi/**` | rust + 该平台 | 不扩大到其它平台 |
 | Windows 普通 C#/XAML、props/targets、版本、资源、publish profile | windows | 不构建安装器 |
 | 仅 Windows 测试代码或测试专用依赖/配置 | windows | 不触发安装器 |
@@ -461,7 +464,7 @@ PR 验证合并结果；main 验证实际 push 的提交。若未来启用 merge
 - [ ] 公共核心、平台 FFI、平台内头文件/清单、共享锁文件、构建配置和门禁脚本的变化触发正确任务。
 - [ ] `plan` 是 `schemaVersion=2`、固定 5 个任务且无 `packages` 字段；schemaVersion 1、带 `packages`、非法字段、未知枚举、缺失 output 和依赖不闭合均失败。
 - [ ] 普通 push/PR 不构建 MSI/EXE/ZIP；仅修改发布工作流/发布脚本/安装器工程/打包夹具时，`required` 仅 `ci-config=true`，不启动 `windows` 或其它平台构建。
-- [ ] 平台 CI 入口/工具链只路由对应平台；平台内 Cargo 清单与平台头文件只扩大到该平台；共享 `Cargo.lock` 路由全部四个 Rust 消费平台；共享分类/汇总或 `ci.yml` 才 `scope=full`。
+- [ ] 平台 CI 入口/工具链只路由对应平台；平台内 Cargo 清单与平台头文件只扩大到该平台；共享 Rust/ABI 输入当前只路由 `rust` + `windows`，`android` / `macos` 仅在各自目录或专用输入变化时触发（重启后恢复共享传播）；共享分类/汇总或 `ci.yml` 才 `scope=full`。
 - [ ] specific-first 规则顺序有表驱动用例：宽泛 `platforms/**` 或 `scripts/ci/**` 不得把发布/打包/夹具的轻量路由重新扩大为平台构建。
 - [ ] 删除、重命名、未知路径和 diff 失败均有分类用例；未知情况不会静默跳过。
 - [ ] 纯文档或仅打包/发布输入修改只运行限定的轻量检查与最终结果；仅 Windows 测试变化不触发安装器构建，混合修改正确取并集。
@@ -621,7 +624,7 @@ Android 通知栏手动发送尚未实现/真机验收，应用运行、真实�
 - 首次处置时将 release-please 从 push 改为仅在 main 手动触发（提交 `fa1a752`），其 [CI 44144903981](https://github.com/RyanZhou416/ClipBridge/actions/runs/44144903981) 已全量通过，且该 push 未启动版本辅助。此为过渡状态；最新决定是连手动入口一并移除，见 §10.6。
 - 自动版本分支 `release-please--branches--main` 只准备三个组件 0.1.0 → 0.2.0 与变更日志，不是待合入的功能代码。维护者明确选择保持 0.1.0、关闭 PR #1，不合入版本建议；当时暂留分支，后续按明确授权删除，见 §10.6。
 - 旧开发分支 `ClipBridgeShell_CS` 的 tip 为 `77b99a0`，共同基点 `6e8aaeb`；本次核对时 main 领先 229 个提交，旧分支仅 1 个独有提交。其标题虽为目录树更新，实际改动 13 个路径，包含早期语言切换原型。
-- 该分支引用未提交的 ILocalizationService/LocalizationService，SettingsViewModel 的主题命令也未完成初始化。main 的语言热切换已由 [`5955b89`](https://github.com/RyanZhou416/ClipBridge/commit/5955b898c835a8439dce355453a6ba01a126a290) 等后续提交实现；现有 [SettingsViewModel](<../platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS/ViewModels/SettingsViewModel.cs#L379-L416>) 使用 WinUI3Localizer 并保存语言选择，不需要旧分支的刷新页面接口。
+- 该分支引用未提交的 ILocalizationService/LocalizationService，SettingsViewModel 的主题命令也未完成初始化。main 的语言热切换已由 [`5955b89`](https://github.com/RyanZhou416/ClipBridge/commit/5955b898c835a8439dce355453a6ba01a126a290) 等后续提交实现；现有 `SettingsViewModel` 使用 WinUI3Localizer 并保存语言选择，不需要旧分支的刷新页面接口。
 - merge-tree 只读评估显示 11 处冲突；旧接口自动合并还会引入当前实现未实现的成员。目录树文件已被 main 删除，其他非功能格式/注释改动不值得恢复。因此未执行无意义的冲突合并，也不以 ours-only 合并伪称吸收了功能；首次暂留分支，随后按维护者明确指令删除，见 §10.6。
 - 分支处置不修改版本、Cargo.lock、发布标签或 Release；正式发布仍只由独立手动入口授权。
 
@@ -644,7 +647,7 @@ Android 通知栏手动发送尚未实现/真机验收，应用运行、真实�
 1. 日常 CI 固定 **7 个 workflow job**：`changes`、`ci-config`、`rust`、`windows`、`android`、`macos`、`ci-result`。删除 `windows-packages` job；日常 CI 不构建、不签名、不上传任何 Windows 安装器。
 2. `plan` 升级为 **`schemaVersion=2`**，顶层字段仅为 `schemaVersion`、`scope`、`commit`、`required`、`reasons`。`required` 固定 5 键：`ci-config`（恒为 true）、`rust`、`windows`、`android`、`macos`。不存在 `packages` 字段；schemaVersion 1、带 `packages` 或额外任务名的输入直接失败，不做兼容降级。
 3. 完整日常/手动全量验证 = 上述 5 个固定任务的平台构建与测试，**不包含** machine MSI、Burn user EXE、portable ZIP。手动发布入口保持独立：仅 `workflow_dispatch`，按格式布尔输入选择，复用经 Windows 测试的精确 DLL/hash 构建并按政策签名真实包，候选校验及必要审批后才公开（见 [发布规范](<windows-release.md>)）。
-4. 影响范围收紧：平台专用 CI 入口/工具链只路由对应平台；平台内 Cargo 清单/锁文件与 `include` 头文件只路由 rust+该平台；根/共享 `Cargo.lock`、共享 core/ABI 与共享 Rust 工具链才路由全部平台；发布工作流、发布脚本、安装器工程与打包夹具只走 `ci-config` 的 AST/`bash -n`、XML 表、纯夹具与 YAML 结构/actionlint 检查；共享分类/聚合实现、`ci.yml`、未知路径或 diff 不可用才走 `scope=full`。规则 specific-first，宽泛的 `platforms/**` 或 `scripts/ci/**` 不得重新扩大轻量路由。
+4. 影响范围收紧：平台专用 CI 入口/工具链只路由对应平台；平台内 Cargo 清单/锁文件与 `include` 头文件只路由 rust+该平台；根/共享 `Cargo.lock`、共享 core/ABI 与共享 Rust 工具链当前路由 `rust` + `windows`（`android` / `macos` 仅在各自平台目录或专用输入变化时触发，重启后恢复共享传播）；发布工作流、发布脚本、安装器工程与打包夹具只走 `ci-config` 的 AST/`bash -n`、XML 表、纯夹具与 YAML 结构/actionlint 检查；共享分类/聚合实现、`ci.yml`、未知路径或 diff 不可用才走 `scope=full`。规则 specific-first，宽泛的 `platforms/**` 或 `scripts/ci/**` 不得重新扩大轻量路由。
 5. 日常平台检查未被删除：Windows 仍构建 DLL/应用并运行 MSTest；Android 仍构建 debug APK 验证 JNI/双 ABI；macOS 仍构建真实 Xcode `.app`。它们是集成测试输出，不是 Windows 发布安装器；不得把“没有安装器”说成“没有构建”，也不得据此删除上述检查。
 6. 本地打包脚本继续保留，但仅在维护者明确要求时手工调用；普通 push、PR、文档或打包脚本修改都不自动产生安装器。
 7. 验收状态：本决定对应的工作流、分类和契约测试实现完成后，仍须以同一 SHA 取得新的 hosted 验收记录。截至本文更新，该运行尚未发生；不得把 `96aa612` 的旧 8-job 证据、`2d7129a` 基线或本地夹具通过写成新契约成功，也不得预填未来 run ID 或结论。`96aa612`（[run 44121503303](https://github.com/RyanZhou416/ClipBridge/actions/runs/44121503303)，8/8）及此前 MSI/EXE/ZIP 构建只作为历史证据。
