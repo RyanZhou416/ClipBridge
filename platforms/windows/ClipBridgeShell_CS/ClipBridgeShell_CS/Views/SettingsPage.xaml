@@ -34,11 +34,30 @@
             <TextBlock Text="{x:Bind ViewModel.CoreStateLine, Mode=OneWay}" />
             <TextBlock Text="{x:Bind ViewModel.CoreVersionLine, Mode=OneWay}" />
             <TextBlock Text="{x:Bind ViewModel.CoreProfileLine, Mode=OneWay}" />
+            <TextBlock Text="{x:Bind ViewModel.CoreEndpointLine, Mode=OneWay}" />
             <TextBlock Text="{x:Bind ViewModel.CoreInstanceLine, Mode=OneWay}" />
             <TextBlock Text="{x:Bind ViewModel.CoreDataRootLine, Mode=OneWay}" />
             <TextBlock Text="{x:Bind ViewModel.CoreLogDirLine, Mode=OneWay}" />
             <TextBlock Text="{x:Bind ViewModel.CoreLastErrorLine, Mode=OneWay}" />
             <TextBlock Text="{x:Bind ViewModel.LogStoreLine, Mode=OneWay}" />
+
+            <TextBlock
+                Margin="0,12,0,0"
+                FontWeight="SemiBold"
+                Text="Core policy (live)" />
+            <TextBlock Text="{x:Bind ViewModel.PolicyCaptureLine, Mode=OneWay}" />
+            <TextBlock Text="{x:Bind ViewModel.PolicySyncLine, Mode=OneWay}" />
+            <TextBlock Text="{x:Bind ViewModel.PolicyCacheLine, Mode=OneWay}" />
+            <TextBlock Text="{x:Bind ViewModel.PolicyDownloadDirLine, Mode=OneWay}" />
+
+            <TextBlock
+                Margin="0,12,0,0"
+                FontWeight="SemiBold"
+                Text="Account and security" />
+            <Button
+                Margin="0,8,0,0"
+                Click="OnLockClicked"
+                Content="Lock and clear saved unlock credential" />
         </StackPanel>
     </ScrollViewer>
 </Page>

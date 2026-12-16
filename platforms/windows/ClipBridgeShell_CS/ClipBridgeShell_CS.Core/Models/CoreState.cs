@@ -31,7 +31,8 @@ public sealed record CoreDiagnostics(
     string LogDir,
     NativeCore.CoreErrorCode? LastErrorCode,
     string? LastErrorMessage,
-    bool LogStoreAvailable);
+    bool LogStoreAvailable,
+    string? EndpointId);
 
 /// <summary>
 /// Host-owned request to open a Profile. The Core DTOs are consumed directly from

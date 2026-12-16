@@ -17,7 +17,15 @@ const PROFILE_READY_FORMAT: u32 = 1;
 const PROFILES_DIR: &str = "profiles";
 const PROFILE_INDEX_FILE: &str = "profiles.json";
 const PROFILE_READY_FILE: &str = ".profile-ready";
-const PROFILE_SUBDIRS: [&str; 4] = ["blobs", "previews", "exports", "staging"];
+const PROFILE_SUBDIRS: [&str; 7] = [
+	"blobs",
+	"outboard",
+	"previews",
+	"exports",
+	"staging",
+	"staging/blobs",
+	"staging/tasks",
+];
 
 #[derive(Debug, Serialize, Deserialize)]
 struct ProfileIndex {
@@ -76,30 +84,36 @@ pub fn list_profiles(data_root: &Path) -> Result<Vec<ProfileSummary>, CoreError>
 		.collect())
 }
 
-/// Validate the Profile for `config.auth`, create or repair its directory
-/// layout, and update `<data_root>/profiles.json`.
-pub fn ensure_profile_on_open(data_root: &Path, config: &CoreConfig) -> Result<PathBuf, CoreError> {
+/// Result of the first half of opening a Profile: the directory layout exists
+/// and the Profile is ready to be initialized, but `.profile-ready` and
+/// `profiles.json` have not been written yet.
+#[derive(Debug, Clone)]
+pub struct PreparedProfile {
+	pub data_root: PathBuf,
+	pub profile_dir: PathBuf,
+	pub created_ms: i64,
+	pub is_new: bool,
+}
+
+/// Validate the Profile for `config.auth` and prepare its directory layout.
+///
+/// `CreateProfile` clears an interrupted directory (one without
+/// `.profile-ready`) and rebuilds the layout without writing the ready marker
+/// or the index. `Unlock` / `RecoverWithKey` require an existing
+/// `.profile-ready`.
+pub fn prepare_profile_open(
+	data_root: &Path,
+	config: &CoreConfig,
+) -> Result<PreparedProfile, CoreError> {
 	let data_root = validate_data_root(data_root)?;
 	validate_profile_id(&config.profile_id)?;
 	let profile_dir = profile_dir_path(&data_root, &config.profile_id);
-	let ready_path = profile_dir.join(PROFILE_READY_FILE);
 
 	match &config.auth {
-		CoreAuthMode::CreateProfile {
-			account_password,
-			recovery_key,
-		} => {
-			if ready_path.exists() {
+		CoreAuthMode::CreateProfile { .. } => {
+			if profile_dir.join(PROFILE_READY_FILE).exists() {
 				return Err(CoreError::ProfileAlreadyExists {
 					profile_id: config.profile_id.clone(),
-				});
-			}
-			if recovery_key.trim().is_empty() {
-				return Err(CoreError::RecoveryKeyRequired);
-			}
-			if account_password.chars().count() < 12 {
-				return Err(CoreError::InvalidArgument {
-					reason: "account_password must contain at least 12 characters".to_owned(),
 				});
 			}
 			// A directory without `.profile-ready` is an interrupted creation.
@@ -115,36 +129,47 @@ pub fn ensure_profile_on_open(data_root: &Path, config: &CoreConfig) -> Result<P
 				})?;
 			}
 			create_profile_layout(&profile_dir)?;
-			let created_ms = now_ms();
-			write_ready(&profile_dir, &config.profile_id, created_ms)?;
-			activate_profile(&data_root, config, created_ms, created_ms)?;
-			Ok(profile_dir)
+			Ok(PreparedProfile {
+				data_root,
+				profile_dir,
+				created_ms: now_ms(),
+				is_new: true,
+			})
 		}
-		CoreAuthMode::Unlock { account_password } => {
+		CoreAuthMode::Unlock { .. } | CoreAuthMode::RecoverWithKey { .. } => {
 			let ready = require_ready(&profile_dir, &config.profile_id)?;
-			if account_password.is_empty() {
-				return Err(CoreError::InvalidCredentials);
-			}
-			activate_profile(&data_root, config, ready.created_ms, now_ms())?;
-			Ok(profile_dir)
-		}
-		CoreAuthMode::RecoverWithKey {
-			recovery_key,
-			new_account_password,
-		} => {
-			let ready = require_ready(&profile_dir, &config.profile_id)?;
-			if recovery_key.trim().is_empty() {
-				return Err(CoreError::RecoveryKeyRequired);
-			}
-			if new_account_password.is_empty() {
-				return Err(CoreError::InvalidArgument {
-					reason: "new_account_password must not be empty".to_owned(),
-				});
-			}
-			activate_profile(&data_root, config, ready.created_ms, now_ms())?;
-			Ok(profile_dir)
+			Ok(PreparedProfile {
+				data_root,
+				profile_dir,
+				created_ms: ready.created_ms,
+				is_new: false,
+			})
 		}
 	}
+}
+
+/// Finish opening a Profile: write `.profile-ready` for a new Profile and
+/// atomically update `<data_root>/profiles.json`.
+pub fn finalize_profile_open(
+	prepared: &PreparedProfile,
+	config: &CoreConfig,
+	canonical_account_uid: &str,
+	now_ms: i64,
+) -> Result<(), CoreError> {
+	if prepared.is_new {
+		write_ready(
+			&prepared.profile_dir,
+			&config.profile_id,
+			prepared.created_ms,
+		)?;
+	}
+	activate_profile(
+		&prepared.data_root,
+		config,
+		canonical_account_uid,
+		prepared.created_ms,
+		now_ms,
+	)
 }
 
 /// Delete a Profile after proving it is not locked by a running Core.
@@ -281,6 +306,7 @@ fn require_ready(profile_dir: &Path, profile_id: &str) -> Result<ProfileReady, C
 fn activate_profile(
 	data_root: &Path,
 	config: &CoreConfig,
+	canonical_account_uid: &str,
 	created_ms: i64,
 	opened_ms: i64,
 ) -> Result<(), CoreError> {
@@ -297,7 +323,7 @@ fn activate_profile(
 		Some(record) => {
 			record.last_opened_ms = Some(opened_ms);
 			if record.account_uid.is_empty() {
-				record.account_uid = config.account_uid.clone();
+				record.account_uid = canonical_account_uid.to_owned();
 			}
 			if record.device_name.is_empty() {
 				record.device_name = config.device_name.clone();
@@ -305,7 +331,7 @@ fn activate_profile(
 		}
 		None => index.profiles.push(ProfileRecord {
 			profile_id: config.profile_id.clone(),
-			account_uid: config.account_uid.clone(),
+			account_uid: canonical_account_uid.to_owned(),
 			device_name: config.device_name.clone(),
 			created_ms,
 			last_opened_ms: Some(opened_ms),

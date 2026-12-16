@@ -21,3 +21,7 @@ version = "0.1.0"
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+# 开发/测试构建下优化 Argon2id，保持真实 64 MiB/t=3 参数的同时避免 50 次循环测试过慢
+[profile.dev.package.argon2]
+opt-level = 3

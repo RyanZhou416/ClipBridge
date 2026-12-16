@@ -8,8 +8,11 @@ pub enum CoreErrorCode {
 	ProfileAlreadyExists,
 	ProfileLocked,
 	InvalidCredentials,
+	WeakPassword,
 	RecoveryKeyRequired,
+	RecoveryKeyInvalid,
 	KeyStoreFailure,
+	DeviceKeyMissing,
 	DeviceKeyInvalid,
 	NotFound,
 	NotReady,
@@ -38,10 +41,16 @@ pub enum CoreError {
 	ProfileLocked { profile_id: String },
 	#[error("invalid credentials")]
 	InvalidCredentials,
+	#[error("weak password: {reason}")]
+	WeakPassword { reason: String },
 	#[error("recovery key required")]
 	RecoveryKeyRequired,
+	#[error("recovery key invalid")]
+	RecoveryKeyInvalid,
 	#[error("key store failure: {reason}")]
 	KeyStoreFailure { reason: String },
+	#[error("device key missing for profile {profile_id}")]
+	DeviceKeyMissing { profile_id: String },
 	#[error("device key invalid: {reason}")]
 	DeviceKeyInvalid { reason: String },
 	#[error("not found: {reason}")]
@@ -80,8 +89,11 @@ impl CoreError {
 			Self::ProfileAlreadyExists { .. } => CoreErrorCode::ProfileAlreadyExists,
 			Self::ProfileLocked { .. } => CoreErrorCode::ProfileLocked,
 			Self::InvalidCredentials => CoreErrorCode::InvalidCredentials,
+			Self::WeakPassword { .. } => CoreErrorCode::WeakPassword,
 			Self::RecoveryKeyRequired => CoreErrorCode::RecoveryKeyRequired,
+			Self::RecoveryKeyInvalid => CoreErrorCode::RecoveryKeyInvalid,
 			Self::KeyStoreFailure { .. } => CoreErrorCode::KeyStoreFailure,
+			Self::DeviceKeyMissing { .. } => CoreErrorCode::DeviceKeyMissing,
 			Self::DeviceKeyInvalid { .. } => CoreErrorCode::DeviceKeyInvalid,
 			Self::NotFound { .. } => CoreErrorCode::NotFound,
 			Self::NotReady { .. } => CoreErrorCode::NotReady,

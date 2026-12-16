@@ -41,6 +41,8 @@ public abstract class CoreAwareViewModel : ObservableObject, IDisposable
 
     public string CoreProfileText => Diagnostics.ProfileId ?? "(none)";
 
+    public string CoreEndpointText => Diagnostics.EndpointId ?? "(none)";
+
     public string CoreInstanceText => Diagnostics.InstanceId == 0
         ? "(none)"
         : Diagnostics.InstanceId.ToString(CultureInfo.InvariantCulture);
@@ -62,6 +64,8 @@ public abstract class CoreAwareViewModel : ObservableObject, IDisposable
     public string CoreVersionLine => $"Core version: {CoreVersionText}";
 
     public string CoreProfileLine => $"Profile: {CoreProfileText}";
+
+    public string CoreEndpointLine => $"Endpoint ID: {CoreEndpointText}";
 
     public string CoreInstanceLine => $"Instance: {CoreInstanceText}";
 
@@ -107,6 +111,7 @@ public abstract class CoreAwareViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CoreStateDetail));
         OnPropertyChanged(nameof(CoreVersionText));
         OnPropertyChanged(nameof(CoreProfileText));
+        OnPropertyChanged(nameof(CoreEndpointText));
         OnPropertyChanged(nameof(CoreInstanceText));
         OnPropertyChanged(nameof(CoreDataRootText));
         OnPropertyChanged(nameof(CoreLogDirText));
@@ -115,6 +120,7 @@ public abstract class CoreAwareViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CoreStateLine));
         OnPropertyChanged(nameof(CoreVersionLine));
         OnPropertyChanged(nameof(CoreProfileLine));
+        OnPropertyChanged(nameof(CoreEndpointLine));
         OnPropertyChanged(nameof(CoreInstanceLine));
         OnPropertyChanged(nameof(CoreDataRootLine));
         OnPropertyChanged(nameof(CoreLogDirLine));

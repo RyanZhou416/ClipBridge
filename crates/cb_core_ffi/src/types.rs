@@ -6,6 +6,8 @@
 
 use cb_core::api as core_api;
 
+use crate::policy_types::ProfilePolicy;
+
 /// 生命周期阶段。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum CorePhase {
@@ -144,6 +146,8 @@ pub struct LogRecord {
 
 /// 强类型事件载荷。
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+// PolicyUpdated carries the typed snapshot required by the event contract.
+#[allow(clippy::large_enum_variant)]
 pub enum CoreEvent {
 	PhaseChanged {
 		phase: CorePhase,
@@ -151,6 +155,12 @@ pub enum CoreEvent {
 	},
 	StreamGap {
 		dropped_count: u64,
+	},
+	PolicyUpdated {
+		policy: ProfilePolicy,
+	},
+	AccountKeyRotated {
+		account_key_epoch: u64,
 	},
 }
 
@@ -500,6 +510,12 @@ impl From<core_api::CoreEvent> for CoreEvent {
 				reason,
 			},
 			core_api::CoreEvent::StreamGap { dropped_count } => Self::StreamGap { dropped_count },
+			core_api::CoreEvent::PolicyUpdated { policy } => Self::PolicyUpdated {
+				policy: policy.into(),
+			},
+			core_api::CoreEvent::AccountKeyRotated { account_key_epoch } => {
+				Self::AccountKeyRotated { account_key_epoch }
+			}
 		}
 	}
 }
@@ -512,6 +528,12 @@ impl From<CoreEvent> for core_api::CoreEvent {
 				reason,
 			},
 			CoreEvent::StreamGap { dropped_count } => Self::StreamGap { dropped_count },
+			CoreEvent::PolicyUpdated { policy } => Self::PolicyUpdated {
+				policy: policy.into(),
+			},
+			CoreEvent::AccountKeyRotated { account_key_epoch } => {
+				Self::AccountKeyRotated { account_key_epoch }
+			}
 		}
 	}
 }

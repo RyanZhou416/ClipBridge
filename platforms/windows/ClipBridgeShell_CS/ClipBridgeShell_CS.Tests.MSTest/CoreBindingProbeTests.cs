@@ -68,9 +68,10 @@ public sealed class CoreBindingProbeTests
     {
         using var temp = new TempDirectory();
         var profileId = ProbeHost.NewProfileId();
-        using var first = ProbeHost.Create(temp, new InMemoryHostKeyStore());
+        var keyStore = new InMemoryHostKeyStore();
+        using var first = ProbeHost.Create(temp, keyStore);
         await first.InitializeAsync(ProbeHost.CreateProfile(profileId));
-        using var second = ProbeHost.Create(temp, new InMemoryHostKeyStore());
+        using var second = ProbeHost.Create(temp, keyStore);
 
         var locked = await Assert.ThrowsAsync<NativeCore.CoreException>(
             () => second.InitializeAsync(ProbeHost.Unlock(profileId)));
@@ -121,9 +122,9 @@ public sealed class CoreBindingProbeTests
             NativeCore.CbCoreMethods.CoreErrorCode(invalid),
             "an empty unlock password must map to InvalidCredentials");
         Assert.AreEqual(
-            CoreState.Degraded,
+            CoreState.Locked,
             host.State,
-            "a failed unlock must leave the host in Degraded");
+            "a wrong unlock password must stay in the normal Locked gate, not Degraded");
         Assert.AreEqual<NativeCore.CoreErrorCode?>(
             NativeCore.CoreErrorCode.InvalidCredentials,
             host.Diagnostics.LastErrorCode,
@@ -259,5 +260,112 @@ public sealed class CoreBindingProbeTests
             NativeCore.CoreErrorCode.ShuttingDown,
             host.Diagnostics.LastErrorCode,
             "diagnostics must expose ShuttingDown after the rejected GC call");
+    }
+
+    [TestMethod]
+    public async Task RotatePassword_RecoverWithKey_AndPolicyUpdate_RoundTrip()
+    {
+        using var temp = new TempDirectory();
+        using var host = ProbeHost.Create(temp, new InMemoryHostKeyStore());
+        var profileId = ProbeHost.NewProfileId();
+        var recoveryKey = CoreLifecycleHost.GenerateRecoveryKey();
+        Assert.AreEqual(39, recoveryKey.Length, "the recovery key must use the grouped 160-bit display form");
+
+        await host.InitializeAsync(new CoreProfileOpenRequest(
+            profileId,
+            TestData.DeviceName,
+            TestData.AccountUid,
+            new NativeCore.CoreAuthMode.CreateProfile(TestData.AccountPassword, recoveryKey)));
+        Assert.AreEqual(CoreState.Ready, host.State, "create profile must enter Ready");
+
+        var endpointId = host.EndpointId;
+        Assert.IsNotNull(endpointId, "an opened Core must expose its EndpointId");
+        Assert.AreEqual(64, endpointId!.Length, "EndpointId must be 64 hex characters");
+        Assert.IsTrue(
+            endpointId.All(character => character is (>= '0' and <= '9') or (>= 'a' and <= 'f')),
+            "EndpointId must be lowercase hex");
+        Assert.AreEqual(endpointId, host.Diagnostics.EndpointId, "diagnostics must expose the EndpointId");
+
+        var initial = host.GetPolicy();
+        Assert.IsTrue(initial.Sync.Enabled, "the default sync policy is enabled");
+        Assert.IsTrue(initial.Capture.Enabled, "the default capture policy is enabled");
+        var patched = await host.UpdatePolicyAsync(new NativeCore.PolicyPatch(
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            new NativeCore.SyncPolicy(false),
+            null,
+            null,
+            null));
+        Assert.IsFalse(patched.Sync.Enabled, "update_policy must replace the sync section");
+        Assert.AreEqual(initial.Capture.Enabled, patched.Capture.Enabled, "unspecified sections must keep their values");
+        Assert.AreEqual(initial.Cache.MaxBytes, patched.Cache.MaxBytes, "the cache section must keep its value");
+
+        await host.ShutdownAsync();
+        Assert.IsNull(host.EndpointId, "shutdown must clear the EndpointId");
+        await host.InitializeAsync(ProbeHost.Unlock(profileId));
+        Assert.AreEqual(endpointId, host.EndpointId, "the EndpointId must survive a restart");
+        Assert.IsFalse(host.GetPolicy().Sync.Enabled, "the patched sync policy must persist across a restart");
+
+        const string rotatedPassword = "rotate-horse-battery-staple";
+        var outcome = await host.RotateAccountPasswordAsync(
+            new NativeCore.RotatePasswordRequest(TestData.AccountPassword, rotatedPassword));
+        Assert.AreEqual(1UL, outcome.AccountKeyEpoch, "rotate_account_password must advance the account key epoch");
+        Assert.IsTrue(outcome.RewrappedSpaces >= 1u, "rotate_account_password must rewrap the space keys");
+
+        await host.ShutdownAsync();
+        var stale = await Assert.ThrowsAsync<NativeCore.CoreException>(
+            () => host.InitializeAsync(ProbeHost.Unlock(profileId)));
+        Assert.AreEqual(
+            NativeCore.CoreErrorCode.InvalidCredentials,
+            NativeCore.CbCoreMethods.CoreErrorCode(stale),
+            "the old password must fail after rotation");
+        await host.InitializeAsync(ProbeHost.Unlock(profileId, rotatedPassword));
+        Assert.AreEqual(CoreState.Ready, host.State, "the new password must unlock the profile");
+
+        const string recoveredPassword = "recovered-horse-battery-staple";
+        await host.ShutdownAsync();
+        await host.InitializeAsync(new CoreProfileOpenRequest(
+            profileId,
+            TestData.DeviceName,
+            TestData.AccountUid,
+            new NativeCore.CoreAuthMode.RecoverWithKey(recoveryKey, recoveredPassword)));
+        Assert.AreEqual(CoreState.Ready, host.State, "the recovery key must restore access");
+        await host.ShutdownAsync();
+        await host.InitializeAsync(ProbeHost.Unlock(profileId, recoveredPassword));
+        Assert.AreEqual(CoreState.Ready, host.State, "the recovered password must unlock the profile");
+        await host.ShutdownAsync();
+    }
+
+    [TestMethod]
+    public async Task UnlockWithoutDeviceKey_ReturnsDeviceKeyMissing()
+    {
+        using var temp = new TempDirectory();
+        var keyStore = new InMemoryHostKeyStore();
+        using var host = ProbeHost.Create(temp, keyStore);
+        var profileId = ProbeHost.NewProfileId();
+        await host.InitializeAsync(ProbeHost.CreateProfile(profileId));
+        await host.ShutdownAsync();
+
+        keyStore.DeleteDeviceKey(profileId);
+
+        var missing = await Assert.ThrowsAsync<NativeCore.CoreException>(
+            () => host.InitializeAsync(ProbeHost.Unlock(profileId)));
+        Assert.AreEqual(
+            NativeCore.CoreErrorCode.DeviceKeyMissing,
+            NativeCore.CbCoreMethods.CoreErrorCode(missing),
+            "an unlock without a device key must fail with DeviceKeyMissing");
+        Assert.AreEqual(
+            CoreState.Degraded,
+            host.State,
+            "a missing device key must enter Degraded rather than a normal gate");
+        Assert.AreEqual<NativeCore.CoreErrorCode?>(
+            NativeCore.CoreErrorCode.DeviceKeyMissing,
+            host.Diagnostics.LastErrorCode,
+            "diagnostics must expose DeviceKeyMissing");
     }
 }

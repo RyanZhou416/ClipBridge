@@ -50,10 +50,10 @@ impl LogSinkCallback for CountingLogSink {
 	}
 }
 
-/// 进程内内存密钥库（M0 只要求 seed 长度合规）。
-#[derive(Default)]
+/// 进程内内存密钥库；克隆共享同一份条目，用于跨重启验证 DeviceKey 稳定。
+#[derive(Clone, Default)]
 struct MemoryKeyStore {
-	keys: Mutex<HashMap<String, Vec<u8>>>,
+	keys: Arc<Mutex<HashMap<String, Vec<u8>>>>,
 }
 
 impl MemoryKeyStore {
@@ -621,6 +621,7 @@ fn core_client_lifecycle_50_cycles_no_leak() {
 	let instance_id = 0x00C1_0B10_0000_0004u64;
 	let profile_id = "profile-lifecycle";
 	let data_root = dir.path().to_str().expect("temp dir UTF-8").to_owned();
+	let key_store = MemoryKeyStore::default();
 
 	for cycle in 0..50 {
 		let auth = if cycle == 0 {
@@ -643,7 +644,7 @@ fn core_client_lifecycle_50_cycles_no_leak() {
 		};
 		let client = CoreClient::new(
 			config,
-			Box::new(MemoryKeyStore::default()),
+			Box::new(key_store.clone()),
 			Box::new(CountingEventSink(AtomicUsize::new(0))),
 			Box::new(CountingLogSink(AtomicUsize::new(0))),
 		)

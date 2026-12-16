@@ -1,5 +1,6 @@
 use super::error::CoreError;
 use super::types::CorePhase;
+use crate::policy::ProfilePolicy;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogLevel {
@@ -32,6 +33,8 @@ pub struct LogRecord {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+// PolicyUpdated carries the typed snapshot required by the event contract.
+#[allow(clippy::large_enum_variant)]
 pub enum CoreEvent {
 	PhaseChanged {
 		phase: CorePhase,
@@ -39,6 +42,12 @@ pub enum CoreEvent {
 	},
 	StreamGap {
 		dropped_count: u64,
+	},
+	PolicyUpdated {
+		policy: ProfilePolicy,
+	},
+	AccountKeyRotated {
+		account_key_epoch: u64,
 	},
 }
 

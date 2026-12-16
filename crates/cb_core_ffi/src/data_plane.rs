@@ -254,7 +254,7 @@ fn enter(instance_id: u64) -> Result<InFlightEntry, i32> {
 	Ok(InFlightEntry { entry })
 }
 
-/// `CoreError` → C 状态码的唯一投影（经 `CoreError::code()` 的 21 个稳定错误码）。
+/// `CoreError` → C 状态码的唯一投影（经 `CoreError::code()` 的 24 个稳定错误码）。
 fn status_from_api_error(error: &ApiError) -> i32 {
 	use cb_core::api::CoreErrorCode as ApiCode;
 	match error.code() {
@@ -262,10 +262,10 @@ fn status_from_api_error(error: &ApiError) -> i32 {
 		ApiCode::ProfileNotFound => CB_DATA_E_NOT_FOUND,
 		ApiCode::ProfileAlreadyExists => CB_DATA_E_INVALID_ARGUMENT,
 		ApiCode::ProfileLocked => CB_DATA_E_BUSY,
-		ApiCode::InvalidCredentials => CB_DATA_E_INVALID_ARGUMENT,
-		ApiCode::RecoveryKeyRequired => CB_DATA_E_INVALID_ARGUMENT,
+		ApiCode::InvalidCredentials | ApiCode::WeakPassword => CB_DATA_E_INVALID_ARGUMENT,
+		ApiCode::RecoveryKeyRequired | ApiCode::RecoveryKeyInvalid => CB_DATA_E_INVALID_ARGUMENT,
 		ApiCode::KeyStoreFailure => CB_DATA_E_IO,
-		ApiCode::DeviceKeyInvalid => CB_DATA_E_INVALID_ARGUMENT,
+		ApiCode::DeviceKeyInvalid | ApiCode::DeviceKeyMissing => CB_DATA_E_INVALID_ARGUMENT,
 		ApiCode::NotFound => CB_DATA_E_NOT_FOUND,
 		ApiCode::NotReady => CB_DATA_E_NOT_READY,
 		ApiCode::Busy => CB_DATA_E_BUSY,

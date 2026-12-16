@@ -18,10 +18,12 @@ pub mod api;
 pub mod callback_gate;
 pub mod data_plane;
 pub mod error;
+pub mod policy_types;
 pub mod types;
 
 pub use api::*;
 pub use error::*;
+pub use policy_types::*;
 pub use types::*;
 
 uniffi::setup_scaffolding!("cb_core");

@@ -810,6 +810,16 @@ static class _UniFFILib {
     
     
     
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
 
     static _UniFFILib() {
         _UniFFILib.uniffiCheckContractApiVersion();
@@ -861,7 +871,40 @@ static class _UniFFILib {
     [DllImport("cb_core_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     RustBuffer uniffi_cb_core_ffi_fn_method_coreclient_endpoint_id(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("cb_core_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("cb_core_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_cb_core_ffi_fn_method_coreclient_get_policy(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("cb_core_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("cb_core_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      RustBuffer uniffi_cb_core_ffi_fn_method_coreclient_health_snapshot(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("cb_core_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("cb_core_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ulong uniffi_cb_core_ffi_fn_method_coreclient_rotate_account_password(ulong @ptr,RustBuffer @req
     );
 
     #if NET8_0_OR_GREATER
@@ -884,6 +927,17 @@ static class _UniFFILib {
     public static extern
 #endif
      ulong uniffi_cb_core_ffi_fn_method_coreclient_trigger_gc(ulong @ptr,RustBuffer @scope
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("cb_core_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("cb_core_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ulong uniffi_cb_core_ffi_fn_method_coreclient_update_policy(ulong @ptr,RustBuffer @patch
     );
 
     #if NET8_0_OR_GREATER
@@ -928,6 +982,17 @@ static class _UniFFILib {
     public static extern
 #endif
      void uniffi_cb_core_ffi_fn_func_delete_profile(RustBuffer @dataRoot,RustBuffer @profileId,ulong @keyStore,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("cb_core_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("cb_core_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_cb_core_ffi_fn_func_generate_recovery_key(ref UniffiRustCallStatus _uniffi_out_err
     );
 
     #if NET8_0_OR_GREATER
@@ -1543,6 +1608,17 @@ static class _UniFFILib {
     [DllImport("cb_core_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ushort uniffi_cb_core_ffi_checksum_func_generate_recovery_key(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("cb_core_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("cb_core_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      ushort uniffi_cb_core_ffi_checksum_func_list_profiles(
     );
 
@@ -1565,7 +1641,40 @@ static class _UniFFILib {
     [DllImport("cb_core_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ushort uniffi_cb_core_ffi_checksum_method_coreclient_endpoint_id(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("cb_core_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("cb_core_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_cb_core_ffi_checksum_method_coreclient_get_policy(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("cb_core_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("cb_core_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      ushort uniffi_cb_core_ffi_checksum_method_coreclient_health_snapshot(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("cb_core_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("cb_core_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_cb_core_ffi_checksum_method_coreclient_rotate_account_password(
     );
 
     #if NET8_0_OR_GREATER
@@ -1588,6 +1697,17 @@ static class _UniFFILib {
     public static extern
 #endif
      ushort uniffi_cb_core_ffi_checksum_method_coreclient_trigger_gc(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("cb_core_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("cb_core_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_cb_core_ffi_checksum_method_coreclient_update_policy(
     );
 
     #if NET8_0_OR_GREATER
@@ -1683,6 +1803,12 @@ static class _UniFFILib {
             }
         }
         {
+            var checksum = _UniFFILib.uniffi_cb_core_ffi_checksum_func_generate_recovery_key();
+            if (checksum != 56911) {
+                throw new UniffiContractChecksumException($"ClipBridge.Native.Core: uniffi bindings expected function `uniffi_cb_core_ffi_checksum_func_generate_recovery_key` checksum `56911`, library returned `{checksum}`");
+            }
+        }
+        {
             var checksum = _UniFFILib.uniffi_cb_core_ffi_checksum_func_list_profiles();
             if (checksum != 30708) {
                 throw new UniffiContractChecksumException($"ClipBridge.Native.Core: uniffi bindings expected function `uniffi_cb_core_ffi_checksum_func_list_profiles` checksum `30708`, library returned `{checksum}`");
@@ -1695,9 +1821,27 @@ static class _UniFFILib {
             }
         }
         {
+            var checksum = _UniFFILib.uniffi_cb_core_ffi_checksum_method_coreclient_endpoint_id();
+            if (checksum != 56173) {
+                throw new UniffiContractChecksumException($"ClipBridge.Native.Core: uniffi bindings expected function `uniffi_cb_core_ffi_checksum_method_coreclient_endpoint_id` checksum `56173`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_cb_core_ffi_checksum_method_coreclient_get_policy();
+            if (checksum != 56623) {
+                throw new UniffiContractChecksumException($"ClipBridge.Native.Core: uniffi bindings expected function `uniffi_cb_core_ffi_checksum_method_coreclient_get_policy` checksum `56623`, library returned `{checksum}`");
+            }
+        }
+        {
             var checksum = _UniFFILib.uniffi_cb_core_ffi_checksum_method_coreclient_health_snapshot();
             if (checksum != 15381) {
                 throw new UniffiContractChecksumException($"ClipBridge.Native.Core: uniffi bindings expected function `uniffi_cb_core_ffi_checksum_method_coreclient_health_snapshot` checksum `15381`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_cb_core_ffi_checksum_method_coreclient_rotate_account_password();
+            if (checksum != 5349) {
+                throw new UniffiContractChecksumException($"ClipBridge.Native.Core: uniffi bindings expected function `uniffi_cb_core_ffi_checksum_method_coreclient_rotate_account_password` checksum `5349`, library returned `{checksum}`");
             }
         }
         {
@@ -1710,6 +1854,12 @@ static class _UniFFILib {
             var checksum = _UniFFILib.uniffi_cb_core_ffi_checksum_method_coreclient_trigger_gc();
             if (checksum != 63083) {
                 throw new UniffiContractChecksumException($"ClipBridge.Native.Core: uniffi bindings expected function `uniffi_cb_core_ffi_checksum_method_coreclient_trigger_gc` checksum `63083`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_cb_core_ffi_checksum_method_coreclient_update_policy();
+            if (checksum != 29951) {
+                throw new UniffiContractChecksumException($"ClipBridge.Native.Core: uniffi bindings expected function `uniffi_cb_core_ffi_checksum_method_coreclient_update_policy` checksum `29951`, library returned `{checksum}`");
             }
         }
         {
@@ -1935,9 +2085,23 @@ class FfiConverterByteArray: FfiConverterRustBuffer<byte[]> {
 /// </summary>
 public interface ICoreClient {
     /// <summary>
+    /// 本 Profile 的 64 字符小写 hex `endpoint_id`。
+    /// </summary>
+    string EndpointId();
+    /// <summary>
+    /// 读取当前内存中的策略快照（零 SQL）。
+    /// </summary>
+    /// <exception cref="CoreException"></exception>
+    ProfilePolicy GetPolicy();
+    /// <summary>
     /// 无锁健康快照（零 SQL、零通道、零互斥）。
     /// </summary>
     HealthSnapshot HealthSnapshot();
+    /// <summary>
+    /// 重新输入旧口令后修改账号口令并推进 `account_key_epoch`。
+    /// </summary>
+    /// <exception cref="CoreException"></exception>
+    Task<RotatePasswordOutcome> RotateAccountPassword(RotatePasswordRequest @req);
     /// <summary>
     /// 关闭实例并返回关闭报告；幂等。
     ///
@@ -1951,6 +2115,11 @@ public interface ICoreClient {
     /// </summary>
     /// <exception cref="CoreException"></exception>
     Task<GcReport> TriggerGc(GcScope @scope);
+    /// <summary>
+    /// 分节替换策略：校验、落盘、更新内存快照并发出 `PolicyUpdated`。
+    /// </summary>
+    /// <exception cref="CoreException"></exception>
+    Task<ProfilePolicy> UpdatePolicy(PolicyPatch @patch);
 }
 /// <summary>
 /// 一个运行中的 Core 实例的控制面句柄。
@@ -2056,6 +2225,29 @@ public class CoreClient : ICoreClient, IDisposable {
 
     
     /// <summary>
+    /// 本 Profile 的 64 字符小写 hex `endpoint_id`。
+    /// </summary>
+    public string EndpointId() {
+        return CallWithPointer(thisPtr => FfiConverterString.INSTANCE.Lift(
+    _UniffiHelpers.RustCall( (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_cb_core_ffi_fn_method_coreclient_endpoint_id(thisPtr,  ref _status)
+)));
+    }
+    
+    
+    /// <summary>
+    /// 读取当前内存中的策略快照（零 SQL）。
+    /// </summary>
+    /// <exception cref="CoreException"></exception>
+    public ProfilePolicy GetPolicy() {
+        return CallWithPointer(thisPtr => FfiConverterTypeProfilePolicy.INSTANCE.Lift(
+    _UniffiHelpers.RustCallWithError(FfiConverterTypeCoreError.INSTANCE, (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_cb_core_ffi_fn_method_coreclient_get_policy(thisPtr,  ref _status)
+)));
+    }
+    
+    
+    /// <summary>
     /// 无锁健康快照（零 SQL、零通道、零互斥）。
     /// </summary>
     public HealthSnapshot HealthSnapshot() {
@@ -2065,6 +2257,31 @@ public class CoreClient : ICoreClient, IDisposable {
 )));
     }
     
+    
+    /// <summary>
+    /// 重新输入旧口令后修改账号口令并推进 `account_key_epoch`。
+    /// </summary>
+    /// <exception cref="CoreException"></exception>
+    public async Task<RotatePasswordOutcome> RotateAccountPassword(RotatePasswordRequest @req) {
+    return await _UniFFIAsync.UniffiRustCallAsync(
+        // Get rust future
+        CallWithPointer(thisPtr => {
+            return _UniFFILib.uniffi_cb_core_ffi_fn_method_coreclient_rotate_account_password(thisPtr, FfiConverterTypeRotatePasswordRequest.INSTANCE.Lower(@req));
+        }),
+        // Poll
+        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_cb_core_ffi_rust_future_poll_rust_buffer(future, continuation, data),
+        // Complete
+        (ulong future, ref UniffiRustCallStatus status) => {
+            return _UniFFILib.ffi_cb_core_ffi_rust_future_complete_rust_buffer(future, ref status);
+        },
+        // Free
+        (ulong future) => _UniFFILib.ffi_cb_core_ffi_rust_future_free_rust_buffer(future),
+        // Lift
+        (result) => FfiConverterTypeRotatePasswordOutcome.INSTANCE.Lift(result),
+        // Error
+        FfiConverterTypeCoreError.INSTANCE
+    );
+    }
     
     /// <summary>
     /// 关闭实例并返回关闭报告；幂等。
@@ -2106,6 +2323,31 @@ public class CoreClient : ICoreClient, IDisposable {
     );
     }
     
+    /// <summary>
+    /// 分节替换策略：校验、落盘、更新内存快照并发出 `PolicyUpdated`。
+    /// </summary>
+    /// <exception cref="CoreException"></exception>
+    public async Task<ProfilePolicy> UpdatePolicy(PolicyPatch @patch) {
+    return await _UniFFIAsync.UniffiRustCallAsync(
+        // Get rust future
+        CallWithPointer(thisPtr => {
+            return _UniFFILib.uniffi_cb_core_ffi_fn_method_coreclient_update_policy(thisPtr, FfiConverterTypePolicyPatch.INSTANCE.Lower(@patch));
+        }),
+        // Poll
+        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_cb_core_ffi_rust_future_poll_rust_buffer(future, continuation, data),
+        // Complete
+        (ulong future, ref UniffiRustCallStatus status) => {
+            return _UniFFILib.ffi_cb_core_ffi_rust_future_complete_rust_buffer(future, ref status);
+        },
+        // Free
+        (ulong future) => _UniFFILib.ffi_cb_core_ffi_rust_future_free_rust_buffer(future),
+        // Lift
+        (result) => FfiConverterTypeProfilePolicy.INSTANCE.Lift(result),
+        // Error
+        FfiConverterTypeCoreError.INSTANCE
+    );
+    }
+    
 
     
 }
@@ -2131,6 +2373,68 @@ class FfiConverterTypeCoreClient: FfiConverter<CoreClient, ulong> {
 
     public override void Write(CoreClient value, BigEndianStream stream) {
         stream.WriteULong(Lower(value));
+    }
+}
+
+
+
+/// <summary>
+/// 远端缓存字节预算。
+/// </summary>
+public record CachePolicy (
+    ulong MaxBytes
+) {
+}
+
+class FfiConverterTypeCachePolicy: FfiConverterRustBuffer<CachePolicy> {
+    public static FfiConverterTypeCachePolicy INSTANCE = new FfiConverterTypeCachePolicy();
+
+    public override CachePolicy Read(BigEndianStream stream) {
+        return new CachePolicy(
+            MaxBytes: FfiConverterUInt64.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(CachePolicy value) {
+        return 0
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.MaxBytes);
+    }
+
+    public override void Write(CachePolicy value, BigEndianStream stream) {
+            FfiConverterUInt64.INSTANCE.Write(value.MaxBytes, stream);
+    }
+}
+
+
+
+/// <summary>
+/// 本地剪贴板捕获开关与 FileList 扇出上限。
+/// </summary>
+public record CapturePolicy (
+    bool Enabled, 
+    uint MaxFilesPerList
+) {
+}
+
+class FfiConverterTypeCapturePolicy: FfiConverterRustBuffer<CapturePolicy> {
+    public static FfiConverterTypeCapturePolicy INSTANCE = new FfiConverterTypeCapturePolicy();
+
+    public override CapturePolicy Read(BigEndianStream stream) {
+        return new CapturePolicy(
+            Enabled: FfiConverterBoolean.INSTANCE.Read(stream),
+            MaxFilesPerList: FfiConverterUInt32.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(CapturePolicy value) {
+        return 0
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.Enabled)
+            + FfiConverterUInt32.INSTANCE.AllocationSize(value.MaxFilesPerList);
+    }
+
+    public override void Write(CapturePolicy value, BigEndianStream stream) {
+            FfiConverterBoolean.INSTANCE.Write(value.Enabled, stream);
+            FfiConverterUInt32.INSTANCE.Write(value.MaxFilesPerList, stream);
     }
 }
 
@@ -2382,6 +2686,88 @@ class FfiConverterTypeHealthSnapshot: FfiConverterRustBuffer<HealthSnapshot> {
 
 
 /// <summary>
+/// 历史保留上限（`0` 表示不限制）。
+/// </summary>
+public record HistoryPolicy (
+    uint MaxItems, 
+    uint MaxAgeDays
+) {
+}
+
+class FfiConverterTypeHistoryPolicy: FfiConverterRustBuffer<HistoryPolicy> {
+    public static FfiConverterTypeHistoryPolicy INSTANCE = new FfiConverterTypeHistoryPolicy();
+
+    public override HistoryPolicy Read(BigEndianStream stream) {
+        return new HistoryPolicy(
+            MaxItems: FfiConverterUInt32.INSTANCE.Read(stream),
+            MaxAgeDays: FfiConverterUInt32.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(HistoryPolicy value) {
+        return 0
+            + FfiConverterUInt32.INSTANCE.AllocationSize(value.MaxItems)
+            + FfiConverterUInt32.INSTANCE.AllocationSize(value.MaxAgeDays);
+    }
+
+    public override void Write(HistoryPolicy value, BigEndianStream stream) {
+            FfiConverterUInt32.INSTANCE.Write(value.MaxItems, stream);
+            FfiConverterUInt32.INSTANCE.Write(value.MaxAgeDays, stream);
+    }
+}
+
+
+
+/// <summary>
+/// 新摄入的软/硬字节上限。
+/// </summary>
+public record LimitsPolicy (
+    ulong SoftTextBytes, 
+    ulong SoftImageBytes, 
+    ulong SoftFileTotalBytes, 
+    ulong HardTextBytes, 
+    ulong HardImageBytes, 
+    ulong HardFileTotalBytes
+) {
+}
+
+class FfiConverterTypeLimitsPolicy: FfiConverterRustBuffer<LimitsPolicy> {
+    public static FfiConverterTypeLimitsPolicy INSTANCE = new FfiConverterTypeLimitsPolicy();
+
+    public override LimitsPolicy Read(BigEndianStream stream) {
+        return new LimitsPolicy(
+            SoftTextBytes: FfiConverterUInt64.INSTANCE.Read(stream),
+            SoftImageBytes: FfiConverterUInt64.INSTANCE.Read(stream),
+            SoftFileTotalBytes: FfiConverterUInt64.INSTANCE.Read(stream),
+            HardTextBytes: FfiConverterUInt64.INSTANCE.Read(stream),
+            HardImageBytes: FfiConverterUInt64.INSTANCE.Read(stream),
+            HardFileTotalBytes: FfiConverterUInt64.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(LimitsPolicy value) {
+        return 0
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.SoftTextBytes)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.SoftImageBytes)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.SoftFileTotalBytes)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.HardTextBytes)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.HardImageBytes)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.HardFileTotalBytes);
+    }
+
+    public override void Write(LimitsPolicy value, BigEndianStream stream) {
+            FfiConverterUInt64.INSTANCE.Write(value.SoftTextBytes, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.SoftImageBytes, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.SoftFileTotalBytes, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.HardTextBytes, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.HardImageBytes, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.HardFileTotalBytes, stream);
+    }
+}
+
+
+
+/// <summary>
 /// 结构化日志记录（与 `cb_core::api::LogRecord` 同字段）。
 /// </summary>
 public record LogRecord (
@@ -2439,6 +2825,210 @@ class FfiConverterTypeLogRecord: FfiConverterRustBuffer<LogRecord> {
 
 
 /// <summary>
+/// 网络策略（mDNS 发现与 Relay 配置）。
+/// </summary>
+public record NetworkPolicy (
+    bool MdnsEnabled, 
+    RelayConfig Relay
+) {
+}
+
+class FfiConverterTypeNetworkPolicy: FfiConverterRustBuffer<NetworkPolicy> {
+    public static FfiConverterTypeNetworkPolicy INSTANCE = new FfiConverterTypeNetworkPolicy();
+
+    public override NetworkPolicy Read(BigEndianStream stream) {
+        return new NetworkPolicy(
+            MdnsEnabled: FfiConverterBoolean.INSTANCE.Read(stream),
+            Relay: FfiConverterTypeRelayConfig.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(NetworkPolicy value) {
+        return 0
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.MdnsEnabled)
+            + FfiConverterTypeRelayConfig.INSTANCE.AllocationSize(value.Relay);
+    }
+
+    public override void Write(NetworkPolicy value, BigEndianStream stream) {
+            FfiConverterBoolean.INSTANCE.Write(value.MdnsEnabled, stream);
+            FfiConverterTypeRelayConfig.INSTANCE.Write(value.Relay, stream);
+    }
+}
+
+
+
+/// <summary>
+/// 对端首次受信时应用的默认标志。
+/// </summary>
+public record PeersPolicy (
+    bool DefaultShareTo, 
+    bool DefaultAcceptFrom
+) {
+}
+
+class FfiConverterTypePeersPolicy: FfiConverterRustBuffer<PeersPolicy> {
+    public static FfiConverterTypePeersPolicy INSTANCE = new FfiConverterTypePeersPolicy();
+
+    public override PeersPolicy Read(BigEndianStream stream) {
+        return new PeersPolicy(
+            DefaultShareTo: FfiConverterBoolean.INSTANCE.Read(stream),
+            DefaultAcceptFrom: FfiConverterBoolean.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(PeersPolicy value) {
+        return 0
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.DefaultShareTo)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.DefaultAcceptFrom);
+    }
+
+    public override void Write(PeersPolicy value, BigEndianStream stream) {
+            FfiConverterBoolean.INSTANCE.Write(value.DefaultShareTo, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.DefaultAcceptFrom, stream);
+    }
+}
+
+
+
+/// <summary>
+/// 分节替换补丁：给出的节整体替换，未给出的节保持原值。
+/// </summary>
+public record PolicyPatch (
+    CapturePolicy? Capture, 
+    LimitsPolicy? Limits, 
+    HistoryPolicy? History, 
+    CachePolicy? Cache, 
+    SearchPolicy? Search, 
+    TransferPolicy? Transfer, 
+    TrustPolicy? Trust, 
+    SyncPolicy? Sync, 
+    PeersPolicy? Peers, 
+    NetworkPolicy? Network, 
+    LogLevel? LogLevel
+) {
+}
+
+class FfiConverterTypePolicyPatch: FfiConverterRustBuffer<PolicyPatch> {
+    public static FfiConverterTypePolicyPatch INSTANCE = new FfiConverterTypePolicyPatch();
+
+    public override PolicyPatch Read(BigEndianStream stream) {
+        return new PolicyPatch(
+            Capture: FfiConverterOptionalTypeCapturePolicy.INSTANCE.Read(stream),
+            Limits: FfiConverterOptionalTypeLimitsPolicy.INSTANCE.Read(stream),
+            History: FfiConverterOptionalTypeHistoryPolicy.INSTANCE.Read(stream),
+            Cache: FfiConverterOptionalTypeCachePolicy.INSTANCE.Read(stream),
+            Search: FfiConverterOptionalTypeSearchPolicy.INSTANCE.Read(stream),
+            Transfer: FfiConverterOptionalTypeTransferPolicy.INSTANCE.Read(stream),
+            Trust: FfiConverterOptionalTypeTrustPolicy.INSTANCE.Read(stream),
+            Sync: FfiConverterOptionalTypeSyncPolicy.INSTANCE.Read(stream),
+            Peers: FfiConverterOptionalTypePeersPolicy.INSTANCE.Read(stream),
+            Network: FfiConverterOptionalTypeNetworkPolicy.INSTANCE.Read(stream),
+            LogLevel: FfiConverterOptionalTypeLogLevel.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(PolicyPatch value) {
+        return 0
+            + FfiConverterOptionalTypeCapturePolicy.INSTANCE.AllocationSize(value.Capture)
+            + FfiConverterOptionalTypeLimitsPolicy.INSTANCE.AllocationSize(value.Limits)
+            + FfiConverterOptionalTypeHistoryPolicy.INSTANCE.AllocationSize(value.History)
+            + FfiConverterOptionalTypeCachePolicy.INSTANCE.AllocationSize(value.Cache)
+            + FfiConverterOptionalTypeSearchPolicy.INSTANCE.AllocationSize(value.Search)
+            + FfiConverterOptionalTypeTransferPolicy.INSTANCE.AllocationSize(value.Transfer)
+            + FfiConverterOptionalTypeTrustPolicy.INSTANCE.AllocationSize(value.Trust)
+            + FfiConverterOptionalTypeSyncPolicy.INSTANCE.AllocationSize(value.Sync)
+            + FfiConverterOptionalTypePeersPolicy.INSTANCE.AllocationSize(value.Peers)
+            + FfiConverterOptionalTypeNetworkPolicy.INSTANCE.AllocationSize(value.Network)
+            + FfiConverterOptionalTypeLogLevel.INSTANCE.AllocationSize(value.LogLevel);
+    }
+
+    public override void Write(PolicyPatch value, BigEndianStream stream) {
+            FfiConverterOptionalTypeCapturePolicy.INSTANCE.Write(value.Capture, stream);
+            FfiConverterOptionalTypeLimitsPolicy.INSTANCE.Write(value.Limits, stream);
+            FfiConverterOptionalTypeHistoryPolicy.INSTANCE.Write(value.History, stream);
+            FfiConverterOptionalTypeCachePolicy.INSTANCE.Write(value.Cache, stream);
+            FfiConverterOptionalTypeSearchPolicy.INSTANCE.Write(value.Search, stream);
+            FfiConverterOptionalTypeTransferPolicy.INSTANCE.Write(value.Transfer, stream);
+            FfiConverterOptionalTypeTrustPolicy.INSTANCE.Write(value.Trust, stream);
+            FfiConverterOptionalTypeSyncPolicy.INSTANCE.Write(value.Sync, stream);
+            FfiConverterOptionalTypePeersPolicy.INSTANCE.Write(value.Peers, stream);
+            FfiConverterOptionalTypeNetworkPolicy.INSTANCE.Write(value.Network, stream);
+            FfiConverterOptionalTypeLogLevel.INSTANCE.Write(value.LogLevel, stream);
+    }
+}
+
+
+
+/// <summary>
+/// 完整策略快照；`profile_policy` 是唯一权威来源。
+/// </summary>
+public record ProfilePolicy (
+    CapturePolicy Capture, 
+    LimitsPolicy Limits, 
+    HistoryPolicy History, 
+    CachePolicy Cache, 
+    SearchPolicy Search, 
+    TransferPolicy Transfer, 
+    TrustPolicy Trust, 
+    SyncPolicy Sync, 
+    PeersPolicy Peers, 
+    NetworkPolicy Network, 
+    LogLevel LogLevel
+) {
+}
+
+class FfiConverterTypeProfilePolicy: FfiConverterRustBuffer<ProfilePolicy> {
+    public static FfiConverterTypeProfilePolicy INSTANCE = new FfiConverterTypeProfilePolicy();
+
+    public override ProfilePolicy Read(BigEndianStream stream) {
+        return new ProfilePolicy(
+            Capture: FfiConverterTypeCapturePolicy.INSTANCE.Read(stream),
+            Limits: FfiConverterTypeLimitsPolicy.INSTANCE.Read(stream),
+            History: FfiConverterTypeHistoryPolicy.INSTANCE.Read(stream),
+            Cache: FfiConverterTypeCachePolicy.INSTANCE.Read(stream),
+            Search: FfiConverterTypeSearchPolicy.INSTANCE.Read(stream),
+            Transfer: FfiConverterTypeTransferPolicy.INSTANCE.Read(stream),
+            Trust: FfiConverterTypeTrustPolicy.INSTANCE.Read(stream),
+            Sync: FfiConverterTypeSyncPolicy.INSTANCE.Read(stream),
+            Peers: FfiConverterTypePeersPolicy.INSTANCE.Read(stream),
+            Network: FfiConverterTypeNetworkPolicy.INSTANCE.Read(stream),
+            LogLevel: FfiConverterTypeLogLevel.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(ProfilePolicy value) {
+        return 0
+            + FfiConverterTypeCapturePolicy.INSTANCE.AllocationSize(value.Capture)
+            + FfiConverterTypeLimitsPolicy.INSTANCE.AllocationSize(value.Limits)
+            + FfiConverterTypeHistoryPolicy.INSTANCE.AllocationSize(value.History)
+            + FfiConverterTypeCachePolicy.INSTANCE.AllocationSize(value.Cache)
+            + FfiConverterTypeSearchPolicy.INSTANCE.AllocationSize(value.Search)
+            + FfiConverterTypeTransferPolicy.INSTANCE.AllocationSize(value.Transfer)
+            + FfiConverterTypeTrustPolicy.INSTANCE.AllocationSize(value.Trust)
+            + FfiConverterTypeSyncPolicy.INSTANCE.AllocationSize(value.Sync)
+            + FfiConverterTypePeersPolicy.INSTANCE.AllocationSize(value.Peers)
+            + FfiConverterTypeNetworkPolicy.INSTANCE.AllocationSize(value.Network)
+            + FfiConverterTypeLogLevel.INSTANCE.AllocationSize(value.LogLevel);
+    }
+
+    public override void Write(ProfilePolicy value, BigEndianStream stream) {
+            FfiConverterTypeCapturePolicy.INSTANCE.Write(value.Capture, stream);
+            FfiConverterTypeLimitsPolicy.INSTANCE.Write(value.Limits, stream);
+            FfiConverterTypeHistoryPolicy.INSTANCE.Write(value.History, stream);
+            FfiConverterTypeCachePolicy.INSTANCE.Write(value.Cache, stream);
+            FfiConverterTypeSearchPolicy.INSTANCE.Write(value.Search, stream);
+            FfiConverterTypeTransferPolicy.INSTANCE.Write(value.Transfer, stream);
+            FfiConverterTypeTrustPolicy.INSTANCE.Write(value.Trust, stream);
+            FfiConverterTypeSyncPolicy.INSTANCE.Write(value.Sync, stream);
+            FfiConverterTypePeersPolicy.INSTANCE.Write(value.Peers, stream);
+            FfiConverterTypeNetworkPolicy.INSTANCE.Write(value.Network, stream);
+            FfiConverterTypeLogLevel.INSTANCE.Write(value.LogLevel, stream);
+    }
+}
+
+
+
+/// <summary>
 /// `list_profiles` 返回的 Profile 元数据摘要。
 /// </summary>
 public record ProfileSummary (
@@ -2488,6 +3078,101 @@ class FfiConverterTypeProfileSummary: FfiConverterRustBuffer<ProfileSummary> {
 
 
 /// <summary>
+/// `rotate_account_password` 的结果。
+/// </summary>
+public record RotatePasswordOutcome (
+    ulong AccountKeyEpoch, 
+    uint RewrappedSpaces
+) {
+}
+
+class FfiConverterTypeRotatePasswordOutcome: FfiConverterRustBuffer<RotatePasswordOutcome> {
+    public static FfiConverterTypeRotatePasswordOutcome INSTANCE = new FfiConverterTypeRotatePasswordOutcome();
+
+    public override RotatePasswordOutcome Read(BigEndianStream stream) {
+        return new RotatePasswordOutcome(
+            AccountKeyEpoch: FfiConverterUInt64.INSTANCE.Read(stream),
+            RewrappedSpaces: FfiConverterUInt32.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(RotatePasswordOutcome value) {
+        return 0
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.AccountKeyEpoch)
+            + FfiConverterUInt32.INSTANCE.AllocationSize(value.RewrappedSpaces);
+    }
+
+    public override void Write(RotatePasswordOutcome value, BigEndianStream stream) {
+            FfiConverterUInt64.INSTANCE.Write(value.AccountKeyEpoch, stream);
+            FfiConverterUInt32.INSTANCE.Write(value.RewrappedSpaces, stream);
+    }
+}
+
+
+
+/// <summary>
+/// 修改账号口令的旧/新口令请求。
+/// </summary>
+public record RotatePasswordRequest (
+    string OldPassword, 
+    string NewPassword
+) {
+}
+
+class FfiConverterTypeRotatePasswordRequest: FfiConverterRustBuffer<RotatePasswordRequest> {
+    public static FfiConverterTypeRotatePasswordRequest INSTANCE = new FfiConverterTypeRotatePasswordRequest();
+
+    public override RotatePasswordRequest Read(BigEndianStream stream) {
+        return new RotatePasswordRequest(
+            OldPassword: FfiConverterString.INSTANCE.Read(stream),
+            NewPassword: FfiConverterString.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(RotatePasswordRequest value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.OldPassword)
+            + FfiConverterString.INSTANCE.AllocationSize(value.NewPassword);
+    }
+
+    public override void Write(RotatePasswordRequest value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.OldPassword, stream);
+            FfiConverterString.INSTANCE.Write(value.NewPassword, stream);
+    }
+}
+
+
+
+/// <summary>
+/// 搜索候选窗口。
+/// </summary>
+public record SearchPolicy (
+    uint CandidateWindow
+) {
+}
+
+class FfiConverterTypeSearchPolicy: FfiConverterRustBuffer<SearchPolicy> {
+    public static FfiConverterTypeSearchPolicy INSTANCE = new FfiConverterTypeSearchPolicy();
+
+    public override SearchPolicy Read(BigEndianStream stream) {
+        return new SearchPolicy(
+            CandidateWindow: FfiConverterUInt32.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(SearchPolicy value) {
+        return 0
+            + FfiConverterUInt32.INSTANCE.AllocationSize(value.CandidateWindow);
+    }
+
+    public override void Write(SearchPolicy value, BigEndianStream stream) {
+            FfiConverterUInt32.INSTANCE.Write(value.CandidateWindow, stream);
+    }
+}
+
+
+
+/// <summary>
 /// `shutdown` 返回的关闭报告。
 /// </summary>
 public record ShutdownReport (
@@ -2523,6 +3208,129 @@ class FfiConverterTypeShutdownReport: FfiConverterRustBuffer<ShutdownReport> {
             FfiConverterTypeCorePhase.INSTANCE.Write(value.Phase, stream);
             FfiConverterUInt32.INSTANCE.Write(value.ReleasedLeases, stream);
             FfiConverterBoolean.INSTANCE.Write(value.Clean, stream);
+    }
+}
+
+
+
+/// <summary>
+/// OpLog 同步开关。
+/// </summary>
+public record SyncPolicy (
+    bool Enabled
+) {
+}
+
+class FfiConverterTypeSyncPolicy: FfiConverterRustBuffer<SyncPolicy> {
+    public static FfiConverterTypeSyncPolicy INSTANCE = new FfiConverterTypeSyncPolicy();
+
+    public override SyncPolicy Read(BigEndianStream stream) {
+        return new SyncPolicy(
+            Enabled: FfiConverterBoolean.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(SyncPolicy value) {
+        return 0
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.Enabled);
+    }
+
+    public override void Write(SyncPolicy value, BigEndianStream stream) {
+            FfiConverterBoolean.INSTANCE.Write(value.Enabled, stream);
+    }
+}
+
+
+
+/// <summary>
+/// 定向文件传输策略。
+/// </summary>
+public record TransferPolicy (
+    TransferAcceptPolicy AcceptPolicy, 
+    string DownloadDir, 
+    uint MaxTaskFiles, 
+    ulong MaxTaskFileBytes, 
+    ulong MaxTaskBytes, 
+    ulong MaxPendingIncomingBytes, 
+    uint ParallelFilesGlobal, 
+    uint CompletedRetentionDays, 
+    uint CompletedMaxRecords, 
+    NameConflictPolicy NameConflictPolicy
+) {
+}
+
+class FfiConverterTypeTransferPolicy: FfiConverterRustBuffer<TransferPolicy> {
+    public static FfiConverterTypeTransferPolicy INSTANCE = new FfiConverterTypeTransferPolicy();
+
+    public override TransferPolicy Read(BigEndianStream stream) {
+        return new TransferPolicy(
+            AcceptPolicy: FfiConverterTypeTransferAcceptPolicy.INSTANCE.Read(stream),
+            DownloadDir: FfiConverterString.INSTANCE.Read(stream),
+            MaxTaskFiles: FfiConverterUInt32.INSTANCE.Read(stream),
+            MaxTaskFileBytes: FfiConverterUInt64.INSTANCE.Read(stream),
+            MaxTaskBytes: FfiConverterUInt64.INSTANCE.Read(stream),
+            MaxPendingIncomingBytes: FfiConverterUInt64.INSTANCE.Read(stream),
+            ParallelFilesGlobal: FfiConverterUInt32.INSTANCE.Read(stream),
+            CompletedRetentionDays: FfiConverterUInt32.INSTANCE.Read(stream),
+            CompletedMaxRecords: FfiConverterUInt32.INSTANCE.Read(stream),
+            NameConflictPolicy: FfiConverterTypeNameConflictPolicy.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(TransferPolicy value) {
+        return 0
+            + FfiConverterTypeTransferAcceptPolicy.INSTANCE.AllocationSize(value.AcceptPolicy)
+            + FfiConverterString.INSTANCE.AllocationSize(value.DownloadDir)
+            + FfiConverterUInt32.INSTANCE.AllocationSize(value.MaxTaskFiles)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.MaxTaskFileBytes)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.MaxTaskBytes)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.MaxPendingIncomingBytes)
+            + FfiConverterUInt32.INSTANCE.AllocationSize(value.ParallelFilesGlobal)
+            + FfiConverterUInt32.INSTANCE.AllocationSize(value.CompletedRetentionDays)
+            + FfiConverterUInt32.INSTANCE.AllocationSize(value.CompletedMaxRecords)
+            + FfiConverterTypeNameConflictPolicy.INSTANCE.AllocationSize(value.NameConflictPolicy);
+    }
+
+    public override void Write(TransferPolicy value, BigEndianStream stream) {
+            FfiConverterTypeTransferAcceptPolicy.INSTANCE.Write(value.AcceptPolicy, stream);
+            FfiConverterString.INSTANCE.Write(value.DownloadDir, stream);
+            FfiConverterUInt32.INSTANCE.Write(value.MaxTaskFiles, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.MaxTaskFileBytes, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.MaxTaskBytes, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.MaxPendingIncomingBytes, stream);
+            FfiConverterUInt32.INSTANCE.Write(value.ParallelFilesGlobal, stream);
+            FfiConverterUInt32.INSTANCE.Write(value.CompletedRetentionDays, stream);
+            FfiConverterUInt32.INSTANCE.Write(value.CompletedMaxRecords, stream);
+            FfiConverterTypeNameConflictPolicy.INSTANCE.Write(value.NameConflictPolicy, stream);
+    }
+}
+
+
+
+/// <summary>
+/// 对端信任策略。
+/// </summary>
+public record TrustPolicy (
+    TrustPolicyMode Policy
+) {
+}
+
+class FfiConverterTypeTrustPolicy: FfiConverterRustBuffer<TrustPolicy> {
+    public static FfiConverterTypeTrustPolicy INSTANCE = new FfiConverterTypeTrustPolicy();
+
+    public override TrustPolicy Read(BigEndianStream stream) {
+        return new TrustPolicy(
+            Policy: FfiConverterTypeTrustPolicyMode.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(TrustPolicy value) {
+        return 0
+            + FfiConverterTypeTrustPolicyMode.INSTANCE.AllocationSize(value.Policy);
+    }
+
+    public override void Write(TrustPolicy value, BigEndianStream stream) {
+            FfiConverterTypeTrustPolicyMode.INSTANCE.Write(value.Policy, stream);
     }
 }
 
@@ -2625,7 +3433,7 @@ class FfiConverterTypeCoreAuthMode : FfiConverterRustBuffer<CoreAuthMode>{
 
 
 /// <summary>
-/// `cb_core::api::CoreError` 的跨语言投影（21 个变体，字段一一对应）。
+/// `cb_core::api::CoreError` 的跨语言投影（24 个变体，字段一一对应）。
 /// </summary>
 public class CoreException: UniffiException {
     CoreException() : base() {}
@@ -2694,8 +3502,27 @@ public class CoreException: UniffiException {
     }
     
     
+    
+    public class WeakPassword : CoreException {
+        // Members
+        public string @reason;
+
+        // Constructor
+        public WeakPassword(
+                string @reason) : base(
+                "@reason" + "=" + @reason) {
+
+            this.@reason = @reason;
+        }
+    }
+    
     public class RecoveryKeyRequired : CoreException {
         public RecoveryKeyRequired() : base() {}
+    }
+    
+    
+    public class RecoveryKeyInvalid : CoreException {
+        public RecoveryKeyInvalid() : base() {}
     }
     
     
@@ -2710,6 +3537,20 @@ public class CoreException: UniffiException {
                 "@reason" + "=" + @reason) {
 
             this.@reason = @reason;
+        }
+    }
+    
+    
+    public class DeviceKeyMissing : CoreException {
+        // Members
+        public string @profileId;
+
+        // Constructor
+        public DeviceKeyMissing(
+                string @profileId) : base(
+                "@profileId" + "=" + @profileId) {
+
+            this.@profileId = @profileId;
         }
     }
     
@@ -2935,51 +3776,59 @@ class FfiConverterTypeCoreError : FfiConverterRustBuffer<CoreException>, CallSta
             case 5:
                 return new CoreException.InvalidCredentials();
             case 6:
-                return new CoreException.RecoveryKeyRequired();
+                return new CoreException.WeakPassword(
+                    FfiConverterString.INSTANCE.Read(stream));
             case 7:
+                return new CoreException.RecoveryKeyRequired();
+            case 8:
+                return new CoreException.RecoveryKeyInvalid();
+            case 9:
                 return new CoreException.KeyStoreFailure(
                     FfiConverterString.INSTANCE.Read(stream));
-            case 8:
-                return new CoreException.DeviceKeyInvalid(
-                    FfiConverterString.INSTANCE.Read(stream));
-            case 9:
-                return new CoreException.NotFound(
-                    FfiConverterString.INSTANCE.Read(stream));
             case 10:
-                return new CoreException.NotReady(
+                return new CoreException.DeviceKeyMissing(
                     FfiConverterString.INSTANCE.Read(stream));
             case 11:
-                return new CoreException.Busy(
+                return new CoreException.DeviceKeyInvalid(
                     FfiConverterString.INSTANCE.Read(stream));
             case 12:
+                return new CoreException.NotFound(
+                    FfiConverterString.INSTANCE.Read(stream));
+            case 13:
+                return new CoreException.NotReady(
+                    FfiConverterString.INSTANCE.Read(stream));
+            case 14:
+                return new CoreException.Busy(
+                    FfiConverterString.INSTANCE.Read(stream));
+            case 15:
                 return new CoreException.TooLarge(
                     FfiConverterUInt64.INSTANCE.Read(stream),
                     FfiConverterUInt64.INSTANCE.Read(stream));
-            case 13:
+            case 16:
                 return new CoreException.PolicyDenied(
                     FfiConverterString.INSTANCE.Read(stream));
-            case 14:
+            case 17:
                 return new CoreException.SoftLimitExceeded(
                     FfiConverterUInt64.INSTANCE.Read(stream),
                     FfiConverterUInt64.INSTANCE.Read(stream));
-            case 15:
+            case 18:
                 return new CoreException.ShuttingDown();
-            case 16:
+            case 19:
                 return new CoreException.CorruptData(
                     FfiConverterString.INSTANCE.Read(stream));
-            case 17:
+            case 20:
                 return new CoreException.Io(
                     FfiConverterString.INSTANCE.Read(stream));
-            case 18:
+            case 21:
                 return new CoreException.Internal(
                     FfiConverterString.INSTANCE.Read(stream));
-            case 19:
+            case 22:
                 return new CoreException.Unsupported(
                     FfiConverterString.INSTANCE.Read(stream));
-            case 20:
+            case 23:
                 return new CoreException.InvalidPairTicket(
                     FfiConverterString.INSTANCE.Read(stream));
-            case 21:
+            case 24:
                 return new CoreException.VersionIncompatible(
                     FfiConverterString.INSTANCE.Read(stream));
             default:
@@ -3009,12 +3858,23 @@ class FfiConverterTypeCoreError : FfiConverterRustBuffer<CoreException>, CallSta
             case CoreException.InvalidCredentials variant_value:
                 return 4;
 
+            case CoreException.WeakPassword variant_value:
+                return 4
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.@reason);
+
             case CoreException.RecoveryKeyRequired variant_value:
+                return 4;
+
+            case CoreException.RecoveryKeyInvalid variant_value:
                 return 4;
 
             case CoreException.KeyStoreFailure variant_value:
                 return 4
                     + FfiConverterString.INSTANCE.AllocationSize(variant_value.@reason);
+
+            case CoreException.DeviceKeyMissing variant_value:
+                return 4
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.@profileId);
 
             case CoreException.DeviceKeyInvalid variant_value:
                 return 4
@@ -3098,68 +3958,79 @@ class FfiConverterTypeCoreError : FfiConverterRustBuffer<CoreException>, CallSta
             case CoreException.InvalidCredentials variant_value:
                 stream.WriteInt(5);
                 break;
-            case CoreException.RecoveryKeyRequired variant_value:
+            case CoreException.WeakPassword variant_value:
                 stream.WriteInt(6);
+                FfiConverterString.INSTANCE.Write(variant_value.@reason, stream);
+                break;
+            case CoreException.RecoveryKeyRequired variant_value:
+                stream.WriteInt(7);
+                break;
+            case CoreException.RecoveryKeyInvalid variant_value:
+                stream.WriteInt(8);
                 break;
             case CoreException.KeyStoreFailure variant_value:
-                stream.WriteInt(7);
-                FfiConverterString.INSTANCE.Write(variant_value.@reason, stream);
-                break;
-            case CoreException.DeviceKeyInvalid variant_value:
-                stream.WriteInt(8);
-                FfiConverterString.INSTANCE.Write(variant_value.@reason, stream);
-                break;
-            case CoreException.NotFound variant_value:
                 stream.WriteInt(9);
                 FfiConverterString.INSTANCE.Write(variant_value.@reason, stream);
                 break;
-            case CoreException.NotReady variant_value:
+            case CoreException.DeviceKeyMissing variant_value:
                 stream.WriteInt(10);
-                FfiConverterString.INSTANCE.Write(variant_value.@reason, stream);
+                FfiConverterString.INSTANCE.Write(variant_value.@profileId, stream);
                 break;
-            case CoreException.Busy variant_value:
+            case CoreException.DeviceKeyInvalid variant_value:
                 stream.WriteInt(11);
                 FfiConverterString.INSTANCE.Write(variant_value.@reason, stream);
                 break;
-            case CoreException.TooLarge variant_value:
+            case CoreException.NotFound variant_value:
                 stream.WriteInt(12);
+                FfiConverterString.INSTANCE.Write(variant_value.@reason, stream);
+                break;
+            case CoreException.NotReady variant_value:
+                stream.WriteInt(13);
+                FfiConverterString.INSTANCE.Write(variant_value.@reason, stream);
+                break;
+            case CoreException.Busy variant_value:
+                stream.WriteInt(14);
+                FfiConverterString.INSTANCE.Write(variant_value.@reason, stream);
+                break;
+            case CoreException.TooLarge variant_value:
+                stream.WriteInt(15);
                 FfiConverterUInt64.INSTANCE.Write(variant_value.@limitBytes, stream);
                 FfiConverterUInt64.INSTANCE.Write(variant_value.@actualBytes, stream);
                 break;
             case CoreException.PolicyDenied variant_value:
-                stream.WriteInt(13);
+                stream.WriteInt(16);
                 FfiConverterString.INSTANCE.Write(variant_value.@reason, stream);
                 break;
             case CoreException.SoftLimitExceeded variant_value:
-                stream.WriteInt(14);
+                stream.WriteInt(17);
                 FfiConverterUInt64.INSTANCE.Write(variant_value.@limitBytes, stream);
                 FfiConverterUInt64.INSTANCE.Write(variant_value.@actualBytes, stream);
                 break;
             case CoreException.ShuttingDown variant_value:
-                stream.WriteInt(15);
+                stream.WriteInt(18);
                 break;
             case CoreException.CorruptData variant_value:
-                stream.WriteInt(16);
-                FfiConverterString.INSTANCE.Write(variant_value.@reason, stream);
-                break;
-            case CoreException.Io variant_value:
-                stream.WriteInt(17);
-                FfiConverterString.INSTANCE.Write(variant_value.@reason, stream);
-                break;
-            case CoreException.Internal variant_value:
-                stream.WriteInt(18);
-                FfiConverterString.INSTANCE.Write(variant_value.@reason, stream);
-                break;
-            case CoreException.Unsupported variant_value:
                 stream.WriteInt(19);
                 FfiConverterString.INSTANCE.Write(variant_value.@reason, stream);
                 break;
-            case CoreException.InvalidPairTicket variant_value:
+            case CoreException.Io variant_value:
                 stream.WriteInt(20);
                 FfiConverterString.INSTANCE.Write(variant_value.@reason, stream);
                 break;
-            case CoreException.VersionIncompatible variant_value:
+            case CoreException.Internal variant_value:
                 stream.WriteInt(21);
+                FfiConverterString.INSTANCE.Write(variant_value.@reason, stream);
+                break;
+            case CoreException.Unsupported variant_value:
+                stream.WriteInt(22);
+                FfiConverterString.INSTANCE.Write(variant_value.@reason, stream);
+                break;
+            case CoreException.InvalidPairTicket variant_value:
+                stream.WriteInt(23);
+                FfiConverterString.INSTANCE.Write(variant_value.@reason, stream);
+                break;
+            case CoreException.VersionIncompatible variant_value:
+                stream.WriteInt(24);
                 FfiConverterString.INSTANCE.Write(variant_value.@reason, stream);
                 break;
             default:
@@ -3181,8 +4052,11 @@ public enum CoreErrorCode: int {
     ProfileAlreadyExists,
     ProfileLocked,
     InvalidCredentials,
+    WeakPassword,
     RecoveryKeyRequired,
+    RecoveryKeyInvalid,
     KeyStoreFailure,
+    DeviceKeyMissing,
     DeviceKeyInvalid,
     NotFound,
     NotReady,
@@ -3210,22 +4084,25 @@ class FfiConverterTypeCoreErrorCode: FfiConverterRustBuffer<CoreErrorCode> {
             case 3: return CoreErrorCode.ProfileAlreadyExists;
             case 4: return CoreErrorCode.ProfileLocked;
             case 5: return CoreErrorCode.InvalidCredentials;
-            case 6: return CoreErrorCode.RecoveryKeyRequired;
-            case 7: return CoreErrorCode.KeyStoreFailure;
-            case 8: return CoreErrorCode.DeviceKeyInvalid;
-            case 9: return CoreErrorCode.NotFound;
-            case 10: return CoreErrorCode.NotReady;
-            case 11: return CoreErrorCode.Busy;
-            case 12: return CoreErrorCode.TooLarge;
-            case 13: return CoreErrorCode.PolicyDenied;
-            case 14: return CoreErrorCode.SoftLimitExceeded;
-            case 15: return CoreErrorCode.ShuttingDown;
-            case 16: return CoreErrorCode.CorruptData;
-            case 17: return CoreErrorCode.Io;
-            case 18: return CoreErrorCode.Internal;
-            case 19: return CoreErrorCode.Unsupported;
-            case 20: return CoreErrorCode.InvalidPairTicket;
-            case 21: return CoreErrorCode.VersionIncompatible;
+            case 6: return CoreErrorCode.WeakPassword;
+            case 7: return CoreErrorCode.RecoveryKeyRequired;
+            case 8: return CoreErrorCode.RecoveryKeyInvalid;
+            case 9: return CoreErrorCode.KeyStoreFailure;
+            case 10: return CoreErrorCode.DeviceKeyMissing;
+            case 11: return CoreErrorCode.DeviceKeyInvalid;
+            case 12: return CoreErrorCode.NotFound;
+            case 13: return CoreErrorCode.NotReady;
+            case 14: return CoreErrorCode.Busy;
+            case 15: return CoreErrorCode.TooLarge;
+            case 16: return CoreErrorCode.PolicyDenied;
+            case 17: return CoreErrorCode.SoftLimitExceeded;
+            case 18: return CoreErrorCode.ShuttingDown;
+            case 19: return CoreErrorCode.CorruptData;
+            case 20: return CoreErrorCode.Io;
+            case 21: return CoreErrorCode.Internal;
+            case 22: return CoreErrorCode.Unsupported;
+            case 23: return CoreErrorCode.InvalidPairTicket;
+            case 24: return CoreErrorCode.VersionIncompatible;
             default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeCoreErrorCode.Read()", value));
         }
     }
@@ -3241,22 +4118,25 @@ class FfiConverterTypeCoreErrorCode: FfiConverterRustBuffer<CoreErrorCode> {
             case CoreErrorCode.ProfileAlreadyExists: stream.WriteInt(3); break;
             case CoreErrorCode.ProfileLocked: stream.WriteInt(4); break;
             case CoreErrorCode.InvalidCredentials: stream.WriteInt(5); break;
-            case CoreErrorCode.RecoveryKeyRequired: stream.WriteInt(6); break;
-            case CoreErrorCode.KeyStoreFailure: stream.WriteInt(7); break;
-            case CoreErrorCode.DeviceKeyInvalid: stream.WriteInt(8); break;
-            case CoreErrorCode.NotFound: stream.WriteInt(9); break;
-            case CoreErrorCode.NotReady: stream.WriteInt(10); break;
-            case CoreErrorCode.Busy: stream.WriteInt(11); break;
-            case CoreErrorCode.TooLarge: stream.WriteInt(12); break;
-            case CoreErrorCode.PolicyDenied: stream.WriteInt(13); break;
-            case CoreErrorCode.SoftLimitExceeded: stream.WriteInt(14); break;
-            case CoreErrorCode.ShuttingDown: stream.WriteInt(15); break;
-            case CoreErrorCode.CorruptData: stream.WriteInt(16); break;
-            case CoreErrorCode.Io: stream.WriteInt(17); break;
-            case CoreErrorCode.Internal: stream.WriteInt(18); break;
-            case CoreErrorCode.Unsupported: stream.WriteInt(19); break;
-            case CoreErrorCode.InvalidPairTicket: stream.WriteInt(20); break;
-            case CoreErrorCode.VersionIncompatible: stream.WriteInt(21); break;
+            case CoreErrorCode.WeakPassword: stream.WriteInt(6); break;
+            case CoreErrorCode.RecoveryKeyRequired: stream.WriteInt(7); break;
+            case CoreErrorCode.RecoveryKeyInvalid: stream.WriteInt(8); break;
+            case CoreErrorCode.KeyStoreFailure: stream.WriteInt(9); break;
+            case CoreErrorCode.DeviceKeyMissing: stream.WriteInt(10); break;
+            case CoreErrorCode.DeviceKeyInvalid: stream.WriteInt(11); break;
+            case CoreErrorCode.NotFound: stream.WriteInt(12); break;
+            case CoreErrorCode.NotReady: stream.WriteInt(13); break;
+            case CoreErrorCode.Busy: stream.WriteInt(14); break;
+            case CoreErrorCode.TooLarge: stream.WriteInt(15); break;
+            case CoreErrorCode.PolicyDenied: stream.WriteInt(16); break;
+            case CoreErrorCode.SoftLimitExceeded: stream.WriteInt(17); break;
+            case CoreErrorCode.ShuttingDown: stream.WriteInt(18); break;
+            case CoreErrorCode.CorruptData: stream.WriteInt(19); break;
+            case CoreErrorCode.Io: stream.WriteInt(20); break;
+            case CoreErrorCode.Internal: stream.WriteInt(21); break;
+            case CoreErrorCode.Unsupported: stream.WriteInt(22); break;
+            case CoreErrorCode.InvalidPairTicket: stream.WriteInt(23); break;
+            case CoreErrorCode.VersionIncompatible: stream.WriteInt(24); break;
             default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeCoreErrorCode.Write()", value));
         }
     }
@@ -3282,6 +4162,14 @@ public record CoreEvent {
         ulong DroppedCount
     ) : CoreEvent {}
     
+    public record PolicyUpdated (
+        ProfilePolicy Policy
+    ) : CoreEvent {}
+    
+    public record AccountKeyRotated (
+        ulong AccountKeyEpoch
+    ) : CoreEvent {}
+    
 
     
 }
@@ -3301,6 +4189,14 @@ class FfiConverterTypeCoreEvent : FfiConverterRustBuffer<CoreEvent>{
                 return new CoreEvent.StreamGap(
                     FfiConverterUInt64.INSTANCE.Read(stream)
                 );
+            case 3:
+                return new CoreEvent.PolicyUpdated(
+                    FfiConverterTypeProfilePolicy.INSTANCE.Read(stream)
+                );
+            case 4:
+                return new CoreEvent.AccountKeyRotated(
+                    FfiConverterUInt64.INSTANCE.Read(stream)
+                );
             default:
                 throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeCoreEvent.Read()", value));
         }
@@ -3315,6 +4211,12 @@ class FfiConverterTypeCoreEvent : FfiConverterRustBuffer<CoreEvent>{
             case CoreEvent.StreamGap variant_value:
                 return 4
                     + FfiConverterUInt64.INSTANCE.AllocationSize(variant_value.DroppedCount);
+            case CoreEvent.PolicyUpdated variant_value:
+                return 4
+                    + FfiConverterTypeProfilePolicy.INSTANCE.AllocationSize(variant_value.Policy);
+            case CoreEvent.AccountKeyRotated variant_value:
+                return 4
+                    + FfiConverterUInt64.INSTANCE.AllocationSize(variant_value.AccountKeyEpoch);
             default:
                 throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeCoreEvent.AllocationSize()", value));
         }
@@ -3330,6 +4232,14 @@ class FfiConverterTypeCoreEvent : FfiConverterRustBuffer<CoreEvent>{
             case CoreEvent.StreamGap variant_value:
                 stream.WriteInt(2);
                 FfiConverterUInt64.INSTANCE.Write(variant_value.DroppedCount, stream);
+                break;
+            case CoreEvent.PolicyUpdated variant_value:
+                stream.WriteInt(3);
+                FfiConverterTypeProfilePolicy.INSTANCE.Write(variant_value.Policy, stream);
+                break;
+            case CoreEvent.AccountKeyRotated variant_value:
+                stream.WriteInt(4);
+                FfiConverterUInt64.INSTANCE.Write(variant_value.AccountKeyEpoch, stream);
                 break;
             default:
                 throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeCoreEvent.Write()", value));
@@ -3525,6 +4435,201 @@ class FfiConverterTypeLogSource: FfiConverterRustBuffer<LogSource> {
             case LogSource.Bootstrap: stream.WriteInt(4); break;
             case LogSource.LogStore: stream.WriteInt(5); break;
             default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeLogSource.Write()", value));
+        }
+    }
+}
+
+
+
+
+
+
+
+/// <summary>
+/// 目标目录同名冲突处理方式。
+/// </summary>
+public enum NameConflictPolicy: int {
+    AutoSuffix,
+    Reject
+}
+
+class FfiConverterTypeNameConflictPolicy: FfiConverterRustBuffer<NameConflictPolicy> {
+    public static FfiConverterTypeNameConflictPolicy INSTANCE = new FfiConverterTypeNameConflictPolicy();
+
+    public override NameConflictPolicy Read(BigEndianStream stream) {
+        var value = stream.ReadInt();
+        switch (value) {
+            case 1: return NameConflictPolicy.AutoSuffix;
+            case 2: return NameConflictPolicy.Reject;
+            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeNameConflictPolicy.Read()", value));
+        }
+    }
+
+    public override int AllocationSize(NameConflictPolicy value) {
+        return 4;
+    }
+
+    public override void Write(NameConflictPolicy value, BigEndianStream stream) {
+        switch (value) {
+            case NameConflictPolicy.AutoSuffix: stream.WriteInt(1); break;
+            case NameConflictPolicy.Reject: stream.WriteInt(2); break;
+            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeNameConflictPolicy.Write()", value));
+        }
+    }
+}
+
+
+
+
+
+
+
+/// <summary>
+/// 本地 Endpoint 的 Relay 选择。
+/// </summary>
+public record RelayConfig {
+    
+    public record Disabled: RelayConfig {}
+    
+    
+    public record Custom (
+        string[] Urls
+    ) : RelayConfig {}
+    
+    public record Default: RelayConfig {}
+    
+    
+
+    
+}
+
+class FfiConverterTypeRelayConfig : FfiConverterRustBuffer<RelayConfig>{
+    public static FfiConverterRustBuffer<RelayConfig> INSTANCE = new FfiConverterTypeRelayConfig();
+
+    public override RelayConfig Read(BigEndianStream stream) {
+        var value = stream.ReadInt();
+        switch (value) {
+            case 1:
+                return new RelayConfig.Disabled(
+                );
+            case 2:
+                return new RelayConfig.Custom(
+                    FfiConverterSequenceString.INSTANCE.Read(stream)
+                );
+            case 3:
+                return new RelayConfig.Default(
+                );
+            default:
+                throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeRelayConfig.Read()", value));
+        }
+    }
+
+    public override int AllocationSize(RelayConfig value) {
+        switch (value) {
+            case RelayConfig.Disabled variant_value:
+                return 4;
+            case RelayConfig.Custom variant_value:
+                return 4
+                    + FfiConverterSequenceString.INSTANCE.AllocationSize(variant_value.Urls);
+            case RelayConfig.Default variant_value:
+                return 4;
+            default:
+                throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeRelayConfig.AllocationSize()", value));
+        }
+    }
+
+    public override void Write(RelayConfig value, BigEndianStream stream) {
+        switch (value) {
+            case RelayConfig.Disabled variant_value:
+                stream.WriteInt(1);
+                break;
+            case RelayConfig.Custom variant_value:
+                stream.WriteInt(2);
+                FfiConverterSequenceString.INSTANCE.Write(variant_value.Urls, stream);
+                break;
+            case RelayConfig.Default variant_value:
+                stream.WriteInt(3);
+                break;
+            default:
+                throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeRelayConfig.Write()", value));
+        }
+    }
+}
+
+
+
+
+
+
+
+/// <summary>
+/// 新到达传输邀约的接受方式。
+/// </summary>
+public enum TransferAcceptPolicy: int {
+    ManualApprove,
+    AutoAcceptTrusted
+}
+
+class FfiConverterTypeTransferAcceptPolicy: FfiConverterRustBuffer<TransferAcceptPolicy> {
+    public static FfiConverterTypeTransferAcceptPolicy INSTANCE = new FfiConverterTypeTransferAcceptPolicy();
+
+    public override TransferAcceptPolicy Read(BigEndianStream stream) {
+        var value = stream.ReadInt();
+        switch (value) {
+            case 1: return TransferAcceptPolicy.ManualApprove;
+            case 2: return TransferAcceptPolicy.AutoAcceptTrusted;
+            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeTransferAcceptPolicy.Read()", value));
+        }
+    }
+
+    public override int AllocationSize(TransferAcceptPolicy value) {
+        return 4;
+    }
+
+    public override void Write(TransferAcceptPolicy value, BigEndianStream stream) {
+        switch (value) {
+            case TransferAcceptPolicy.ManualApprove: stream.WriteInt(1); break;
+            case TransferAcceptPolicy.AutoAcceptTrusted: stream.WriteInt(2); break;
+            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeTransferAcceptPolicy.Write()", value));
+        }
+    }
+}
+
+
+
+
+
+
+
+/// <summary>
+/// 未知对端成为可信对端的方式。
+/// </summary>
+public enum TrustPolicyMode: int {
+    ManualApprove,
+    AutoTrustSameAccount
+}
+
+class FfiConverterTypeTrustPolicyMode: FfiConverterRustBuffer<TrustPolicyMode> {
+    public static FfiConverterTypeTrustPolicyMode INSTANCE = new FfiConverterTypeTrustPolicyMode();
+
+    public override TrustPolicyMode Read(BigEndianStream stream) {
+        var value = stream.ReadInt();
+        switch (value) {
+            case 1: return TrustPolicyMode.ManualApprove;
+            case 2: return TrustPolicyMode.AutoTrustSameAccount;
+            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeTrustPolicyMode.Read()", value));
+        }
+    }
+
+    public override int AllocationSize(TrustPolicyMode value) {
+        return 4;
+    }
+
+    public override void Write(TrustPolicyMode value, BigEndianStream stream) {
+        switch (value) {
+            case TrustPolicyMode.ManualApprove: stream.WriteInt(1); break;
+            case TrustPolicyMode.AutoTrustSameAccount: stream.WriteInt(2); break;
+            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeTrustPolicyMode.Write()", value));
         }
     }
 }
@@ -4060,6 +5165,393 @@ class FfiConverterOptionalByteArray: FfiConverterRustBuffer<byte[]?> {
 
 
 
+class FfiConverterOptionalTypeCachePolicy: FfiConverterRustBuffer<CachePolicy?> {
+    public static FfiConverterOptionalTypeCachePolicy INSTANCE = new FfiConverterOptionalTypeCachePolicy();
+
+    public override CachePolicy? Read(BigEndianStream stream) {
+        if (stream.ReadByte() == 0) {
+            return null;
+        }
+        return FfiConverterTypeCachePolicy.INSTANCE.Read(stream);
+    }
+
+    public override int AllocationSize(CachePolicy? value) {
+        if (value == null) {
+            return 1;
+        } else {
+            return 1 + FfiConverterTypeCachePolicy.INSTANCE.AllocationSize((CachePolicy)value);
+        }
+    }
+
+    public override void Write(CachePolicy? value, BigEndianStream stream) {
+        if (value == null) {
+            stream.WriteByte(0);
+        } else {
+            stream.WriteByte(1);
+            FfiConverterTypeCachePolicy.INSTANCE.Write((CachePolicy)value, stream);
+        }
+    }
+}
+
+
+
+
+class FfiConverterOptionalTypeCapturePolicy: FfiConverterRustBuffer<CapturePolicy?> {
+    public static FfiConverterOptionalTypeCapturePolicy INSTANCE = new FfiConverterOptionalTypeCapturePolicy();
+
+    public override CapturePolicy? Read(BigEndianStream stream) {
+        if (stream.ReadByte() == 0) {
+            return null;
+        }
+        return FfiConverterTypeCapturePolicy.INSTANCE.Read(stream);
+    }
+
+    public override int AllocationSize(CapturePolicy? value) {
+        if (value == null) {
+            return 1;
+        } else {
+            return 1 + FfiConverterTypeCapturePolicy.INSTANCE.AllocationSize((CapturePolicy)value);
+        }
+    }
+
+    public override void Write(CapturePolicy? value, BigEndianStream stream) {
+        if (value == null) {
+            stream.WriteByte(0);
+        } else {
+            stream.WriteByte(1);
+            FfiConverterTypeCapturePolicy.INSTANCE.Write((CapturePolicy)value, stream);
+        }
+    }
+}
+
+
+
+
+class FfiConverterOptionalTypeHistoryPolicy: FfiConverterRustBuffer<HistoryPolicy?> {
+    public static FfiConverterOptionalTypeHistoryPolicy INSTANCE = new FfiConverterOptionalTypeHistoryPolicy();
+
+    public override HistoryPolicy? Read(BigEndianStream stream) {
+        if (stream.ReadByte() == 0) {
+            return null;
+        }
+        return FfiConverterTypeHistoryPolicy.INSTANCE.Read(stream);
+    }
+
+    public override int AllocationSize(HistoryPolicy? value) {
+        if (value == null) {
+            return 1;
+        } else {
+            return 1 + FfiConverterTypeHistoryPolicy.INSTANCE.AllocationSize((HistoryPolicy)value);
+        }
+    }
+
+    public override void Write(HistoryPolicy? value, BigEndianStream stream) {
+        if (value == null) {
+            stream.WriteByte(0);
+        } else {
+            stream.WriteByte(1);
+            FfiConverterTypeHistoryPolicy.INSTANCE.Write((HistoryPolicy)value, stream);
+        }
+    }
+}
+
+
+
+
+class FfiConverterOptionalTypeLimitsPolicy: FfiConverterRustBuffer<LimitsPolicy?> {
+    public static FfiConverterOptionalTypeLimitsPolicy INSTANCE = new FfiConverterOptionalTypeLimitsPolicy();
+
+    public override LimitsPolicy? Read(BigEndianStream stream) {
+        if (stream.ReadByte() == 0) {
+            return null;
+        }
+        return FfiConverterTypeLimitsPolicy.INSTANCE.Read(stream);
+    }
+
+    public override int AllocationSize(LimitsPolicy? value) {
+        if (value == null) {
+            return 1;
+        } else {
+            return 1 + FfiConverterTypeLimitsPolicy.INSTANCE.AllocationSize((LimitsPolicy)value);
+        }
+    }
+
+    public override void Write(LimitsPolicy? value, BigEndianStream stream) {
+        if (value == null) {
+            stream.WriteByte(0);
+        } else {
+            stream.WriteByte(1);
+            FfiConverterTypeLimitsPolicy.INSTANCE.Write((LimitsPolicy)value, stream);
+        }
+    }
+}
+
+
+
+
+class FfiConverterOptionalTypeNetworkPolicy: FfiConverterRustBuffer<NetworkPolicy?> {
+    public static FfiConverterOptionalTypeNetworkPolicy INSTANCE = new FfiConverterOptionalTypeNetworkPolicy();
+
+    public override NetworkPolicy? Read(BigEndianStream stream) {
+        if (stream.ReadByte() == 0) {
+            return null;
+        }
+        return FfiConverterTypeNetworkPolicy.INSTANCE.Read(stream);
+    }
+
+    public override int AllocationSize(NetworkPolicy? value) {
+        if (value == null) {
+            return 1;
+        } else {
+            return 1 + FfiConverterTypeNetworkPolicy.INSTANCE.AllocationSize((NetworkPolicy)value);
+        }
+    }
+
+    public override void Write(NetworkPolicy? value, BigEndianStream stream) {
+        if (value == null) {
+            stream.WriteByte(0);
+        } else {
+            stream.WriteByte(1);
+            FfiConverterTypeNetworkPolicy.INSTANCE.Write((NetworkPolicy)value, stream);
+        }
+    }
+}
+
+
+
+
+class FfiConverterOptionalTypePeersPolicy: FfiConverterRustBuffer<PeersPolicy?> {
+    public static FfiConverterOptionalTypePeersPolicy INSTANCE = new FfiConverterOptionalTypePeersPolicy();
+
+    public override PeersPolicy? Read(BigEndianStream stream) {
+        if (stream.ReadByte() == 0) {
+            return null;
+        }
+        return FfiConverterTypePeersPolicy.INSTANCE.Read(stream);
+    }
+
+    public override int AllocationSize(PeersPolicy? value) {
+        if (value == null) {
+            return 1;
+        } else {
+            return 1 + FfiConverterTypePeersPolicy.INSTANCE.AllocationSize((PeersPolicy)value);
+        }
+    }
+
+    public override void Write(PeersPolicy? value, BigEndianStream stream) {
+        if (value == null) {
+            stream.WriteByte(0);
+        } else {
+            stream.WriteByte(1);
+            FfiConverterTypePeersPolicy.INSTANCE.Write((PeersPolicy)value, stream);
+        }
+    }
+}
+
+
+
+
+class FfiConverterOptionalTypeSearchPolicy: FfiConverterRustBuffer<SearchPolicy?> {
+    public static FfiConverterOptionalTypeSearchPolicy INSTANCE = new FfiConverterOptionalTypeSearchPolicy();
+
+    public override SearchPolicy? Read(BigEndianStream stream) {
+        if (stream.ReadByte() == 0) {
+            return null;
+        }
+        return FfiConverterTypeSearchPolicy.INSTANCE.Read(stream);
+    }
+
+    public override int AllocationSize(SearchPolicy? value) {
+        if (value == null) {
+            return 1;
+        } else {
+            return 1 + FfiConverterTypeSearchPolicy.INSTANCE.AllocationSize((SearchPolicy)value);
+        }
+    }
+
+    public override void Write(SearchPolicy? value, BigEndianStream stream) {
+        if (value == null) {
+            stream.WriteByte(0);
+        } else {
+            stream.WriteByte(1);
+            FfiConverterTypeSearchPolicy.INSTANCE.Write((SearchPolicy)value, stream);
+        }
+    }
+}
+
+
+
+
+class FfiConverterOptionalTypeSyncPolicy: FfiConverterRustBuffer<SyncPolicy?> {
+    public static FfiConverterOptionalTypeSyncPolicy INSTANCE = new FfiConverterOptionalTypeSyncPolicy();
+
+    public override SyncPolicy? Read(BigEndianStream stream) {
+        if (stream.ReadByte() == 0) {
+            return null;
+        }
+        return FfiConverterTypeSyncPolicy.INSTANCE.Read(stream);
+    }
+
+    public override int AllocationSize(SyncPolicy? value) {
+        if (value == null) {
+            return 1;
+        } else {
+            return 1 + FfiConverterTypeSyncPolicy.INSTANCE.AllocationSize((SyncPolicy)value);
+        }
+    }
+
+    public override void Write(SyncPolicy? value, BigEndianStream stream) {
+        if (value == null) {
+            stream.WriteByte(0);
+        } else {
+            stream.WriteByte(1);
+            FfiConverterTypeSyncPolicy.INSTANCE.Write((SyncPolicy)value, stream);
+        }
+    }
+}
+
+
+
+
+class FfiConverterOptionalTypeTransferPolicy: FfiConverterRustBuffer<TransferPolicy?> {
+    public static FfiConverterOptionalTypeTransferPolicy INSTANCE = new FfiConverterOptionalTypeTransferPolicy();
+
+    public override TransferPolicy? Read(BigEndianStream stream) {
+        if (stream.ReadByte() == 0) {
+            return null;
+        }
+        return FfiConverterTypeTransferPolicy.INSTANCE.Read(stream);
+    }
+
+    public override int AllocationSize(TransferPolicy? value) {
+        if (value == null) {
+            return 1;
+        } else {
+            return 1 + FfiConverterTypeTransferPolicy.INSTANCE.AllocationSize((TransferPolicy)value);
+        }
+    }
+
+    public override void Write(TransferPolicy? value, BigEndianStream stream) {
+        if (value == null) {
+            stream.WriteByte(0);
+        } else {
+            stream.WriteByte(1);
+            FfiConverterTypeTransferPolicy.INSTANCE.Write((TransferPolicy)value, stream);
+        }
+    }
+}
+
+
+
+
+class FfiConverterOptionalTypeTrustPolicy: FfiConverterRustBuffer<TrustPolicy?> {
+    public static FfiConverterOptionalTypeTrustPolicy INSTANCE = new FfiConverterOptionalTypeTrustPolicy();
+
+    public override TrustPolicy? Read(BigEndianStream stream) {
+        if (stream.ReadByte() == 0) {
+            return null;
+        }
+        return FfiConverterTypeTrustPolicy.INSTANCE.Read(stream);
+    }
+
+    public override int AllocationSize(TrustPolicy? value) {
+        if (value == null) {
+            return 1;
+        } else {
+            return 1 + FfiConverterTypeTrustPolicy.INSTANCE.AllocationSize((TrustPolicy)value);
+        }
+    }
+
+    public override void Write(TrustPolicy? value, BigEndianStream stream) {
+        if (value == null) {
+            stream.WriteByte(0);
+        } else {
+            stream.WriteByte(1);
+            FfiConverterTypeTrustPolicy.INSTANCE.Write((TrustPolicy)value, stream);
+        }
+    }
+}
+
+
+
+
+class FfiConverterOptionalTypeLogLevel: FfiConverterRustBuffer<LogLevel?> {
+    public static FfiConverterOptionalTypeLogLevel INSTANCE = new FfiConverterOptionalTypeLogLevel();
+
+    public override LogLevel? Read(BigEndianStream stream) {
+        if (stream.ReadByte() == 0) {
+            return null;
+        }
+        return FfiConverterTypeLogLevel.INSTANCE.Read(stream);
+    }
+
+    public override int AllocationSize(LogLevel? value) {
+        if (value == null) {
+            return 1;
+        } else {
+            return 1 + FfiConverterTypeLogLevel.INSTANCE.AllocationSize((LogLevel)value);
+        }
+    }
+
+    public override void Write(LogLevel? value, BigEndianStream stream) {
+        if (value == null) {
+            stream.WriteByte(0);
+        } else {
+            stream.WriteByte(1);
+            FfiConverterTypeLogLevel.INSTANCE.Write((LogLevel)value, stream);
+        }
+    }
+}
+
+
+
+
+class FfiConverterSequenceString: FfiConverterRustBuffer<string[]> {
+    public static FfiConverterSequenceString INSTANCE = new FfiConverterSequenceString();
+
+    public override string[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new string[length];
+        var readFn = FfiConverterString.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(string[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterString.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(string[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterString.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+
+
+
 class FfiConverterSequenceTypeGcScopeReport: FfiConverterRustBuffer<GcScopeReport[]> {
     public static FfiConverterSequenceTypeGcScopeReport INSTANCE = new FfiConverterSequenceTypeGcScopeReport();
 
@@ -4336,6 +5828,17 @@ public static class CbCoreMethods {
     _UniffiHelpers.RustCallWithError(FfiConverterTypeCoreError.INSTANCE, (ref UniffiRustCallStatus _status) =>
     _UniFFILib.uniffi_cb_core_ffi_fn_func_delete_profile(FfiConverterString.INSTANCE.Lower(@dataRoot), FfiConverterString.INSTANCE.Lower(@profileId), FfiConverterTypeKeyStoreProvider.INSTANCE.Lower(@keyStore), ref _status)
 );
+    }
+
+
+    /// <summary>
+    /// 生成一个 160-bit 恢复密钥（`XXXX-XXXX-...` 显示形式）。
+    /// </summary>
+    public static string GenerateRecoveryKey() {
+        return FfiConverterString.INSTANCE.Lift(
+    _UniffiHelpers.RustCall( (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_cb_core_ffi_fn_func_generate_recovery_key( ref _status)
+));
     }
 
 

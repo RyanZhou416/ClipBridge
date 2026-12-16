@@ -3,25 +3,29 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
 use serde::Serialize;
-use zeroize::Zeroizing;
 
 use crate::api::error::CoreError;
 use crate::api::events::{
 	CoreEvent, CoreEventEnvelope, EventSinkPort, KeyStorePort, LogLevel, LogRecord, LogSinkPort,
 	LogSource,
 };
+use crate::api::identity::{open_profile, prepare_auth, rotate_blocking, CoreSecrets};
 use crate::api::types::{
 	BlobLeaseInfo, BlobOpenKind, BlobReceipt, CoreConfig, CorePhase, GcReport, GcScope,
-	GcScopeReport, HealthSnapshot, ProfileSummary, ShutdownReport,
+	GcScopeReport, HealthSnapshot, ProfileSummary, RotatePasswordOutcome, RotatePasswordRequest,
+	ShutdownReport,
 };
+use crate::identity::account::canonicalize_account_uid;
+use crate::policy::{self, PolicyPatch, ProfilePolicy};
 use crate::runtime::health::HealthCounters;
 use crate::runtime::lifecycle::{Lifecycle, ProfileLock};
+use crate::runtime::tasks;
 use crate::store::blobs::BlobStore;
+use crate::store::db::StateDb;
 use crate::store::profiles;
 use crate::util::path;
-use crate::util::rng;
 use crate::util::time::now_ms;
 
 /// List every Profile indexed under `data_root`.
@@ -38,10 +42,21 @@ pub fn delete_profile(
 	profiles::delete_profile(Path::new(data_root), profile_id, key_store)
 }
 
+/// Generate a fresh 160-bit recovery key in `XXXX-...` display form.
+pub fn generate_recovery_key() -> String {
+	crate::identity::recovery::generate_recovery_key().to_string()
+}
+
 /// One running Core bound to exactly one Profile.
 pub struct Core {
 	instance_id: u64,
 	profile_id: String,
+	data_root: PathBuf,
+	canonical_account_uid: String,
+	endpoint_id: String,
+	state_db: Arc<StateDb>,
+	policy: RwLock<ProfilePolicy>,
+	secrets: Mutex<Option<CoreSecrets>>,
 	lifecycle: Lifecycle,
 	health: Arc<HealthCounters>,
 	blobs: BlobStore,
@@ -59,20 +74,29 @@ impl Core {
 		log_sink: Arc<dyn LogSinkPort>,
 	) -> Result<Arc<Self>, CoreError> {
 		validate_config(&config)?;
-		let profile_dir = profiles::ensure_profile_on_open(Path::new(&config.data_root), &config)?;
+		let canonical_uid = canonicalize_account_uid(&config.account_uid)?;
+		let auth = prepare_auth(&config.auth, &canonical_uid)?;
+		let prepared = profiles::prepare_profile_open(Path::new(&config.data_root), &config)?;
 		let lock = ProfileLock::acquire(
-			&profile_dir,
+			&prepared.profile_dir,
 			&config.profile_id,
 			config.instance_id,
 			now_ms(),
 		)?;
-		ensure_device_key(key_store, &config.profile_id)?;
-
 		let health = Arc::new(HealthCounters::new(now_ms()));
-		let blobs = BlobStore::new(&profile_dir, Arc::clone(&health))?;
+		let blobs = BlobStore::new(&prepared.profile_dir, Arc::clone(&health))?;
+		let (state_db, policy, secrets) =
+			open_profile(&prepared, &config, key_store, &canonical_uid, &auth)?;
+		let endpoint_id = secrets.device.endpoint_id().to_owned();
 		let core = Arc::new(Self {
 			instance_id: config.instance_id,
 			profile_id: config.profile_id,
+			data_root: prepared.data_root,
+			canonical_account_uid: canonical_uid,
+			endpoint_id,
+			state_db,
+			policy: RwLock::new(policy),
+			secrets: Mutex::new(Some(secrets)),
 			lifecycle: Lifecycle::new(),
 			health,
 			blobs,
@@ -99,10 +123,68 @@ impl Core {
 		&self.profile_id
 	}
 
+	pub fn endpoint_id(&self) -> &str {
+		&self.endpoint_id
+	}
+
+	/// Snapshot of the in-memory policy (pure memory read, zero SQL).
+	pub fn get_policy(&self) -> Result<ProfilePolicy, CoreError> {
+		Ok(self.policy.read().clone())
+	}
+
 	/// Lock-free health snapshot (atomics only, no SQL, no file I/O).
 	pub fn health_snapshot(&self) -> HealthSnapshot {
 		self.health
 			.snapshot(self.lifecycle.phase(), &self.profile_id, self.instance_id)
+	}
+
+	/// Merge, validate and persist a section-replacement policy patch.
+	pub async fn update_policy(&self, patch: PolicyPatch) -> Result<ProfilePolicy, CoreError> {
+		self.ensure_running()?;
+		let current = self.policy.read().clone();
+		let data_root = self.data_root.clone();
+		let state_db = Arc::clone(&self.state_db);
+		let next = tasks::run_blocking(move || {
+			let next = policy::apply_and_validate_patch(&current, &patch, &data_root)?;
+			let kvs = policy::patch_to_kvs(&patch)?;
+			state_db.write_policy_kvs(&kvs, now_ms())?;
+			Ok(next)
+		})
+		.await?;
+		*self.policy.write() = next.clone();
+		self.emit_event(CoreEvent::PolicyUpdated {
+			policy: next.clone(),
+		});
+		Ok(next)
+	}
+
+	/// Re-wrap every `SpaceKey` with a new password and advance `key_epoch`.
+	pub async fn rotate_account_password(
+		&self,
+		req: RotatePasswordRequest,
+	) -> Result<RotatePasswordOutcome, CoreError> {
+		self.ensure_running()?;
+		let canonical_uid = self.canonical_account_uid.clone();
+		let state_db = Arc::clone(&self.state_db);
+		let (outcome, ark) = tasks::run_blocking(move || {
+			rotate_blocking(
+				&state_db,
+				&canonical_uid,
+				&req.old_password,
+				&req.new_password,
+			)
+		})
+		.await?;
+		let mut guard = self.secrets.lock();
+		let Some(secrets) = guard.as_mut() else {
+			return Err(CoreError::ShuttingDown);
+		};
+		secrets.ark = ark;
+		drop(guard);
+		self.emit_event(CoreEvent::AccountKeyRotated {
+			account_key_epoch: outcome.account_key_epoch,
+		});
+		Ok(outcome)
 	}
 
 	/// Stop the Core. Calling it again after it reached `Stopped` is a no-op
@@ -127,6 +209,9 @@ impl Core {
 		);
 
 		let released_leases = self.blobs.release_all();
+		// Close the state.db writer thread before releasing `.profile.lock`.
+		self.state_db.shutdown();
+		drop(self.secrets.lock().take());
 		let lock_released = {
 			let mut lock = self.lock.lock();
 			lock.take().is_some()
@@ -300,38 +385,11 @@ fn validate_config(config: &CoreConfig) -> Result<(), CoreError> {
 			reason: "device_name must not be empty".to_owned(),
 		});
 	}
-	if config.account_uid.trim().is_empty() {
-		return Err(CoreError::InvalidArgument {
-			reason: "account_uid must not be empty".to_owned(),
-		});
-	}
 	path::validate_profile_id(&config.profile_id)
 		.map_err(|reason| CoreError::InvalidArgument { reason })?;
 	path::validate_abs_dir(&config.data_root)
 		.map(|_| ())
 		.map_err(|reason| CoreError::InvalidArgument { reason })
-}
-
-fn ensure_device_key(key_store: &dyn KeyStorePort, profile_id: &str) -> Result<(), CoreError> {
-	match key_store.load_device_key(profile_id)? {
-		Some(device_key) => {
-			let device_key = Zeroizing::new(device_key);
-			if device_key.len() != 32 {
-				return Err(CoreError::DeviceKeyInvalid {
-					reason: format!(
-						"expected a 32-byte device key, got {} bytes",
-						device_key.len()
-					),
-				});
-			}
-		}
-		None => {
-			let mut seed = Zeroizing::new([0u8; 32]);
-			rng::fill_bytes(&mut seed[..]);
-			key_store.store_device_key(profile_id, &seed[..])?;
-		}
-	}
-	Ok(())
 }
 
 #[derive(Serialize)]

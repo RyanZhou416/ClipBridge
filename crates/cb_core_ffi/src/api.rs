@@ -14,6 +14,9 @@ use crate::callback_gate::{
 };
 use crate::data_plane;
 use crate::error::CoreError;
+use crate::policy_types::{
+	PolicyPatch, ProfilePolicy, RotatePasswordOutcome, RotatePasswordRequest,
+};
 use crate::types::{CoreConfig, GcReport, GcScope, HealthSnapshot, ProfileSummary, ShutdownReport};
 
 /// 读取 `<data_root>/profiles.json` 中的 Profile 元数据列表。
@@ -37,6 +40,12 @@ pub fn delete_profile(
 	let adapter = KeyStoreDirectAdapter::new(key_store);
 	cb_core::api::delete_profile(&data_root, &profile_id, &adapter)?;
 	Ok(())
+}
+
+/// 生成一个 160-bit 恢复密钥（`XXXX-XXXX-...` 显示形式）。
+#[uniffi::export]
+pub fn generate_recovery_key() -> String {
+	cb_core::api::generate_recovery_key()
 }
 
 /// 一个运行中的 Core 实例的控制面句柄。
@@ -95,6 +104,16 @@ impl CoreClient {
 		self.core.health_snapshot().into()
 	}
 
+	/// 本 Profile 的 64 字符小写 hex `endpoint_id`。
+	pub fn endpoint_id(&self) -> String {
+		self.core.endpoint_id().to_owned()
+	}
+
+	/// 读取当前内存中的策略快照（零 SQL）。
+	pub fn get_policy(&self) -> Result<ProfilePolicy, CoreError> {
+		self.core.get_policy().map(Into::into).map_err(Into::into)
+	}
+
 	/// 关闭实例并返回关闭报告；幂等。
 	///
 	/// 顺序：`core.shutdown()` → `gate.seal_and_drain()`（返回后零回调）→
@@ -120,6 +139,27 @@ impl CoreClient {
 	pub async fn trigger_gc(&self, scope: GcScope) -> Result<GcReport, CoreError> {
 		self.core
 			.trigger_gc(scope.into())
+			.await
+			.map(Into::into)
+			.map_err(Into::into)
+	}
+
+	/// 分节替换策略：校验、落盘、更新内存快照并发出 `PolicyUpdated`。
+	pub async fn update_policy(&self, patch: PolicyPatch) -> Result<ProfilePolicy, CoreError> {
+		self.core
+			.update_policy(patch.into())
+			.await
+			.map(Into::into)
+			.map_err(Into::into)
+	}
+
+	/// 重新输入旧口令后修改账号口令并推进 `account_key_epoch`。
+	pub async fn rotate_account_password(
+		&self,
+		req: RotatePasswordRequest,
+	) -> Result<RotatePasswordOutcome, CoreError> {
+		self.core
+			.rotate_account_password(req.into())
 			.await
 			.map(Into::into)
 			.map_err(Into::into)

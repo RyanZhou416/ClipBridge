@@ -79,6 +79,20 @@ pub struct ShutdownReport {
 	pub clean: bool,
 }
 
+/// 修改账号口令时必须重新输入的旧口令与新口令。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RotatePasswordRequest {
+	pub old_password: String,
+	pub new_password: String,
+}
+
+/// `rotate_account_password` 的结果：新的 `account_key_epoch` 与重包行数。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RotatePasswordOutcome {
+	pub account_key_epoch: u64,
+	pub rewrapped_spaces: u32,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BlobReceipt {
 	pub lease_id: u64,

@@ -1,0 +1,121 @@
+<UserControl
+    x:Class="ClipBridgeShell_CS.Views.AuthGateView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <ScrollViewer>
+        <Grid Padding="32">
+            <Border
+                MaxWidth="560"
+                Padding="28"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                CornerRadius="8">
+                <StackPanel Spacing="12">
+                    <TextBlock
+                        Style="{StaticResource PageTitleStyle}"
+                        Text="ClipBridge" />
+                    <ProgressRing
+                        Width="24"
+                        Height="24"
+                        HorizontalAlignment="Left"
+                        IsActive="{x:Bind ViewModel.IsBusy, Mode=OneWay}"
+                        Visibility="{x:Bind ViewModel.BusyVisibility, Mode=OneWay}" />
+                    <InfoBar
+                        IsClosable="False"
+                        IsOpen="{x:Bind ViewModel.HasError, Mode=OneWay}"
+                        Message="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"
+                        Severity="Error" />
+                    <InfoBar
+                        IsClosable="False"
+                        IsOpen="{x:Bind ViewModel.HasNotice, Mode=OneWay}"
+                        Message="{x:Bind ViewModel.Notice, Mode=OneWay}"
+                        Severity="Informational" />
+
+                    <StackPanel
+                        Spacing="12"
+                        Visibility="{x:Bind ViewModel.SetupVisibility, Mode=OneWay}">
+                        <TextBlock
+                            FontWeight="SemiBold"
+                            Text="Create your Profile" />
+                        <TextBlock
+                            Style="{StaticResource BodyTextStyle}"
+                            Text="Choose an account password of at least 12 characters. ClipBridge will show a one-time recovery key; store it safely." />
+                        <PasswordBox
+                            x:Name="SetupPasswordBox"
+                            Header="Account password"
+                            PlaceholderText="At least 12 characters" />
+                        <StackPanel
+                            Spacing="6"
+                            Visibility="{x:Bind ViewModel.RecoveryKeyVisibility, Mode=OneWay}">
+                            <TextBlock
+                                FontWeight="SemiBold"
+                                Text="Recovery key (shown once)" />
+                            <TextBlock
+                                FontFamily="Consolas"
+                                FontSize="20"
+                                IsTextSelectionEnabled="True"
+                                Text="{x:Bind ViewModel.RecoveryKey, Mode=OneWay}"
+                                TextWrapping="Wrap" />
+                            <TextBlock
+                                Style="{StaticResource BodyTextStyle}"
+                                Text="This key is the only way to recover your account if you forget the password. It is not stored on this device." />
+                        </StackPanel>
+                        <CheckBox
+                            Content="I have written down this recovery key"
+                            IsChecked="{x:Bind ViewModel.RecoveryKeyAcknowledged, Mode=TwoWay}" />
+                        <CheckBox
+                            Content="Remember the unlock credential on this device"
+                            IsChecked="{x:Bind ViewModel.RememberUnlock, Mode=TwoWay}" />
+                        <Button
+                            HorizontalAlignment="Left"
+                            Click="OnCreateClicked"
+                            Content="Create Profile"
+                            IsEnabled="{x:Bind ViewModel.CanCreate, Mode=OneWay}" />
+                    </StackPanel>
+
+                    <StackPanel
+                        Spacing="12"
+                        Visibility="{x:Bind ViewModel.LockedVisibility, Mode=OneWay}">
+                        <TextBlock
+                            FontWeight="SemiBold"
+                            Text="Unlock ClipBridge" />
+                        <TextBlock
+                            Style="{StaticResource BodyTextStyle}"
+                            Text="{x:Bind ViewModel.ProfileText, Mode=OneWay}" />
+                        <PasswordBox
+                            x:Name="UnlockPasswordBox"
+                            Header="Account password" />
+                        <CheckBox
+                            Content="Remember the unlock credential on this device"
+                            IsChecked="{x:Bind ViewModel.RememberUnlock, Mode=TwoWay}" />
+                        <Button
+                            HorizontalAlignment="Left"
+                            Click="OnUnlockClicked"
+                            Content="Unlock"
+                            IsEnabled="{x:Bind ViewModel.CanSubmit, Mode=OneWay}" />
+                        <Expander Header="Forgot the password? Recover with a recovery key">
+                            <StackPanel Spacing="12">
+                                <PasswordBox
+                                    x:Name="RecoveryKeyBox"
+                                    Header="Recovery key" />
+                                <PasswordBox
+                                    x:Name="NewPasswordBox"
+                                    Header="New account password"
+                                    PlaceholderText="At least 12 characters" />
+                                <Button
+                                    HorizontalAlignment="Left"
+                                    Click="OnRecoverClicked"
+                                    Content="Recover and set password"
+                                    IsEnabled="{x:Bind ViewModel.CanSubmit, Mode=OneWay}" />
+                            </StackPanel>
+                        </Expander>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </ScrollViewer>
+</UserControl>

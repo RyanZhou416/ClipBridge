@@ -16,8 +16,11 @@ pub enum CoreErrorCode {
 	ProfileAlreadyExists,
 	ProfileLocked,
 	InvalidCredentials,
+	WeakPassword,
 	RecoveryKeyRequired,
+	RecoveryKeyInvalid,
 	KeyStoreFailure,
+	DeviceKeyMissing,
 	DeviceKeyInvalid,
 	NotFound,
 	NotReady,
@@ -34,7 +37,7 @@ pub enum CoreErrorCode {
 	VersionIncompatible,
 }
 
-/// `cb_core::api::CoreError` 的跨语言投影（21 个变体，字段一一对应）。
+/// `cb_core::api::CoreError` 的跨语言投影（24 个变体，字段一一对应）。
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
 pub enum CoreError {
 	#[error("invalid argument: {reason}")]
@@ -47,10 +50,16 @@ pub enum CoreError {
 	ProfileLocked { profile_id: String },
 	#[error("invalid credentials")]
 	InvalidCredentials,
+	#[error("weak password: {reason}")]
+	WeakPassword { reason: String },
 	#[error("recovery key required")]
 	RecoveryKeyRequired,
+	#[error("recovery key invalid")]
+	RecoveryKeyInvalid,
 	#[error("key store failure: {reason}")]
 	KeyStoreFailure { reason: String },
+	#[error("device key missing for profile {profile_id}")]
+	DeviceKeyMissing { profile_id: String },
 	#[error("device key invalid: {reason}")]
 	DeviceKeyInvalid { reason: String },
 	#[error("not found: {reason}")]
@@ -90,8 +99,11 @@ pub fn core_error_code(err: CoreError) -> CoreErrorCode {
 		CoreError::ProfileAlreadyExists { .. } => CoreErrorCode::ProfileAlreadyExists,
 		CoreError::ProfileLocked { .. } => CoreErrorCode::ProfileLocked,
 		CoreError::InvalidCredentials => CoreErrorCode::InvalidCredentials,
+		CoreError::WeakPassword { .. } => CoreErrorCode::WeakPassword,
 		CoreError::RecoveryKeyRequired => CoreErrorCode::RecoveryKeyRequired,
+		CoreError::RecoveryKeyInvalid => CoreErrorCode::RecoveryKeyInvalid,
 		CoreError::KeyStoreFailure { .. } => CoreErrorCode::KeyStoreFailure,
+		CoreError::DeviceKeyMissing { .. } => CoreErrorCode::DeviceKeyMissing,
 		CoreError::DeviceKeyInvalid { .. } => CoreErrorCode::DeviceKeyInvalid,
 		CoreError::NotFound { .. } => CoreErrorCode::NotFound,
 		CoreError::NotReady { .. } => CoreErrorCode::NotReady,
@@ -119,8 +131,11 @@ impl From<ApiError> for CoreError {
 			}
 			ApiError::ProfileLocked { profile_id } => Self::ProfileLocked { profile_id },
 			ApiError::InvalidCredentials => Self::InvalidCredentials,
+			ApiError::WeakPassword { reason } => Self::WeakPassword { reason },
 			ApiError::RecoveryKeyRequired => Self::RecoveryKeyRequired,
+			ApiError::RecoveryKeyInvalid => Self::RecoveryKeyInvalid,
 			ApiError::KeyStoreFailure { reason } => Self::KeyStoreFailure { reason },
+			ApiError::DeviceKeyMissing { profile_id } => Self::DeviceKeyMissing { profile_id },
 			ApiError::DeviceKeyInvalid { reason } => Self::DeviceKeyInvalid { reason },
 			ApiError::NotFound { reason } => Self::NotFound { reason },
 			ApiError::NotReady { reason } => Self::NotReady { reason },
@@ -161,8 +176,11 @@ impl From<CoreError> for ApiError {
 			}
 			CoreError::ProfileLocked { profile_id } => Self::ProfileLocked { profile_id },
 			CoreError::InvalidCredentials => Self::InvalidCredentials,
+			CoreError::WeakPassword { reason } => Self::WeakPassword { reason },
 			CoreError::RecoveryKeyRequired => Self::RecoveryKeyRequired,
+			CoreError::RecoveryKeyInvalid => Self::RecoveryKeyInvalid,
 			CoreError::KeyStoreFailure { reason } => Self::KeyStoreFailure { reason },
+			CoreError::DeviceKeyMissing { profile_id } => Self::DeviceKeyMissing { profile_id },
 			CoreError::DeviceKeyInvalid { reason } => Self::DeviceKeyInvalid { reason },
 			CoreError::NotFound { reason } => Self::NotFound { reason },
 			CoreError::NotReady { reason } => Self::NotReady { reason },
@@ -201,8 +219,11 @@ impl From<ApiErrorCode> for CoreErrorCode {
 			ApiErrorCode::ProfileAlreadyExists => Self::ProfileAlreadyExists,
 			ApiErrorCode::ProfileLocked => Self::ProfileLocked,
 			ApiErrorCode::InvalidCredentials => Self::InvalidCredentials,
+			ApiErrorCode::WeakPassword => Self::WeakPassword,
 			ApiErrorCode::RecoveryKeyRequired => Self::RecoveryKeyRequired,
+			ApiErrorCode::RecoveryKeyInvalid => Self::RecoveryKeyInvalid,
 			ApiErrorCode::KeyStoreFailure => Self::KeyStoreFailure,
+			ApiErrorCode::DeviceKeyMissing => Self::DeviceKeyMissing,
 			ApiErrorCode::DeviceKeyInvalid => Self::DeviceKeyInvalid,
 			ApiErrorCode::NotFound => Self::NotFound,
 			ApiErrorCode::NotReady => Self::NotReady,

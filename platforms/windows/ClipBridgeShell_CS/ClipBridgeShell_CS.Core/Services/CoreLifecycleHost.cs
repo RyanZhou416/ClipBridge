@@ -12,7 +12,7 @@ namespace ClipBridgeShell_CS.Core.Services;
 /// Only lifecycle operations are serialized; <see cref="GetHealthSnapshot"/> and
 /// <see cref="TriggerGcAsync"/> never take the lifecycle lock.
 /// </summary>
-public sealed class CoreLifecycleHost : IDisposable
+public sealed partial class CoreLifecycleHost : IDisposable
 {
     private static long _nextInstanceId;
 
@@ -74,7 +74,8 @@ public sealed class CoreLifecycleHost : IDisposable
                 _logDir,
                 errorCode < 0 ? null : (NativeCore.CoreErrorCode)errorCode,
                 Volatile.Read(ref _lastErrorMessage),
-                _logStoreAvailable?.Invoke() ?? false);
+                _logStoreAvailable?.Invoke() ?? false,
+                Volatile.Read(ref _endpointId));
         }
     }
 
@@ -163,6 +164,7 @@ public sealed class CoreLifecycleHost : IDisposable
                     Volatile.Write(ref _instanceId, instanceId);
                     Volatile.Write(ref _profileId, request.ProfileId);
                     Volatile.Write(ref _coreVersion.Value, health.CoreVersion);
+                    Volatile.Write(ref _endpointId, client.EndpointId());
                     ClearError();
                     Interlocked.Exchange(ref _callbackBridge, bridge);
                     Interlocked.Exchange(ref _client, client);
@@ -178,7 +180,7 @@ public sealed class CoreLifecycleHost : IDisposable
             {
                 bridge.Seal();
                 RecordError(error);
-                SetState(CoreState.Degraded);
+                SetState(GateStateFor(error, request.Auth) ?? CoreState.Degraded);
                 throw;
             }
         }
@@ -257,6 +259,7 @@ public sealed class CoreLifecycleHost : IDisposable
             if (client is null)
             {
                 bridge?.Seal();
+                Volatile.Write(ref _endpointId, null);
                 SetState(CoreState.NotLoaded);
                 return null;
             }
@@ -278,6 +281,7 @@ public sealed class CoreLifecycleHost : IDisposable
                 client.Dispose();
                 Volatile.Write(ref _instanceId, 0);
                 Volatile.Write(ref _profileId, null);
+                Volatile.Write(ref _endpointId, null);
             }
 
             if (failure is not null)
@@ -377,6 +381,7 @@ public sealed class CoreLifecycleHost : IDisposable
                 client.Dispose();
                 Volatile.Write(ref _instanceId, 0);
                 Volatile.Write(ref _profileId, null);
+                Volatile.Write(ref _endpointId, null);
                 SetState(CoreState.NotLoaded);
             }
             else

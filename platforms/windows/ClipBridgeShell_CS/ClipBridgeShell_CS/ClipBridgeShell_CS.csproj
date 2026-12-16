@@ -11,6 +11,8 @@
     <PublishProfile>Properties\PublishProfiles\win10-$(Platform).pubxml</PublishProfile>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <!-- WindowsDpapi wipes the DPAPI output buffer with CryptographicOperations.ZeroMemory. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 
     <UseWinUI>true</UseWinUI>
     <!-- Windows is delivered as a single Unpackaged WinUI 3 app. MSIX targets are out of scope. -->

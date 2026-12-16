@@ -50,7 +50,11 @@ public partial class App : Application
         var window = new MainWindow();
         MainWindow = window;
         window.Closed += async (_, _) => await ShutdownHostAsync();
-        window.Activate();
+        if (!IsBackgroundLaunch())
+        {
+            window.Activate();
+        }
+
         _ = InitializeShellAsync();
     }
 
@@ -74,8 +78,8 @@ public partial class App : Application
                 null));
             await Task.Run(logStore.TryStart);
 
-            var host = GetService<CoreLifecycleHost>();
-            await Task.Run(host.ListProfiles);
+            var orchestrator = GetService<ProfileUnlockOrchestrator>();
+            await orchestrator.TryAutoStartAsync(Environment.MachineName);
         }
         catch (NativeCore.CoreException)
         {
@@ -108,13 +112,24 @@ public partial class App : Application
         }
     }
 
+    private static bool IsBackgroundLaunch() =>
+        Environment.GetCommandLineArgs().Any(argument =>
+            string.Equals(argument, "--background", StringComparison.OrdinalIgnoreCase));
+
     private static IServiceProvider ConfigureServices()
     {
         var paths = AppPaths.ResolveDefault();
         var services = new ServiceCollection();
 
         services.AddSingleton(paths);
-        services.AddSingleton<NativeCore.KeyStoreProvider, HostKeyStorePlaceholder>();
+        services.AddSingleton<ISecretBackend>(_ => paths.IsPortable
+            ? new DpapiFileSecretBackend(paths.SecretDir)
+            : new WindowsCredentialManagerBackend());
+        services.AddSingleton<NativeCore.KeyStoreProvider>(provider =>
+            new WindowsKeyStore(provider.GetRequiredService<ISecretBackend>()));
+        services.AddSingleton<ILocalUnlockStore>(provider =>
+            new LocalUnlockStore(provider.GetRequiredService<ISecretBackend>()));
+        services.AddSingleton<ProfileUnlockOrchestrator>();
         services.AddSingleton(new LocalSettingsService(paths.AppDataDir));
         services.AddSingleton(new LogStoreBridge(paths.LogDir));
         services.AddSingleton(provider =>
@@ -136,6 +151,7 @@ public partial class App : Application
         services.AddSingleton<NavigationService>();
 
         services.AddTransient<ShellViewModel>();
+        services.AddTransient<AuthGateViewModel>();
         services.AddTransient<HomeViewModel>();
         services.AddTransient<HistoryViewModel>();
         services.AddTransient<TransfersViewModel>();
