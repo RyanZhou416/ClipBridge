@@ -22,6 +22,16 @@ pub enum CoreErrorCode {
 	KeyStoreFailure,
 	DeviceKeyMissing,
 	DeviceKeyInvalid,
+	Unauthenticated,
+	PeerNotTrusted,
+	PeerNotPending,
+	PeerRevoked,
+	PeerOffline,
+	SasMismatch,
+	NetworkUnavailable,
+	FetchTimeout,
+	FetchFailed,
+	Canceled,
 	ItemNotFound,
 	RepresentationNotFound,
 	BlobNotFound,
@@ -42,7 +52,7 @@ pub enum CoreErrorCode {
 	VersionIncompatible,
 }
 
-/// `cb_core::api::CoreError` 的跨语言投影（29 个变体，字段一一对应）。
+/// `cb_core::api::CoreError` 的跨语言投影（39 个变体，字段一一对应）。
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
 pub enum CoreError {
 	#[error("invalid argument: {reason}")]
@@ -67,6 +77,26 @@ pub enum CoreError {
 	DeviceKeyMissing { profile_id: String },
 	#[error("device key invalid: {reason}")]
 	DeviceKeyInvalid { reason: String },
+	#[error("unauthenticated: {reason}")]
+	Unauthenticated { reason: String },
+	#[error("peer not trusted: {endpoint_id}")]
+	PeerNotTrusted { endpoint_id: String },
+	#[error("peer not pending: {endpoint_id}")]
+	PeerNotPending { endpoint_id: String },
+	#[error("peer revoked: {endpoint_id}")]
+	PeerRevoked { endpoint_id: String },
+	#[error("peer offline: {endpoint_id}")]
+	PeerOffline { endpoint_id: String },
+	#[error("SAS mismatch")]
+	SasMismatch,
+	#[error("network unavailable")]
+	NetworkUnavailable,
+	#[error("fetch timeout: {operation}")]
+	FetchTimeout { operation: String },
+	#[error("fetch failed: {reason}")]
+	FetchFailed { reason: String },
+	#[error("operation canceled")]
+	Canceled,
 	#[error("item not found: {item_id}")]
 	ItemNotFound { item_id: String },
 	#[error("representation not found: {item_id}#{rep_index}")]
@@ -120,6 +150,16 @@ pub fn core_error_code(err: CoreError) -> CoreErrorCode {
 		CoreError::KeyStoreFailure { .. } => CoreErrorCode::KeyStoreFailure,
 		CoreError::DeviceKeyMissing { .. } => CoreErrorCode::DeviceKeyMissing,
 		CoreError::DeviceKeyInvalid { .. } => CoreErrorCode::DeviceKeyInvalid,
+		CoreError::Unauthenticated { .. } => CoreErrorCode::Unauthenticated,
+		CoreError::PeerNotTrusted { .. } => CoreErrorCode::PeerNotTrusted,
+		CoreError::PeerNotPending { .. } => CoreErrorCode::PeerNotPending,
+		CoreError::PeerRevoked { .. } => CoreErrorCode::PeerRevoked,
+		CoreError::PeerOffline { .. } => CoreErrorCode::PeerOffline,
+		CoreError::SasMismatch => CoreErrorCode::SasMismatch,
+		CoreError::NetworkUnavailable => CoreErrorCode::NetworkUnavailable,
+		CoreError::FetchTimeout { .. } => CoreErrorCode::FetchTimeout,
+		CoreError::FetchFailed { .. } => CoreErrorCode::FetchFailed,
+		CoreError::Canceled => CoreErrorCode::Canceled,
 		CoreError::ItemNotFound { .. } => CoreErrorCode::ItemNotFound,
 		CoreError::RepresentationNotFound { .. } => CoreErrorCode::RepresentationNotFound,
 		CoreError::BlobNotFound { .. } => CoreErrorCode::BlobNotFound,
@@ -157,6 +197,16 @@ impl From<ApiError> for CoreError {
 			ApiError::KeyStoreFailure { reason } => Self::KeyStoreFailure { reason },
 			ApiError::DeviceKeyMissing { profile_id } => Self::DeviceKeyMissing { profile_id },
 			ApiError::DeviceKeyInvalid { reason } => Self::DeviceKeyInvalid { reason },
+			ApiError::Unauthenticated { reason } => Self::Unauthenticated { reason },
+			ApiError::PeerNotTrusted { endpoint_id } => Self::PeerNotTrusted { endpoint_id },
+			ApiError::PeerNotPending { endpoint_id } => Self::PeerNotPending { endpoint_id },
+			ApiError::PeerRevoked { endpoint_id } => Self::PeerRevoked { endpoint_id },
+			ApiError::PeerOffline { endpoint_id } => Self::PeerOffline { endpoint_id },
+			ApiError::SasMismatch => Self::SasMismatch,
+			ApiError::NetworkUnavailable => Self::NetworkUnavailable,
+			ApiError::FetchTimeout { operation } => Self::FetchTimeout { operation },
+			ApiError::FetchFailed { reason } => Self::FetchFailed { reason },
+			ApiError::Canceled => Self::Canceled,
 			ApiError::ItemNotFound { item_id } => Self::ItemNotFound { item_id },
 			ApiError::RepresentationNotFound { item_id, rep_index } => {
 				Self::RepresentationNotFound { item_id, rep_index }
@@ -211,6 +261,16 @@ impl From<CoreError> for ApiError {
 			CoreError::KeyStoreFailure { reason } => Self::KeyStoreFailure { reason },
 			CoreError::DeviceKeyMissing { profile_id } => Self::DeviceKeyMissing { profile_id },
 			CoreError::DeviceKeyInvalid { reason } => Self::DeviceKeyInvalid { reason },
+			CoreError::Unauthenticated { reason } => Self::Unauthenticated { reason },
+			CoreError::PeerNotTrusted { endpoint_id } => Self::PeerNotTrusted { endpoint_id },
+			CoreError::PeerNotPending { endpoint_id } => Self::PeerNotPending { endpoint_id },
+			CoreError::PeerRevoked { endpoint_id } => Self::PeerRevoked { endpoint_id },
+			CoreError::PeerOffline { endpoint_id } => Self::PeerOffline { endpoint_id },
+			CoreError::SasMismatch => Self::SasMismatch,
+			CoreError::NetworkUnavailable => Self::NetworkUnavailable,
+			CoreError::FetchTimeout { operation } => Self::FetchTimeout { operation },
+			CoreError::FetchFailed { reason } => Self::FetchFailed { reason },
+			CoreError::Canceled => Self::Canceled,
 			CoreError::ItemNotFound { item_id } => Self::ItemNotFound { item_id },
 			CoreError::RepresentationNotFound { item_id, rep_index } => {
 				Self::RepresentationNotFound { item_id, rep_index }
@@ -263,6 +323,16 @@ impl From<ApiErrorCode> for CoreErrorCode {
 			ApiErrorCode::KeyStoreFailure => Self::KeyStoreFailure,
 			ApiErrorCode::DeviceKeyMissing => Self::DeviceKeyMissing,
 			ApiErrorCode::DeviceKeyInvalid => Self::DeviceKeyInvalid,
+			ApiErrorCode::Unauthenticated => Self::Unauthenticated,
+			ApiErrorCode::PeerNotTrusted => Self::PeerNotTrusted,
+			ApiErrorCode::PeerNotPending => Self::PeerNotPending,
+			ApiErrorCode::PeerRevoked => Self::PeerRevoked,
+			ApiErrorCode::PeerOffline => Self::PeerOffline,
+			ApiErrorCode::SasMismatch => Self::SasMismatch,
+			ApiErrorCode::NetworkUnavailable => Self::NetworkUnavailable,
+			ApiErrorCode::FetchTimeout => Self::FetchTimeout,
+			ApiErrorCode::FetchFailed => Self::FetchFailed,
+			ApiErrorCode::Canceled => Self::Canceled,
 			ApiErrorCode::ItemNotFound => Self::ItemNotFound,
 			ApiErrorCode::RepresentationNotFound => Self::RepresentationNotFound,
 			ApiErrorCode::BlobNotFound => Self::BlobNotFound,
@@ -282,5 +352,47 @@ impl From<ApiErrorCode> for CoreErrorCode {
 			ApiErrorCode::InvalidPairTicket => Self::InvalidPairTicket,
 			ApiErrorCode::VersionIncompatible => Self::VersionIncompatible,
 		}
+	}
+}
+
+/// `CoreError` → C 数据面状态码投影（供 `data_plane.rs` 复用）。
+pub(crate) fn data_plane_status_from_api_error(error: &ApiError) -> i32 {
+	use crate::data_plane::*;
+	match error.code() {
+		ApiErrorCode::InvalidArgument
+		| ApiErrorCode::ProfileAlreadyExists
+		| ApiErrorCode::InvalidCredentials
+		| ApiErrorCode::WeakPassword
+		| ApiErrorCode::RecoveryKeyRequired
+		| ApiErrorCode::RecoveryKeyInvalid
+		| ApiErrorCode::DeviceKeyInvalid
+		| ApiErrorCode::DeviceKeyMissing
+		| ApiErrorCode::Unauthenticated
+		| ApiErrorCode::PeerNotTrusted
+		| ApiErrorCode::PeerNotPending
+		| ApiErrorCode::PeerRevoked
+		| ApiErrorCode::SasMismatch
+		| ApiErrorCode::PolicyDenied
+		| ApiErrorCode::InvalidPairTicket => CB_DATA_E_INVALID_ARGUMENT,
+		ApiErrorCode::NotFound
+		| ApiErrorCode::ProfileNotFound
+		| ApiErrorCode::ItemNotFound
+		| ApiErrorCode::RepresentationNotFound
+		| ApiErrorCode::BlobNotFound => CB_DATA_E_NOT_FOUND,
+		ApiErrorCode::ProfileLocked | ApiErrorCode::Busy => CB_DATA_E_BUSY,
+		ApiErrorCode::KeyStoreFailure
+		| ApiErrorCode::Io
+		| ApiErrorCode::FetchTimeout
+		| ApiErrorCode::FetchFailed
+		| ApiErrorCode::Canceled => CB_DATA_E_IO,
+		ApiErrorCode::IngestLeaseInvalid => CB_DATA_E_INVALID_LEASE,
+		ApiErrorCode::NotReady
+		| ApiErrorCode::BlobIncomplete
+		| ApiErrorCode::PeerOffline
+		| ApiErrorCode::NetworkUnavailable => CB_DATA_E_NOT_READY,
+		ApiErrorCode::TooLarge | ApiErrorCode::SoftLimitExceeded => CB_DATA_E_TOO_LARGE,
+		ApiErrorCode::ShuttingDown => CB_DATA_E_SHUTDOWN,
+		ApiErrorCode::CorruptData | ApiErrorCode::Internal => CB_DATA_E_INTERNAL,
+		ApiErrorCode::Unsupported | ApiErrorCode::VersionIncompatible => CB_DATA_E_UNSUPPORTED,
 	}
 }

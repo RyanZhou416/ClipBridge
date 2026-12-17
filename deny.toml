@@ -49,6 +49,11 @@ ignore = [
     #   2) curve25519-dalek ≥5.1.0 发布且 opaque-ke 依赖其 5.x；
     #   3) 按 docs/adr/001-auth-opaque-removal.md 移除 opaque-ke 依赖。
     "RUSTSEC-2026-0620",
+
+    # RUSTSEC-2026-0543（unmaintained，非安全漏洞）：chrono 0.4.x。
+    # 引入链：iroh 1.7.0 → netwatch 0.20.3 → chrono 0.4.46（以及 portmapper / wmi 传递依赖）。
+    # 上游 netwatch 尚未迁移至 jiff/time，当前无兼容升级路径；本仓库自身不使用 chrono（时间统一走 util::time）。
+    "RUSTSEC-2026-0543",
 ]
 
 # ---- License checking ----
@@ -67,6 +72,10 @@ allow = [
     "Unicode-3.0",
     # uniffi =0.31.0 (file-level weak copyleft, locked by docs/engineering-plan.md)
     "MPL-2.0",
+    # iroh-relay 1.7.0 传递依赖（ws_stream_wasm / pharos / async_io_stream，OSI 批准公共领域许可）
+    "Unlicense",
+    # iroh / rustls-platform-verifier 传递依赖（webpki-roots / webpki-root-certs，Mozilla 根证书数据许可）
+    "CDLA-Permissive-2.0",
 ]
 
 # Weak copyleft: 不在 allow 列表内的许可证会被拒绝（比原来的 warn 更严格，但配置更简单）

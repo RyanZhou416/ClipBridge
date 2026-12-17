@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Windows native + C# CI entry point (Release / x64 / win-x64 / R2R).
 .PARAMETER OutDir
@@ -58,7 +58,8 @@ $requiredSuites = @(
     'ClipBridgeShell_CS.Tests.MSTest.LogStoreProbeTests',
     'ClipBridgeShell_CS.Tests.MSTest.WindowsSecurityAndUnlockTests',
     'ClipBridgeShell_CS.Tests.MSTest.ClipboardFlowAndStoresTests',
-    'ClipBridgeShell_CS.Tests.MSTest.WindowsClipboardAndQuickPasteTests'
+    'ClipBridgeShell_CS.Tests.MSTest.WindowsClipboardAndQuickPasteTests',
+    'ClipBridgeShell_CS.Tests.MSTest.DevicesAndMeshSyncTests'
 )
 
 $configProps = @(

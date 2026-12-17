@@ -6,6 +6,12 @@
 
 use crate::api::error::CoreError;
 
+/// SHA-512 alias exported solely for the locked OPAQUE TripleDh<Ristretto255, Sha512> suite (G1).
+pub type OpaqueSha512 = sha2::Sha512;
+
+/// `bao-tree` root hash alias exported from `util::hash` so other modules never reference `blake3::` directly (G1).
+pub type BaoHash = bao_tree::blake3::Hash;
+
 /// 32-byte BLAKE3 root hash newtype.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Blake3Hash([u8; 32]);
@@ -65,6 +71,20 @@ pub fn hash_slices(parts: &[&[u8]]) -> [u8; 32] {
 
 pub fn blake3_keyed_hash(key: &[u8; 32], data: &[u8]) -> Blake3Hash {
 	Blake3Hash(*blake3::keyed_hash(key, data).as_bytes())
+}
+
+/// Compute a 32-byte keyed BLAKE3 MAC over concatenated slices.
+pub fn keyed_hash_slices(key: &[u8; 32], parts: &[&[u8]]) -> [u8; 32] {
+	let mut hasher = blake3::Hasher::new_keyed(key);
+	for &part in parts {
+		hasher.update(part);
+	}
+	*hasher.finalize().as_bytes()
+}
+
+/// Convert a 32-byte root hash into a `bao-tree` hash (G1 single blake3 exit).
+pub fn to_bao_hash(bytes: [u8; 32]) -> BaoHash {
+	bao_tree::blake3::Hash::from_bytes(bytes)
 }
 
 pub struct Blake3Hasher(blake3::Hasher);

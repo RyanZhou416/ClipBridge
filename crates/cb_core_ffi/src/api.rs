@@ -18,6 +18,9 @@ use crate::clipboard_types::{
 };
 use crate::data_plane;
 use crate::error::CoreError;
+use crate::peer_types::{
+	PairImportOutcome, PairTicket, PeerInfo, PeerPage, PeerPolicyPatch, PeerQuery,
+};
 use crate::policy_types::{
 	PolicyPatch, ProfilePolicy, RotatePasswordOutcome, RotatePasswordRequest,
 };
@@ -256,6 +259,71 @@ impl CoreClient {
 	pub async fn materialize_item_export(&self, item_id: String) -> Result<ExportLease, CoreError> {
 		self.core
 			.materialize_item_export(item_id)
+			.await
+			.map(Into::into)
+			.map_err(Into::into)
+	}
+
+	/// Pending/Trusted（可选 Revoked）对端分页，带实时在线状态与 pending SAS。
+	pub async fn list_peers(&self, query: PeerQuery) -> Result<PeerPage, CoreError> {
+		self.core
+			.list_peers(query.into())
+			.await
+			.map(Into::into)
+			.map_err(Into::into)
+	}
+
+	/// 用与实时 pending 握手匹配的 6 位 SAS 批准该对端。
+	pub async fn approve_peer(
+		&self,
+		endpoint_id: String,
+		sas: String,
+	) -> Result<PeerInfo, CoreError> {
+		self.core
+			.approve_peer(endpoint_id, sas)
+			.await
+			.map(Into::into)
+			.map_err(Into::into)
+	}
+
+	/// 撤销一个已知对端并关闭其控制/数据会话。
+	pub async fn revoke_peer(&self, endpoint_id: String) -> Result<PeerInfo, CoreError> {
+		self.core
+			.revoke_peer(endpoint_id)
+			.await
+			.map(Into::into)
+			.map_err(Into::into)
+	}
+
+	/// 修改对端的 `share_to`/`accept_from` 共享方向开关。
+	pub async fn set_peer_policy(
+		&self,
+		endpoint_id: String,
+		patch: PeerPolicyPatch,
+	) -> Result<PeerInfo, CoreError> {
+		self.core
+			.set_peer_policy(endpoint_id, patch.into())
+			.await
+			.map(Into::into)
+			.map_err(Into::into)
+	}
+
+	/// 签发短时 `cb-pair://` 配对票据（不含任何密钥/口令/账号）。
+	pub async fn export_pair_ticket(
+		&self,
+		ttl_seconds: Option<u32>,
+	) -> Result<PairTicket, CoreError> {
+		self.core
+			.export_pair_ticket(ttl_seconds)
+			.await
+			.map(Into::into)
+			.map_err(Into::into)
+	}
+
+	/// 验签并导入 `cb-pair://` 票据，内存保存并开始拨号出票方。
+	pub async fn import_pair_ticket(&self, uri: String) -> Result<PairImportOutcome, CoreError> {
+		self.core
+			.import_pair_ticket(uri)
 			.await
 			.map(Into::into)
 			.map_err(Into::into)

@@ -330,6 +330,39 @@ impl BlobStore {
 		path.is_file().then_some(path)
 	}
 
+	/// Allocate a unique temporary file path inside `staging/` for verified downloads.
+	pub fn staging_temp_path(&self, prefix: &str) -> PathBuf {
+		self.staging_dir
+			.join(format!("{prefix}-{}.tmp", new_uuid_v7()))
+	}
+
+	/// Atomically publish a pre-verified temporary file into `blobs/<hash>` without
+	/// creating an ingest lease (used by verified `cb/blob/1` Lazy Fetch).
+	pub fn commit_verified_temp_file(
+		&self,
+		temp_path: &Path,
+		hash: Blake3Hash,
+		size_bytes: u64,
+	) -> Result<(), CoreError> {
+		let hex = hash.to_hex();
+		let target = self.blob_path(&hex);
+		let _write_guard = self.ingest_write_lock.lock();
+		if target.is_file() {
+			let _ = fs::remove_file(temp_path);
+			return Ok(());
+		}
+		let parent = target.parent().ok_or_else(|| CoreError::Internal {
+			reason: "blob target has no parent directory".to_owned(),
+		})?;
+		fs::create_dir_all(parent).map_err(|error| {
+			CoreError::io(format!("create blob shard {}", parent.display()), error)
+		})?;
+		fs::rename(temp_path, &target)
+			.map_err(|error| CoreError::io(format!("publish blob {}", target.display()), error))?;
+		self.health.add_blob_cache_bytes(size_bytes);
+		Ok(())
+	}
+
 	pub fn delete_blob_file(&self, blake3_hex: &str) -> Result<u64, CoreError> {
 		if !is_blob_file_name(blake3_hex) || self.is_blob_leased(blake3_hex) {
 			return Ok(0);

@@ -11,7 +11,8 @@ use crate::identity::account::{
 };
 use crate::identity::device::DeviceIdentity;
 use crate::identity::recovery::{
-	derive_recovery_keypair, parse_recovery_key, recovery_pub_key_hex, RECOVERY_KEY_BYTES,
+	derive_recovery_keypair, parse_recovery_key, parse_recovery_pub_key_hex, recovery_pub_key_hex,
+	RECOVERY_KEY_BYTES,
 };
 use crate::identity::space::{
 	unwrap_with_account, unwrap_with_recovery, wrap_with_account, wrap_with_recovery, SpaceKey,
@@ -32,6 +33,8 @@ pub(super) struct CoreSecrets {
 	pub(super) device: DeviceIdentity,
 	pub(super) ark: AccountRootKey,
 	pub(super) spaces: BTreeMap<String, SpaceKey>,
+	pub(super) recovery_pub_key: [u8; 32],
+	pub(super) account_key_epoch: u64,
 }
 
 impl CoreSecrets {
@@ -43,6 +46,22 @@ impl CoreSecrets {
 			.get(DEFAULT_SPACE_ID)
 			.ok_or_else(|| CoreError::CorruptData {
 				reason: "default space key is missing from the runtime key bag".to_owned(),
+			})?;
+		Ok(SpaceKey::from_bytes(*key.as_bytes()))
+	}
+
+	/// Replace one in-memory `SpaceKey` after a `SpaceKeyOffer` converged.
+	pub(super) fn replace_space_key(&mut self, space_id: &str, key: SpaceKey) {
+		self.spaces.insert(space_id.to_owned(), key);
+	}
+
+	/// Clone one named `SpaceKey` for a read or write transaction.
+	pub(super) fn space_key(&self, space_id: &str) -> Result<SpaceKey, CoreError> {
+		let key = self
+			.spaces
+			.get(space_id)
+			.ok_or_else(|| CoreError::CorruptData {
+				reason: format!("space {space_id} key is missing from the runtime key bag"),
 			})?;
 		Ok(SpaceKey::from_bytes(*key.as_bytes()))
 	}
@@ -177,6 +196,7 @@ fn create_identity(
 	};
 	let ark = AccountRootKey::derive(canonical_uid, password)?;
 	let recovery_keypair = derive_recovery_keypair(recovery);
+	let recovery_pub_key = *recovery_keypair.public_key();
 	let space_key = SpaceKey::generate();
 	let meta = SpaceWrapMeta {
 		space_id: DEFAULT_SPACE_ID,
@@ -215,6 +235,8 @@ fn create_identity(
 			device,
 			ark,
 			spaces,
+			recovery_pub_key,
+			account_key_epoch: 0,
 		},
 		policy,
 	))
@@ -233,6 +255,8 @@ fn unlock_identity(
 	if meta.account_uid != canonical_uid {
 		return Err(CoreError::InvalidCredentials);
 	}
+	let recovery_pub_key = parse_recovery_pub_key_hex(&meta.recovery_pub_key_hex)?;
+	let account_key_epoch = meta.key_epoch;
 	let ark = AccountRootKey::derive(canonical_uid, password)?;
 	let rows = load_space_rows(state_db)?;
 	let mut spaces = BTreeMap::new();
@@ -246,6 +270,8 @@ fn unlock_identity(
 			device,
 			ark,
 			spaces,
+			recovery_pub_key,
+			account_key_epoch,
 		},
 		policy,
 	))
@@ -303,6 +329,8 @@ fn recover_identity(
 			device,
 			ark,
 			spaces,
+			recovery_pub_key: *keypair.public_key(),
+			account_key_epoch: new_epoch,
 		},
 		policy,
 	))

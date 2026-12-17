@@ -94,6 +94,110 @@ pub struct RotatePasswordOutcome {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrustState {
+	PendingTrust,
+	Trusted,
+	Revoked,
+}
+
+impl TrustState {
+	pub fn as_str(&self) -> &'static str {
+		match self {
+			Self::PendingTrust => "pending_trust",
+			Self::Trusted => "trusted",
+			Self::Revoked => "revoked",
+		}
+	}
+
+	pub fn parse(raw: &str) -> Option<Self> {
+		match raw {
+			"pending_trust" => Some(Self::PendingTrust),
+			"trusted" => Some(Self::Trusted),
+			"revoked" => Some(Self::Revoked),
+			_ => None,
+		}
+	}
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PeerAddrs {
+	pub relay_url: Option<String>,
+	pub direct_addrs: Vec<String>,
+	pub observed_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeerInfo {
+	pub endpoint_id: String,
+	pub device_name: String,
+	pub trust_state: TrustState,
+	pub share_to: bool,
+	pub accept_from: bool,
+	pub online: bool,
+	pub session_epoch: u64,
+	pub last_seen_ms: Option<i64>,
+	pub last_addrs: Option<PeerAddrs>,
+	pub pending_sas: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PeerQuery {
+	pub include_revoked: bool,
+	pub after_cursor: Option<String>,
+	pub limit: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeerPage {
+	pub peers: Vec<PeerInfo>,
+	pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PeerPolicyPatch {
+	pub share_to: Option<bool>,
+	pub accept_from: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairTicket {
+	pub uri: String,
+	pub endpoint_id: String,
+	pub expires_ms: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PairImportState {
+	Dialing,
+	AlreadyTrusted,
+	AlreadyPending,
+	RePairingRevoked,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairImportOutcome {
+	pub endpoint_id: String,
+	pub expires_ms: i64,
+	pub state: PairImportState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncPeerState {
+	Idle,
+	Exchanging,
+	Error,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpaceInfo {
+	pub space_id: String,
+	pub name: String,
+	pub space_epoch: u64,
+	pub space_key_id_hex: String,
+	pub created_ms: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BlobReceipt {
 	pub lease_id: u64,
 	pub blake3: [u8; 32],

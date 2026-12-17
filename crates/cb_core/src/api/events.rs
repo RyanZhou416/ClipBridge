@@ -1,6 +1,6 @@
 use super::clipboard_types::{FetchFailureReason, HistoryItem};
 use super::error::CoreError;
-use super::types::CorePhase;
+use super::types::{CorePhase, PeerInfo, SpaceInfo, SyncPeerState};
 use crate::policy::ProfilePolicy;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,6 +75,32 @@ pub enum CoreEvent {
 		rep_index: u32,
 		reason: FetchFailureReason,
 		message: Option<String>,
+	},
+	PeerUpdated {
+		peer: PeerInfo,
+	},
+	PeerPresenceChanged {
+		endpoint_id: String,
+		online: bool,
+		session_epoch: u64,
+	},
+	PendingPeerApproval {
+		endpoint_id: String,
+		device_name: String,
+		sas: String,
+		expires_ms: i64,
+	},
+	SpacesUpdated {
+		spaces: Vec<SpaceInfo>,
+	},
+	SyncUpdated {
+		space_id: String,
+		peer_endpoint_id: String,
+		state: SyncPeerState,
+		last_sync_ms: i64,
+	},
+	AccountPasswordRotated {
+		endpoint_id: String,
 	},
 }
 

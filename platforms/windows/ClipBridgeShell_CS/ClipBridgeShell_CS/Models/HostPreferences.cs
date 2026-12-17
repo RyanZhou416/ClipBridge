@@ -21,6 +21,12 @@ public sealed record HostPreferences
     public bool EnableLogsPage { get; init; } = true;
 
     public int LogRetentionDays { get; init; } = 30;
+
+    /// <summary>
+    /// Display-only local notes keyed by peer EndpointId. Never synced across
+    /// devices and never used for trust, sharing policy, or security decisions.
+    /// </summary>
+    public Dictionary<string, string> PeerNotes { get; init; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 [JsonSourceGenerationOptions(

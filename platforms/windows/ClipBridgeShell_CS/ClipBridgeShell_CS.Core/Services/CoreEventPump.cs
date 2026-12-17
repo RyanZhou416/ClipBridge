@@ -22,6 +22,7 @@ public sealed class CoreEventPump : IDisposable
     private readonly PolicyStore _policy;
     private readonly ContentStore _content;
     private readonly CoreFetchAwaiter _awaiter;
+    private readonly PeerStore? _peers;
     private readonly object _gate = new();
     private Channel<NativeCore.CoreEventEnvelope> _channel;
     private Task? _loop;
@@ -33,12 +34,14 @@ public sealed class CoreEventPump : IDisposable
         HistoryStore historyStore,
         PolicyStore policyStore,
         ContentStore contentStore,
-        CoreFetchAwaiter fetchAwaiter)
+        CoreFetchAwaiter fetchAwaiter,
+        PeerStore? peerStore = null)
     {
         _history = historyStore ?? throw new ArgumentNullException(nameof(historyStore));
         _policy = policyStore ?? throw new ArgumentNullException(nameof(policyStore));
         _content = contentStore ?? throw new ArgumentNullException(nameof(contentStore));
         _awaiter = fetchAwaiter ?? throw new ArgumentNullException(nameof(fetchAwaiter));
+        _peers = peerStore;
         _channel = CreateChannel();
     }
 
@@ -222,6 +225,37 @@ public sealed class CoreEventPump : IDisposable
                     failed.ItemId,
                     failed.RepIndex,
                     failed.Reason.ToString());
+                break;
+            case NativeCore.CoreEvent.PeerUpdated peerUpdated:
+                _peers?.ApplyPeerUpdated(
+                    peerUpdated.Peer,
+                    _policy.Current?.Trust.Policy == NativeCore.TrustPolicyMode.AutoTrustSameAccount);
+                break;
+            case NativeCore.CoreEvent.PeerPresenceChanged presence:
+                _peers?.ApplyPresenceChanged(
+                    presence.EndpointId,
+                    presence.Online,
+                    presence.SessionEpoch);
+                break;
+            case NativeCore.CoreEvent.PendingPeerApproval pending:
+                _peers?.ApplyPendingApproval(
+                    pending.EndpointId,
+                    pending.DeviceName,
+                    pending.Sas,
+                    pending.ExpiresMs);
+                break;
+            case NativeCore.CoreEvent.SpacesUpdated spaces:
+                _peers?.ApplySpacesUpdated(spaces.Spaces);
+                break;
+            case NativeCore.CoreEvent.SyncUpdated sync:
+                _peers?.ApplySyncUpdated(
+                    sync.SpaceId,
+                    sync.PeerEndpointId,
+                    sync.State,
+                    sync.LastSyncMs);
+                break;
+            case NativeCore.CoreEvent.AccountPasswordRotated rotated:
+                _peers?.NotifyAccountPasswordRotated(rotated.EndpointId);
                 break;
             case NativeCore.CoreEvent.StreamGap:
                 Interlocked.Exchange(ref _reconcilePending, 0);

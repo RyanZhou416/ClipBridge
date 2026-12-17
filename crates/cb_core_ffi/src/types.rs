@@ -6,7 +6,7 @@
 
 use cb_core::api as core_api;
 
-use crate::clipboard_types::CoreEvent;
+pub use crate::peer_types::events::{CoreEvent, CoreEventEnvelope};
 
 /// 生命周期阶段。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -142,14 +142,6 @@ pub struct LogRecord {
 	pub profile_id: Option<String>,
 	pub message: String,
 	pub fields_json: Option<String>,
-}
-
-/// 事件信封：`seq` 在单实例内单调递增。
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct CoreEventEnvelope {
-	pub seq: u64,
-	pub ts_ms: i64,
-	pub event: CoreEvent,
 }
 
 impl From<core_api::CorePhase> for CorePhase {
@@ -478,26 +470,6 @@ impl From<LogRecord> for core_api::LogRecord {
 			profile_id: value.profile_id,
 			message: value.message,
 			fields_json: value.fields_json,
-		}
-	}
-}
-
-impl From<core_api::CoreEventEnvelope> for CoreEventEnvelope {
-	fn from(value: core_api::CoreEventEnvelope) -> Self {
-		Self {
-			seq: value.seq,
-			ts_ms: value.ts_ms,
-			event: value.event.into(),
-		}
-	}
-}
-
-impl From<CoreEventEnvelope> for core_api::CoreEventEnvelope {
-	fn from(value: CoreEventEnvelope) -> Self {
-		Self {
-			seq: value.seq,
-			ts_ms: value.ts_ms,
-			event: value.event.into(),
 		}
 	}
 }

@@ -59,6 +59,12 @@ pub fn canonicalize_account_uid(raw: &str) -> Result<String, CoreError> {
 	Ok(canonical)
 }
 
+/// 32-byte account identifier hash (`BLAKE3("cb-acct" || canonical_account_uid)`),
+/// transmitted only inside authenticated TLS (`Hello` / `HelloAck`).
+pub fn account_id_hash(canonical_account_uid: &str) -> [u8; 32] {
+	hash_slices(&[b"cb-acct", canonical_account_uid.as_bytes()])
+}
+
 /// Canonicalize a raw account password: Unicode NFKC only (no trim, no case
 /// folding). Structural failures return `InvalidArgument`; callers map them to
 /// `WeakPassword` (create/rotate) or `InvalidCredentials` (unlock).

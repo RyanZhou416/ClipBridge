@@ -172,10 +172,11 @@ public partial class App : Application
         services.AddSingleton(new LocalSettingsService(paths.AppDataDir));
         services.AddSingleton(new LogStoreBridge(paths.LogDir));
 
-        // M5.2 stores/event pipeline and the M5.3 clipboard write path.
+        // M5.2 stores/event pipeline, M5.3 clipboard write path and M5.5 peer store.
         services.AddSingleton<HistoryStore>();
         services.AddSingleton<PolicyStore>();
         services.AddSingleton<ContentStore>();
+        services.AddSingleton<PeerStore>();
         services.AddSingleton<CoreFetchAwaiter>();
         services.AddSingleton<CoreEventPump>();
         services.AddSingleton<ClipboardEchoGuard>();

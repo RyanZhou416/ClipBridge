@@ -13,14 +13,20 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <StackPanel Orientation="Horizontal" Spacing="16">
+        <StackPanel Spacing="4">
+            <StackPanel Orientation="Horizontal" Spacing="16">
+                <TextBlock
+                    VerticalAlignment="Center"
+                    Style="{StaticResource PageTitleStyle}"
+                    Text="{x:Bind ViewModel.Title}" />
+                <Button
+                    Click="OnOpenQuickPasteClick"
+                    Content="Open QuickPaste (Alt+V)" />
+            </StackPanel>
             <TextBlock
-                VerticalAlignment="Center"
-                Style="{StaticResource PageTitleStyle}"
-                Text="{x:Bind ViewModel.Title}" />
-            <Button
-                Click="OnOpenQuickPasteClick"
-                Content="Open QuickPaste (Alt+V)" />
+                Opacity="0.75"
+                Text="{x:Bind ViewModel.SharingSummaryLine, Mode=OneWay}"
+                TextTrimming="CharacterEllipsis" />
         </StackPanel>
 
         <InfoBar

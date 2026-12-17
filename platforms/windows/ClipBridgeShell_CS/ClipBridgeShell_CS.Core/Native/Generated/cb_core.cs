@@ -840,6 +840,18 @@ static class _UniFFILib {
     
     
     
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
 
     static _UniFFILib() {
         _UniFFILib.uniffiCheckContractApiVersion();
@@ -881,6 +893,17 @@ static class _UniFFILib {
     public static extern
 #endif
      ulong uniffi_cb_core_ffi_fn_constructor_coreclient_new(RustBuffer @config,ulong @keyStore,ulong @eventSink,ulong @logSink,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("cb_core_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("cb_core_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ulong uniffi_cb_core_ffi_fn_method_coreclient_approve_peer(ulong @ptr,RustBuffer @endpointId,RustBuffer @sas
     );
 
     #if NET8_0_OR_GREATER
@@ -946,6 +969,17 @@ static class _UniFFILib {
     [DllImport("cb_core_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ulong uniffi_cb_core_ffi_fn_method_coreclient_export_pair_ticket(ulong @ptr,RustBuffer @ttlSeconds
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("cb_core_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("cb_core_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      RustBuffer uniffi_cb_core_ffi_fn_method_coreclient_get_policy(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
     );
 
@@ -958,6 +992,17 @@ static class _UniFFILib {
     public static extern
 #endif
      RustBuffer uniffi_cb_core_ffi_fn_method_coreclient_health_snapshot(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("cb_core_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("cb_core_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ulong uniffi_cb_core_ffi_fn_method_coreclient_import_pair_ticket(ulong @ptr,RustBuffer @uri
     );
 
     #if NET8_0_OR_GREATER
@@ -990,6 +1035,17 @@ static class _UniFFILib {
     [DllImport("cb_core_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ulong uniffi_cb_core_ffi_fn_method_coreclient_list_peers(ulong @ptr,RustBuffer @query
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("cb_core_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("cb_core_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      ulong uniffi_cb_core_ffi_fn_method_coreclient_materialize_item_export(ulong @ptr,RustBuffer @itemId
     );
 
@@ -1002,6 +1058,17 @@ static class _UniFFILib {
     public static extern
 #endif
      void uniffi_cb_core_ffi_fn_method_coreclient_release_export(ulong @ptr,RustBuffer @exportId,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("cb_core_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("cb_core_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ulong uniffi_cb_core_ffi_fn_method_coreclient_revoke_peer(ulong @ptr,RustBuffer @endpointId
     );
 
     #if NET8_0_OR_GREATER
@@ -1035,6 +1102,17 @@ static class _UniFFILib {
     public static extern
 #endif
      ulong uniffi_cb_core_ffi_fn_method_coreclient_set_item_pinned(ulong @ptr,RustBuffer @itemId,sbyte @pinned
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("cb_core_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("cb_core_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ulong uniffi_cb_core_ffi_fn_method_coreclient_set_peer_policy(ulong @ptr,RustBuffer @endpointId,RustBuffer @patch
     );
 
     #if NET8_0_OR_GREATER
@@ -1771,6 +1849,17 @@ static class _UniFFILib {
     [DllImport("cb_core_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ushort uniffi_cb_core_ffi_checksum_method_coreclient_approve_peer(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("cb_core_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("cb_core_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      ushort uniffi_cb_core_ffi_checksum_method_coreclient_cancel_fetch(
     );
 
@@ -1826,6 +1915,17 @@ static class _UniFFILib {
     [DllImport("cb_core_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ushort uniffi_cb_core_ffi_checksum_method_coreclient_export_pair_ticket(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("cb_core_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("cb_core_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      ushort uniffi_cb_core_ffi_checksum_method_coreclient_get_policy(
     );
 
@@ -1838,6 +1938,17 @@ static class _UniFFILib {
     public static extern
 #endif
      ushort uniffi_cb_core_ffi_checksum_method_coreclient_health_snapshot(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("cb_core_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("cb_core_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_cb_core_ffi_checksum_method_coreclient_import_pair_ticket(
     );
 
     #if NET8_0_OR_GREATER
@@ -1870,6 +1981,17 @@ static class _UniFFILib {
     [DllImport("cb_core_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ushort uniffi_cb_core_ffi_checksum_method_coreclient_list_peers(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("cb_core_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("cb_core_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      ushort uniffi_cb_core_ffi_checksum_method_coreclient_materialize_item_export(
     );
 
@@ -1882,6 +2004,17 @@ static class _UniFFILib {
     public static extern
 #endif
      ushort uniffi_cb_core_ffi_checksum_method_coreclient_release_export(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("cb_core_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("cb_core_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_cb_core_ffi_checksum_method_coreclient_revoke_peer(
     );
 
     #if NET8_0_OR_GREATER
@@ -1915,6 +2048,17 @@ static class _UniFFILib {
     public static extern
 #endif
      ushort uniffi_cb_core_ffi_checksum_method_coreclient_set_item_pinned(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("cb_core_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("cb_core_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_cb_core_ffi_checksum_method_coreclient_set_peer_policy(
     );
 
     #if NET8_0_OR_GREATER
@@ -2061,6 +2205,12 @@ static class _UniFFILib {
             }
         }
         {
+            var checksum = _UniFFILib.uniffi_cb_core_ffi_checksum_method_coreclient_approve_peer();
+            if (checksum != 22294) {
+                throw new UniffiContractChecksumException($"ClipBridge.Native.Core: uniffi bindings expected function `uniffi_cb_core_ffi_checksum_method_coreclient_approve_peer` checksum `22294`, library returned `{checksum}`");
+            }
+        }
+        {
             var checksum = _UniFFILib.uniffi_cb_core_ffi_checksum_method_coreclient_cancel_fetch();
             if (checksum != 8166) {
                 throw new UniffiContractChecksumException($"ClipBridge.Native.Core: uniffi bindings expected function `uniffi_cb_core_ffi_checksum_method_coreclient_cancel_fetch` checksum `8166`, library returned `{checksum}`");
@@ -2091,6 +2241,12 @@ static class _UniFFILib {
             }
         }
         {
+            var checksum = _UniFFILib.uniffi_cb_core_ffi_checksum_method_coreclient_export_pair_ticket();
+            if (checksum != 2776) {
+                throw new UniffiContractChecksumException($"ClipBridge.Native.Core: uniffi bindings expected function `uniffi_cb_core_ffi_checksum_method_coreclient_export_pair_ticket` checksum `2776`, library returned `{checksum}`");
+            }
+        }
+        {
             var checksum = _UniFFILib.uniffi_cb_core_ffi_checksum_method_coreclient_get_policy();
             if (checksum != 56623) {
                 throw new UniffiContractChecksumException($"ClipBridge.Native.Core: uniffi bindings expected function `uniffi_cb_core_ffi_checksum_method_coreclient_get_policy` checksum `56623`, library returned `{checksum}`");
@@ -2100,6 +2256,12 @@ static class _UniFFILib {
             var checksum = _UniFFILib.uniffi_cb_core_ffi_checksum_method_coreclient_health_snapshot();
             if (checksum != 15381) {
                 throw new UniffiContractChecksumException($"ClipBridge.Native.Core: uniffi bindings expected function `uniffi_cb_core_ffi_checksum_method_coreclient_health_snapshot` checksum `15381`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_cb_core_ffi_checksum_method_coreclient_import_pair_ticket();
+            if (checksum != 41477) {
+                throw new UniffiContractChecksumException($"ClipBridge.Native.Core: uniffi bindings expected function `uniffi_cb_core_ffi_checksum_method_coreclient_import_pair_ticket` checksum `41477`, library returned `{checksum}`");
             }
         }
         {
@@ -2115,6 +2277,12 @@ static class _UniFFILib {
             }
         }
         {
+            var checksum = _UniFFILib.uniffi_cb_core_ffi_checksum_method_coreclient_list_peers();
+            if (checksum != 22175) {
+                throw new UniffiContractChecksumException($"ClipBridge.Native.Core: uniffi bindings expected function `uniffi_cb_core_ffi_checksum_method_coreclient_list_peers` checksum `22175`, library returned `{checksum}`");
+            }
+        }
+        {
             var checksum = _UniFFILib.uniffi_cb_core_ffi_checksum_method_coreclient_materialize_item_export();
             if (checksum != 1093) {
                 throw new UniffiContractChecksumException($"ClipBridge.Native.Core: uniffi bindings expected function `uniffi_cb_core_ffi_checksum_method_coreclient_materialize_item_export` checksum `1093`, library returned `{checksum}`");
@@ -2124,6 +2292,12 @@ static class _UniFFILib {
             var checksum = _UniFFILib.uniffi_cb_core_ffi_checksum_method_coreclient_release_export();
             if (checksum != 40065) {
                 throw new UniffiContractChecksumException($"ClipBridge.Native.Core: uniffi bindings expected function `uniffi_cb_core_ffi_checksum_method_coreclient_release_export` checksum `40065`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_cb_core_ffi_checksum_method_coreclient_revoke_peer();
+            if (checksum != 47547) {
+                throw new UniffiContractChecksumException($"ClipBridge.Native.Core: uniffi bindings expected function `uniffi_cb_core_ffi_checksum_method_coreclient_revoke_peer` checksum `47547`, library returned `{checksum}`");
             }
         }
         {
@@ -2142,6 +2316,12 @@ static class _UniFFILib {
             var checksum = _UniFFILib.uniffi_cb_core_ffi_checksum_method_coreclient_set_item_pinned();
             if (checksum != 30953) {
                 throw new UniffiContractChecksumException($"ClipBridge.Native.Core: uniffi bindings expected function `uniffi_cb_core_ffi_checksum_method_coreclient_set_item_pinned` checksum `30953`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_cb_core_ffi_checksum_method_coreclient_set_peer_policy();
+            if (checksum != 22563) {
+                throw new UniffiContractChecksumException($"ClipBridge.Native.Core: uniffi bindings expected function `uniffi_cb_core_ffi_checksum_method_coreclient_set_peer_policy` checksum `22563`, library returned `{checksum}`");
             }
         }
         {
@@ -2170,8 +2350,8 @@ static class _UniFFILib {
         }
         {
             var checksum = _UniFFILib.uniffi_cb_core_ffi_checksum_method_coreeventsink_on_event();
-            if (checksum != 14740) {
-                throw new UniffiContractChecksumException($"ClipBridge.Native.Core: uniffi bindings expected function `uniffi_cb_core_ffi_checksum_method_coreeventsink_on_event` checksum `14740`, library returned `{checksum}`");
+            if (checksum != 59335) {
+                throw new UniffiContractChecksumException($"ClipBridge.Native.Core: uniffi bindings expected function `uniffi_cb_core_ffi_checksum_method_coreeventsink_on_event` checksum `59335`, library returned `{checksum}`");
             }
         }
         {
@@ -2385,6 +2565,11 @@ class FfiConverterByteArray: FfiConverterRustBuffer<byte[]> {
 /// </summary>
 public interface ICoreClient {
     /// <summary>
+    /// 用与实时 pending 握手匹配的 6 位 SAS 批准该对端。
+    /// </summary>
+    /// <exception cref="CoreException"></exception>
+    Task<PeerInfo> ApprovePeer(string @endpointId, string @sas);
+    /// <summary>
     /// 取消一次剪贴板 Lazy Fetch；幂等，返回是否确有该在途 fetch_id。
     /// </summary>
     /// <exception cref="CoreException"></exception>
@@ -2409,6 +2594,11 @@ public interface ICoreClient {
     /// <exception cref="CoreException"></exception>
     Task<EvictOutcome> EvictItemLocalCache(string @itemId);
     /// <summary>
+    /// 签发短时 `cb-pair://` 配对票据（不含任何密钥/口令/账号）。
+    /// </summary>
+    /// <exception cref="CoreException"></exception>
+    Task<PairTicket> ExportPairTicket(uint? @ttlSeconds);
+    /// <summary>
     /// 读取当前内存中的策略快照（零 SQL）。
     /// </summary>
     /// <exception cref="CoreException"></exception>
@@ -2417,6 +2607,11 @@ public interface ICoreClient {
     /// 无锁健康快照（零 SQL、零通道、零互斥）。
     /// </summary>
     HealthSnapshot HealthSnapshot();
+    /// <summary>
+    /// 验签并导入 `cb-pair://` 票据，内存保存并开始拨号出票方。
+    /// </summary>
+    /// <exception cref="CoreException"></exception>
+    Task<PairImportOutcome> ImportPairTicket(string @uri);
     /// <summary>
     /// 把数据面已摄入并持租约的表示组装成本地剪贴板条目。
     /// </summary>
@@ -2428,6 +2623,11 @@ public interface ICoreClient {
     /// <exception cref="CoreException"></exception>
     Task<HistoryPage> ListHistory(HistoryQuery @query);
     /// <summary>
+    /// Pending/Trusted（可选 Revoked）对端分页，带实时在线状态与 pending SAS。
+    /// </summary>
+    /// <exception cref="CoreException"></exception>
+    Task<PeerPage> ListPeers(PeerQuery @query);
+    /// <summary>
     /// 为 `file_list` 条目物化导出目录并返回租约。
     /// </summary>
     /// <exception cref="CoreException"></exception>
@@ -2437,6 +2637,11 @@ public interface ICoreClient {
     /// </summary>
     /// <exception cref="CoreException"></exception>
     void ReleaseExport(string @exportId);
+    /// <summary>
+    /// 撤销一个已知对端并关闭其控制/数据会话。
+    /// </summary>
+    /// <exception cref="CoreException"></exception>
+    Task<PeerInfo> RevokePeer(string @endpointId);
     /// <summary>
     /// 重新输入旧口令后修改账号口令并推进 `account_key_epoch`。
     /// </summary>
@@ -2452,6 +2657,11 @@ public interface ICoreClient {
     /// </summary>
     /// <exception cref="CoreException"></exception>
     Task<ItemPinOutcome> SetItemPinned(string @itemId, bool @pinned);
+    /// <summary>
+    /// 修改对端的 `share_to`/`accept_from` 共享方向开关。
+    /// </summary>
+    /// <exception cref="CoreException"></exception>
+    Task<PeerInfo> SetPeerPolicy(string @endpointId, PeerPolicyPatch @patch);
     /// <summary>
     /// 关闭实例并返回关闭报告；幂等。
     ///
@@ -2575,6 +2785,31 @@ public class CoreClient : ICoreClient, IDisposable {
 
     
     /// <summary>
+    /// 用与实时 pending 握手匹配的 6 位 SAS 批准该对端。
+    /// </summary>
+    /// <exception cref="CoreException"></exception>
+    public async Task<PeerInfo> ApprovePeer(string @endpointId, string @sas) {
+    return await _UniFFIAsync.UniffiRustCallAsync(
+        // Get rust future
+        CallWithPointer(thisPtr => {
+            return _UniFFILib.uniffi_cb_core_ffi_fn_method_coreclient_approve_peer(thisPtr, FfiConverterString.INSTANCE.Lower(@endpointId), FfiConverterString.INSTANCE.Lower(@sas));
+        }),
+        // Poll
+        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_cb_core_ffi_rust_future_poll_rust_buffer(future, continuation, data),
+        // Complete
+        (ulong future, ref UniffiRustCallStatus status) => {
+            return _UniFFILib.ffi_cb_core_ffi_rust_future_complete_rust_buffer(future, ref status);
+        },
+        // Free
+        (ulong future) => _UniFFILib.ffi_cb_core_ffi_rust_future_free_rust_buffer(future),
+        // Lift
+        (result) => FfiConverterTypePeerInfo.INSTANCE.Lift(result),
+        // Error
+        FfiConverterTypeCoreError.INSTANCE
+    );
+    }
+    
+    /// <summary>
     /// 取消一次剪贴板 Lazy Fetch；幂等，返回是否确有该在途 fetch_id。
     /// </summary>
     /// <exception cref="CoreException"></exception>
@@ -2673,6 +2908,31 @@ public class CoreClient : ICoreClient, IDisposable {
     }
     
     /// <summary>
+    /// 签发短时 `cb-pair://` 配对票据（不含任何密钥/口令/账号）。
+    /// </summary>
+    /// <exception cref="CoreException"></exception>
+    public async Task<PairTicket> ExportPairTicket(uint? @ttlSeconds) {
+    return await _UniFFIAsync.UniffiRustCallAsync(
+        // Get rust future
+        CallWithPointer(thisPtr => {
+            return _UniFFILib.uniffi_cb_core_ffi_fn_method_coreclient_export_pair_ticket(thisPtr, FfiConverterOptionalUInt32.INSTANCE.Lower(@ttlSeconds));
+        }),
+        // Poll
+        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_cb_core_ffi_rust_future_poll_rust_buffer(future, continuation, data),
+        // Complete
+        (ulong future, ref UniffiRustCallStatus status) => {
+            return _UniFFILib.ffi_cb_core_ffi_rust_future_complete_rust_buffer(future, ref status);
+        },
+        // Free
+        (ulong future) => _UniFFILib.ffi_cb_core_ffi_rust_future_free_rust_buffer(future),
+        // Lift
+        (result) => FfiConverterTypePairTicket.INSTANCE.Lift(result),
+        // Error
+        FfiConverterTypeCoreError.INSTANCE
+    );
+    }
+    
+    /// <summary>
     /// 读取当前内存中的策略快照（零 SQL）。
     /// </summary>
     /// <exception cref="CoreException"></exception>
@@ -2694,6 +2954,31 @@ public class CoreClient : ICoreClient, IDisposable {
 )));
     }
     
+    
+    /// <summary>
+    /// 验签并导入 `cb-pair://` 票据，内存保存并开始拨号出票方。
+    /// </summary>
+    /// <exception cref="CoreException"></exception>
+    public async Task<PairImportOutcome> ImportPairTicket(string @uri) {
+    return await _UniFFIAsync.UniffiRustCallAsync(
+        // Get rust future
+        CallWithPointer(thisPtr => {
+            return _UniFFILib.uniffi_cb_core_ffi_fn_method_coreclient_import_pair_ticket(thisPtr, FfiConverterString.INSTANCE.Lower(@uri));
+        }),
+        // Poll
+        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_cb_core_ffi_rust_future_poll_rust_buffer(future, continuation, data),
+        // Complete
+        (ulong future, ref UniffiRustCallStatus status) => {
+            return _UniFFILib.ffi_cb_core_ffi_rust_future_complete_rust_buffer(future, ref status);
+        },
+        // Free
+        (ulong future) => _UniFFILib.ffi_cb_core_ffi_rust_future_free_rust_buffer(future),
+        // Lift
+        (result) => FfiConverterTypePairImportOutcome.INSTANCE.Lift(result),
+        // Error
+        FfiConverterTypeCoreError.INSTANCE
+    );
+    }
     
     /// <summary>
     /// 把数据面已摄入并持租约的表示组装成本地剪贴板条目。
@@ -2746,6 +3031,31 @@ public class CoreClient : ICoreClient, IDisposable {
     }
     
     /// <summary>
+    /// Pending/Trusted（可选 Revoked）对端分页，带实时在线状态与 pending SAS。
+    /// </summary>
+    /// <exception cref="CoreException"></exception>
+    public async Task<PeerPage> ListPeers(PeerQuery @query) {
+    return await _UniFFIAsync.UniffiRustCallAsync(
+        // Get rust future
+        CallWithPointer(thisPtr => {
+            return _UniFFILib.uniffi_cb_core_ffi_fn_method_coreclient_list_peers(thisPtr, FfiConverterTypePeerQuery.INSTANCE.Lower(@query));
+        }),
+        // Poll
+        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_cb_core_ffi_rust_future_poll_rust_buffer(future, continuation, data),
+        // Complete
+        (ulong future, ref UniffiRustCallStatus status) => {
+            return _UniFFILib.ffi_cb_core_ffi_rust_future_complete_rust_buffer(future, ref status);
+        },
+        // Free
+        (ulong future) => _UniFFILib.ffi_cb_core_ffi_rust_future_free_rust_buffer(future),
+        // Lift
+        (result) => FfiConverterTypePeerPage.INSTANCE.Lift(result),
+        // Error
+        FfiConverterTypeCoreError.INSTANCE
+    );
+    }
+    
+    /// <summary>
     /// 为 `file_list` 条目物化导出目录并返回租约。
     /// </summary>
     /// <exception cref="CoreException"></exception>
@@ -2782,6 +3092,31 @@ public class CoreClient : ICoreClient, IDisposable {
     }
     
     
+    
+    /// <summary>
+    /// 撤销一个已知对端并关闭其控制/数据会话。
+    /// </summary>
+    /// <exception cref="CoreException"></exception>
+    public async Task<PeerInfo> RevokePeer(string @endpointId) {
+    return await _UniFFIAsync.UniffiRustCallAsync(
+        // Get rust future
+        CallWithPointer(thisPtr => {
+            return _UniFFILib.uniffi_cb_core_ffi_fn_method_coreclient_revoke_peer(thisPtr, FfiConverterString.INSTANCE.Lower(@endpointId));
+        }),
+        // Poll
+        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_cb_core_ffi_rust_future_poll_rust_buffer(future, continuation, data),
+        // Complete
+        (ulong future, ref UniffiRustCallStatus status) => {
+            return _UniFFILib.ffi_cb_core_ffi_rust_future_complete_rust_buffer(future, ref status);
+        },
+        // Free
+        (ulong future) => _UniFFILib.ffi_cb_core_ffi_rust_future_free_rust_buffer(future),
+        // Lift
+        (result) => FfiConverterTypePeerInfo.INSTANCE.Lift(result),
+        // Error
+        FfiConverterTypeCoreError.INSTANCE
+    );
+    }
     
     /// <summary>
     /// 重新输入旧口令后修改账号口令并推进 `account_key_epoch`。
@@ -2853,6 +3188,31 @@ public class CoreClient : ICoreClient, IDisposable {
         (ulong future) => _UniFFILib.ffi_cb_core_ffi_rust_future_free_rust_buffer(future),
         // Lift
         (result) => FfiConverterTypeItemPinOutcome.INSTANCE.Lift(result),
+        // Error
+        FfiConverterTypeCoreError.INSTANCE
+    );
+    }
+    
+    /// <summary>
+    /// 修改对端的 `share_to`/`accept_from` 共享方向开关。
+    /// </summary>
+    /// <exception cref="CoreException"></exception>
+    public async Task<PeerInfo> SetPeerPolicy(string @endpointId, PeerPolicyPatch @patch) {
+    return await _UniFFIAsync.UniffiRustCallAsync(
+        // Get rust future
+        CallWithPointer(thisPtr => {
+            return _UniFFILib.uniffi_cb_core_ffi_fn_method_coreclient_set_peer_policy(thisPtr, FfiConverterString.INSTANCE.Lower(@endpointId), FfiConverterTypePeerPolicyPatch.INSTANCE.Lower(@patch));
+        }),
+        // Poll
+        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_cb_core_ffi_rust_future_poll_rust_buffer(future, continuation, data),
+        // Complete
+        (ulong future, ref UniffiRustCallStatus status) => {
+            return _UniFFILib.ffi_cb_core_ffi_rust_future_complete_rust_buffer(future, ref status);
+        },
+        // Free
+        (ulong future) => _UniFFILib.ffi_cb_core_ffi_rust_future_free_rust_buffer(future),
+        // Lift
+        (result) => FfiConverterTypePeerInfo.INSTANCE.Lift(result),
         // Error
         FfiConverterTypeCoreError.INSTANCE
     );
@@ -4017,6 +4377,285 @@ class FfiConverterTypeNetworkPolicy: FfiConverterRustBuffer<NetworkPolicy> {
 
 
 /// <summary>
+/// `import_pair_ticket` 的结果。
+/// </summary>
+public record PairImportOutcome (
+    string EndpointId, 
+    long ExpiresMs, 
+    PairImportState State
+) {
+}
+
+class FfiConverterTypePairImportOutcome: FfiConverterRustBuffer<PairImportOutcome> {
+    public static FfiConverterTypePairImportOutcome INSTANCE = new FfiConverterTypePairImportOutcome();
+
+    public override PairImportOutcome Read(BigEndianStream stream) {
+        return new PairImportOutcome(
+            EndpointId: FfiConverterString.INSTANCE.Read(stream),
+            ExpiresMs: FfiConverterInt64.INSTANCE.Read(stream),
+            State: FfiConverterTypePairImportState.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(PairImportOutcome value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.EndpointId)
+            + FfiConverterInt64.INSTANCE.AllocationSize(value.ExpiresMs)
+            + FfiConverterTypePairImportState.INSTANCE.AllocationSize(value.State);
+    }
+
+    public override void Write(PairImportOutcome value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.EndpointId, stream);
+            FfiConverterInt64.INSTANCE.Write(value.ExpiresMs, stream);
+            FfiConverterTypePairImportState.INSTANCE.Write(value.State, stream);
+    }
+}
+
+
+
+/// <summary>
+/// 签发的 `cb-pair://` 配对票据。
+/// </summary>
+public record PairTicket (
+    string Uri, 
+    string EndpointId, 
+    long ExpiresMs
+) {
+}
+
+class FfiConverterTypePairTicket: FfiConverterRustBuffer<PairTicket> {
+    public static FfiConverterTypePairTicket INSTANCE = new FfiConverterTypePairTicket();
+
+    public override PairTicket Read(BigEndianStream stream) {
+        return new PairTicket(
+            Uri: FfiConverterString.INSTANCE.Read(stream),
+            EndpointId: FfiConverterString.INSTANCE.Read(stream),
+            ExpiresMs: FfiConverterInt64.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(PairTicket value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.Uri)
+            + FfiConverterString.INSTANCE.AllocationSize(value.EndpointId)
+            + FfiConverterInt64.INSTANCE.AllocationSize(value.ExpiresMs);
+    }
+
+    public override void Write(PairTicket value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.Uri, stream);
+            FfiConverterString.INSTANCE.Write(value.EndpointId, stream);
+            FfiConverterInt64.INSTANCE.Write(value.ExpiresMs, stream);
+    }
+}
+
+
+
+/// <summary>
+/// 对端地址簿提示（仅作连接提示，不作信任根）。
+/// </summary>
+public record PeerAddrs (
+    string? RelayUrl, 
+    string[] DirectAddrs, 
+    long ObservedMs
+) {
+}
+
+class FfiConverterTypePeerAddrs: FfiConverterRustBuffer<PeerAddrs> {
+    public static FfiConverterTypePeerAddrs INSTANCE = new FfiConverterTypePeerAddrs();
+
+    public override PeerAddrs Read(BigEndianStream stream) {
+        return new PeerAddrs(
+            RelayUrl: FfiConverterOptionalString.INSTANCE.Read(stream),
+            DirectAddrs: FfiConverterSequenceString.INSTANCE.Read(stream),
+            ObservedMs: FfiConverterInt64.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(PeerAddrs value) {
+        return 0
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.RelayUrl)
+            + FfiConverterSequenceString.INSTANCE.AllocationSize(value.DirectAddrs)
+            + FfiConverterInt64.INSTANCE.AllocationSize(value.ObservedMs);
+    }
+
+    public override void Write(PeerAddrs value, BigEndianStream stream) {
+            FfiConverterOptionalString.INSTANCE.Write(value.RelayUrl, stream);
+            FfiConverterSequenceString.INSTANCE.Write(value.DirectAddrs, stream);
+            FfiConverterInt64.INSTANCE.Write(value.ObservedMs, stream);
+    }
+}
+
+
+
+/// <summary>
+/// 对端控制面投影：信任状态、共享标志、地址簿与仅内存的 pending SAS。
+/// </summary>
+public record PeerInfo (
+    string EndpointId, 
+    string DeviceName, 
+    TrustState TrustState, 
+    bool ShareTo, 
+    bool AcceptFrom, 
+    bool Online, 
+    ulong SessionEpoch, 
+    long? LastSeenMs, 
+    PeerAddrs? LastAddrs, 
+    string? PendingSas
+) {
+}
+
+class FfiConverterTypePeerInfo: FfiConverterRustBuffer<PeerInfo> {
+    public static FfiConverterTypePeerInfo INSTANCE = new FfiConverterTypePeerInfo();
+
+    public override PeerInfo Read(BigEndianStream stream) {
+        return new PeerInfo(
+            EndpointId: FfiConverterString.INSTANCE.Read(stream),
+            DeviceName: FfiConverterString.INSTANCE.Read(stream),
+            TrustState: FfiConverterTypeTrustState.INSTANCE.Read(stream),
+            ShareTo: FfiConverterBoolean.INSTANCE.Read(stream),
+            AcceptFrom: FfiConverterBoolean.INSTANCE.Read(stream),
+            Online: FfiConverterBoolean.INSTANCE.Read(stream),
+            SessionEpoch: FfiConverterUInt64.INSTANCE.Read(stream),
+            LastSeenMs: FfiConverterOptionalInt64.INSTANCE.Read(stream),
+            LastAddrs: FfiConverterOptionalTypePeerAddrs.INSTANCE.Read(stream),
+            PendingSas: FfiConverterOptionalString.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(PeerInfo value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.EndpointId)
+            + FfiConverterString.INSTANCE.AllocationSize(value.DeviceName)
+            + FfiConverterTypeTrustState.INSTANCE.AllocationSize(value.TrustState)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.ShareTo)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.AcceptFrom)
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.Online)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.SessionEpoch)
+            + FfiConverterOptionalInt64.INSTANCE.AllocationSize(value.LastSeenMs)
+            + FfiConverterOptionalTypePeerAddrs.INSTANCE.AllocationSize(value.LastAddrs)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.PendingSas);
+    }
+
+    public override void Write(PeerInfo value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.EndpointId, stream);
+            FfiConverterString.INSTANCE.Write(value.DeviceName, stream);
+            FfiConverterTypeTrustState.INSTANCE.Write(value.TrustState, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.ShareTo, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.AcceptFrom, stream);
+            FfiConverterBoolean.INSTANCE.Write(value.Online, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.SessionEpoch, stream);
+            FfiConverterOptionalInt64.INSTANCE.Write(value.LastSeenMs, stream);
+            FfiConverterOptionalTypePeerAddrs.INSTANCE.Write(value.LastAddrs, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.PendingSas, stream);
+    }
+}
+
+
+
+/// <summary>
+/// `list_peers` 的一页结果。
+/// </summary>
+public record PeerPage (
+    PeerInfo[] Peers, 
+    string? NextCursor
+) {
+}
+
+class FfiConverterTypePeerPage: FfiConverterRustBuffer<PeerPage> {
+    public static FfiConverterTypePeerPage INSTANCE = new FfiConverterTypePeerPage();
+
+    public override PeerPage Read(BigEndianStream stream) {
+        return new PeerPage(
+            Peers: FfiConverterSequenceTypePeerInfo.INSTANCE.Read(stream),
+            NextCursor: FfiConverterOptionalString.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(PeerPage value) {
+        return 0
+            + FfiConverterSequenceTypePeerInfo.INSTANCE.AllocationSize(value.Peers)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.NextCursor);
+    }
+
+    public override void Write(PeerPage value, BigEndianStream stream) {
+            FfiConverterSequenceTypePeerInfo.INSTANCE.Write(value.Peers, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.NextCursor, stream);
+    }
+}
+
+
+
+/// <summary>
+/// `set_peer_policy` 的字段补丁。
+/// </summary>
+public record PeerPolicyPatch (
+    bool? ShareTo, 
+    bool? AcceptFrom
+) {
+}
+
+class FfiConverterTypePeerPolicyPatch: FfiConverterRustBuffer<PeerPolicyPatch> {
+    public static FfiConverterTypePeerPolicyPatch INSTANCE = new FfiConverterTypePeerPolicyPatch();
+
+    public override PeerPolicyPatch Read(BigEndianStream stream) {
+        return new PeerPolicyPatch(
+            ShareTo: FfiConverterOptionalBoolean.INSTANCE.Read(stream),
+            AcceptFrom: FfiConverterOptionalBoolean.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(PeerPolicyPatch value) {
+        return 0
+            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.ShareTo)
+            + FfiConverterOptionalBoolean.INSTANCE.AllocationSize(value.AcceptFrom);
+    }
+
+    public override void Write(PeerPolicyPatch value, BigEndianStream stream) {
+            FfiConverterOptionalBoolean.INSTANCE.Write(value.ShareTo, stream);
+            FfiConverterOptionalBoolean.INSTANCE.Write(value.AcceptFrom, stream);
+    }
+}
+
+
+
+/// <summary>
+/// `list_peers` 的 keyset 分页查询。
+/// </summary>
+public record PeerQuery (
+    bool IncludeRevoked, 
+    string? AfterCursor, 
+    uint? Limit
+) {
+}
+
+class FfiConverterTypePeerQuery: FfiConverterRustBuffer<PeerQuery> {
+    public static FfiConverterTypePeerQuery INSTANCE = new FfiConverterTypePeerQuery();
+
+    public override PeerQuery Read(BigEndianStream stream) {
+        return new PeerQuery(
+            IncludeRevoked: FfiConverterBoolean.INSTANCE.Read(stream),
+            AfterCursor: FfiConverterOptionalString.INSTANCE.Read(stream),
+            Limit: FfiConverterOptionalUInt32.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(PeerQuery value) {
+        return 0
+            + FfiConverterBoolean.INSTANCE.AllocationSize(value.IncludeRevoked)
+            + FfiConverterOptionalString.INSTANCE.AllocationSize(value.AfterCursor)
+            + FfiConverterOptionalUInt32.INSTANCE.AllocationSize(value.Limit);
+    }
+
+    public override void Write(PeerQuery value, BigEndianStream stream) {
+            FfiConverterBoolean.INSTANCE.Write(value.IncludeRevoked, stream);
+            FfiConverterOptionalString.INSTANCE.Write(value.AfterCursor, stream);
+            FfiConverterOptionalUInt32.INSTANCE.Write(value.Limit, stream);
+    }
+}
+
+
+
+/// <summary>
 /// 对端首次受信时应用的默认标志。
 /// </summary>
 public record PeersPolicy (
@@ -4519,6 +5158,51 @@ class FfiConverterTypeShutdownReport: FfiConverterRustBuffer<ShutdownReport> {
 
 
 /// <summary>
+/// 空间控制面投影。
+/// </summary>
+public record SpaceInfo (
+    string SpaceId, 
+    string Name, 
+    ulong SpaceEpoch, 
+    string SpaceKeyIdHex, 
+    long CreatedMs
+) {
+}
+
+class FfiConverterTypeSpaceInfo: FfiConverterRustBuffer<SpaceInfo> {
+    public static FfiConverterTypeSpaceInfo INSTANCE = new FfiConverterTypeSpaceInfo();
+
+    public override SpaceInfo Read(BigEndianStream stream) {
+        return new SpaceInfo(
+            SpaceId: FfiConverterString.INSTANCE.Read(stream),
+            Name: FfiConverterString.INSTANCE.Read(stream),
+            SpaceEpoch: FfiConverterUInt64.INSTANCE.Read(stream),
+            SpaceKeyIdHex: FfiConverterString.INSTANCE.Read(stream),
+            CreatedMs: FfiConverterInt64.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(SpaceInfo value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.SpaceId)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Name)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.SpaceEpoch)
+            + FfiConverterString.INSTANCE.AllocationSize(value.SpaceKeyIdHex)
+            + FfiConverterInt64.INSTANCE.AllocationSize(value.CreatedMs);
+    }
+
+    public override void Write(SpaceInfo value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.SpaceId, stream);
+            FfiConverterString.INSTANCE.Write(value.Name, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.SpaceEpoch, stream);
+            FfiConverterString.INSTANCE.Write(value.SpaceKeyIdHex, stream);
+            FfiConverterInt64.INSTANCE.Write(value.CreatedMs, stream);
+    }
+}
+
+
+
+/// <summary>
 /// OpLog 同步开关。
 /// </summary>
 public record SyncPolicy (
@@ -4738,7 +5422,7 @@ class FfiConverterTypeCoreAuthMode : FfiConverterRustBuffer<CoreAuthMode>{
 
 
 /// <summary>
-/// `cb_core::api::CoreError` 的跨语言投影（29 个变体，字段一一对应）。
+/// `cb_core::api::CoreError` 的跨语言投影（39 个变体，字段一一对应）。
 /// </summary>
 public class CoreException: UniffiException {
     CoreException() : base() {}
@@ -4872,6 +5556,119 @@ public class CoreException: UniffiException {
             this.@reason = @reason;
         }
     }
+    
+    
+    public class Unauthenticated : CoreException {
+        // Members
+        public string @reason;
+
+        // Constructor
+        public Unauthenticated(
+                string @reason) : base(
+                "@reason" + "=" + @reason) {
+
+            this.@reason = @reason;
+        }
+    }
+    
+    
+    public class PeerNotTrusted : CoreException {
+        // Members
+        public string @endpointId;
+
+        // Constructor
+        public PeerNotTrusted(
+                string @endpointId) : base(
+                "@endpointId" + "=" + @endpointId) {
+
+            this.@endpointId = @endpointId;
+        }
+    }
+    
+    
+    public class PeerNotPending : CoreException {
+        // Members
+        public string @endpointId;
+
+        // Constructor
+        public PeerNotPending(
+                string @endpointId) : base(
+                "@endpointId" + "=" + @endpointId) {
+
+            this.@endpointId = @endpointId;
+        }
+    }
+    
+    
+    public class PeerRevoked : CoreException {
+        // Members
+        public string @endpointId;
+
+        // Constructor
+        public PeerRevoked(
+                string @endpointId) : base(
+                "@endpointId" + "=" + @endpointId) {
+
+            this.@endpointId = @endpointId;
+        }
+    }
+    
+    
+    public class PeerOffline : CoreException {
+        // Members
+        public string @endpointId;
+
+        // Constructor
+        public PeerOffline(
+                string @endpointId) : base(
+                "@endpointId" + "=" + @endpointId) {
+
+            this.@endpointId = @endpointId;
+        }
+    }
+    
+    public class SasMismatch : CoreException {
+        public SasMismatch() : base() {}
+    }
+    
+    
+    public class NetworkUnavailable : CoreException {
+        public NetworkUnavailable() : base() {}
+    }
+    
+    
+    
+    public class FetchTimeout : CoreException {
+        // Members
+        public string @operation;
+
+        // Constructor
+        public FetchTimeout(
+                string @operation) : base(
+                "@operation" + "=" + @operation) {
+
+            this.@operation = @operation;
+        }
+    }
+    
+    
+    public class FetchFailed : CoreException {
+        // Members
+        public string @reason;
+
+        // Constructor
+        public FetchFailed(
+                string @reason) : base(
+                "@reason" + "=" + @reason) {
+
+            this.@reason = @reason;
+        }
+    }
+    
+    public class Canceled : CoreException {
+        public Canceled() : base() {}
+    }
+    
     
     
     public class ItemNotFound : CoreException {
@@ -5177,60 +5974,87 @@ class FfiConverterTypeCoreError : FfiConverterRustBuffer<CoreException>, CallSta
                 return new CoreException.DeviceKeyInvalid(
                     FfiConverterString.INSTANCE.Read(stream));
             case 12:
-                return new CoreException.ItemNotFound(
+                return new CoreException.Unauthenticated(
                     FfiConverterString.INSTANCE.Read(stream));
             case 13:
+                return new CoreException.PeerNotTrusted(
+                    FfiConverterString.INSTANCE.Read(stream));
+            case 14:
+                return new CoreException.PeerNotPending(
+                    FfiConverterString.INSTANCE.Read(stream));
+            case 15:
+                return new CoreException.PeerRevoked(
+                    FfiConverterString.INSTANCE.Read(stream));
+            case 16:
+                return new CoreException.PeerOffline(
+                    FfiConverterString.INSTANCE.Read(stream));
+            case 17:
+                return new CoreException.SasMismatch();
+            case 18:
+                return new CoreException.NetworkUnavailable();
+            case 19:
+                return new CoreException.FetchTimeout(
+                    FfiConverterString.INSTANCE.Read(stream));
+            case 20:
+                return new CoreException.FetchFailed(
+                    FfiConverterString.INSTANCE.Read(stream));
+            case 21:
+                return new CoreException.Canceled();
+            case 22:
+                return new CoreException.ItemNotFound(
+                    FfiConverterString.INSTANCE.Read(stream));
+            case 23:
                 return new CoreException.RepresentationNotFound(
                     FfiConverterString.INSTANCE.Read(stream),
                     FfiConverterUInt32.INSTANCE.Read(stream));
-            case 14:
+            case 24:
                 return new CoreException.BlobNotFound(
                     FfiConverterString.INSTANCE.Read(stream));
-            case 15:
+            case 25:
                 return new CoreException.BlobIncomplete(
                     FfiConverterString.INSTANCE.Read(stream));
-            case 16:
+            case 26:
                 return new CoreException.IngestLeaseInvalid(
                     FfiConverterUInt64.INSTANCE.Read(stream),
                     FfiConverterString.INSTANCE.Read(stream));
-            case 17:
+            case 27:
                 return new CoreException.NotFound(
                     FfiConverterString.INSTANCE.Read(stream));
-            case 18:
+            case 28:
                 return new CoreException.NotReady(
                     FfiConverterString.INSTANCE.Read(stream));
-            case 19:
+            case 29:
                 return new CoreException.Busy(
                     FfiConverterString.INSTANCE.Read(stream));
-            case 20:
+            case 30:
                 return new CoreException.TooLarge(
                     FfiConverterUInt64.INSTANCE.Read(stream),
                     FfiConverterUInt64.INSTANCE.Read(stream));
-            case 21:
+            case 31:
                 return new CoreException.PolicyDenied(
                     FfiConverterString.INSTANCE.Read(stream));
-            case 22:
+            case 32:
                 return new CoreException.SoftLimitExceeded(
                     FfiConverterUInt64.INSTANCE.Read(stream),
                     FfiConverterUInt64.INSTANCE.Read(stream));
-            case 23:
+            case 33:
                 return new CoreException.ShuttingDown();
-            case 24:
+            case 34:
                 return new CoreException.CorruptData(
                     FfiConverterString.INSTANCE.Read(stream));
-            case 25:
+            case 35:
                 return new CoreException.Io(
                     FfiConverterString.INSTANCE.Read(stream));
-            case 26:
+            case 36:
                 return new CoreException.Internal(
                     FfiConverterString.INSTANCE.Read(stream));
-            case 27:
+            case 37:
                 return new CoreException.Unsupported(
                     FfiConverterString.INSTANCE.Read(stream));
-            case 28:
+            case 38:
                 return new CoreException.InvalidPairTicket(
                     FfiConverterString.INSTANCE.Read(stream));
-            case 29:
+            case 39:
                 return new CoreException.VersionIncompatible(
                     FfiConverterString.INSTANCE.Read(stream));
             default:
@@ -5281,6 +6105,43 @@ class FfiConverterTypeCoreError : FfiConverterRustBuffer<CoreException>, CallSta
             case CoreException.DeviceKeyInvalid variant_value:
                 return 4
                     + FfiConverterString.INSTANCE.AllocationSize(variant_value.@reason);
+
+            case CoreException.Unauthenticated variant_value:
+                return 4
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.@reason);
+
+            case CoreException.PeerNotTrusted variant_value:
+                return 4
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.@endpointId);
+
+            case CoreException.PeerNotPending variant_value:
+                return 4
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.@endpointId);
+
+            case CoreException.PeerRevoked variant_value:
+                return 4
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.@endpointId);
+
+            case CoreException.PeerOffline variant_value:
+                return 4
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.@endpointId);
+
+            case CoreException.SasMismatch variant_value:
+                return 4;
+
+            case CoreException.NetworkUnavailable variant_value:
+                return 4;
+
+            case CoreException.FetchTimeout variant_value:
+                return 4
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.@operation);
+
+            case CoreException.FetchFailed variant_value:
+                return 4
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.@reason);
+
+            case CoreException.Canceled variant_value:
+                return 4;
 
             case CoreException.ItemNotFound variant_value:
                 return 4
@@ -5404,79 +6265,116 @@ class FfiConverterTypeCoreError : FfiConverterRustBuffer<CoreException>, CallSta
                 stream.WriteInt(11);
                 FfiConverterString.INSTANCE.Write(variant_value.@reason, stream);
                 break;
-            case CoreException.ItemNotFound variant_value:
+            case CoreException.Unauthenticated variant_value:
                 stream.WriteInt(12);
+                FfiConverterString.INSTANCE.Write(variant_value.@reason, stream);
+                break;
+            case CoreException.PeerNotTrusted variant_value:
+                stream.WriteInt(13);
+                FfiConverterString.INSTANCE.Write(variant_value.@endpointId, stream);
+                break;
+            case CoreException.PeerNotPending variant_value:
+                stream.WriteInt(14);
+                FfiConverterString.INSTANCE.Write(variant_value.@endpointId, stream);
+                break;
+            case CoreException.PeerRevoked variant_value:
+                stream.WriteInt(15);
+                FfiConverterString.INSTANCE.Write(variant_value.@endpointId, stream);
+                break;
+            case CoreException.PeerOffline variant_value:
+                stream.WriteInt(16);
+                FfiConverterString.INSTANCE.Write(variant_value.@endpointId, stream);
+                break;
+            case CoreException.SasMismatch variant_value:
+                stream.WriteInt(17);
+                break;
+            case CoreException.NetworkUnavailable variant_value:
+                stream.WriteInt(18);
+                break;
+            case CoreException.FetchTimeout variant_value:
+                stream.WriteInt(19);
+                FfiConverterString.INSTANCE.Write(variant_value.@operation, stream);
+                break;
+            case CoreException.FetchFailed variant_value:
+                stream.WriteInt(20);
+                FfiConverterString.INSTANCE.Write(variant_value.@reason, stream);
+                break;
+            case CoreException.Canceled variant_value:
+                stream.WriteInt(21);
+                break;
+            case CoreException.ItemNotFound variant_value:
+                stream.WriteInt(22);
                 FfiConverterString.INSTANCE.Write(variant_value.@itemId, stream);
                 break;
             case CoreException.RepresentationNotFound variant_value:
-                stream.WriteInt(13);
+                stream.WriteInt(23);
                 FfiConverterString.INSTANCE.Write(variant_value.@itemId, stream);
                 FfiConverterUInt32.INSTANCE.Write(variant_value.@repIndex, stream);
                 break;
             case CoreException.BlobNotFound variant_value:
-                stream.WriteInt(14);
+                stream.WriteInt(24);
                 FfiConverterString.INSTANCE.Write(variant_value.@blake3Hex, stream);
                 break;
             case CoreException.BlobIncomplete variant_value:
-                stream.WriteInt(15);
+                stream.WriteInt(25);
                 FfiConverterString.INSTANCE.Write(variant_value.@blake3Hex, stream);
                 break;
             case CoreException.IngestLeaseInvalid variant_value:
-                stream.WriteInt(16);
+                stream.WriteInt(26);
                 FfiConverterUInt64.INSTANCE.Write(variant_value.@leaseId, stream);
                 FfiConverterString.INSTANCE.Write(variant_value.@reason, stream);
                 break;
             case CoreException.NotFound variant_value:
-                stream.WriteInt(17);
+                stream.WriteInt(27);
                 FfiConverterString.INSTANCE.Write(variant_value.@reason, stream);
                 break;
             case CoreException.NotReady variant_value:
-                stream.WriteInt(18);
+                stream.WriteInt(28);
                 FfiConverterString.INSTANCE.Write(variant_value.@reason, stream);
                 break;
             case CoreException.Busy variant_value:
-                stream.WriteInt(19);
+                stream.WriteInt(29);
                 FfiConverterString.INSTANCE.Write(variant_value.@reason, stream);
                 break;
             case CoreException.TooLarge variant_value:
-                stream.WriteInt(20);
+                stream.WriteInt(30);
                 FfiConverterUInt64.INSTANCE.Write(variant_value.@limitBytes, stream);
                 FfiConverterUInt64.INSTANCE.Write(variant_value.@actualBytes, stream);
                 break;
             case CoreException.PolicyDenied variant_value:
-                stream.WriteInt(21);
+                stream.WriteInt(31);
                 FfiConverterString.INSTANCE.Write(variant_value.@reason, stream);
                 break;
             case CoreException.SoftLimitExceeded variant_value:
-                stream.WriteInt(22);
+                stream.WriteInt(32);
                 FfiConverterUInt64.INSTANCE.Write(variant_value.@limitBytes, stream);
                 FfiConverterUInt64.INSTANCE.Write(variant_value.@actualBytes, stream);
                 break;
             case CoreException.ShuttingDown variant_value:
-                stream.WriteInt(23);
+                stream.WriteInt(33);
                 break;
             case CoreException.CorruptData variant_value:
-                stream.WriteInt(24);
+                stream.WriteInt(34);
                 FfiConverterString.INSTANCE.Write(variant_value.@reason, stream);
                 break;
             case CoreException.Io variant_value:
-                stream.WriteInt(25);
+                stream.WriteInt(35);
                 FfiConverterString.INSTANCE.Write(variant_value.@reason, stream);
                 break;
             case CoreException.Internal variant_value:
-                stream.WriteInt(26);
+                stream.WriteInt(36);
                 FfiConverterString.INSTANCE.Write(variant_value.@reason, stream);
                 break;
             case CoreException.Unsupported variant_value:
-                stream.WriteInt(27);
+                stream.WriteInt(37);
                 FfiConverterString.INSTANCE.Write(variant_value.@reason, stream);
                 break;
             case CoreException.InvalidPairTicket variant_value:
-                stream.WriteInt(28);
+                stream.WriteInt(38);
                 FfiConverterString.INSTANCE.Write(variant_value.@reason, stream);
                 break;
             case CoreException.VersionIncompatible variant_value:
-                stream.WriteInt(29);
+                stream.WriteInt(39);
                 FfiConverterString.INSTANCE.Write(variant_value.@reason, stream);
                 break;
             default:
@@ -5504,6 +6402,16 @@ public enum CoreErrorCode: int {
     KeyStoreFailure,
     DeviceKeyMissing,
     DeviceKeyInvalid,
+    Unauthenticated,
+    PeerNotTrusted,
+    PeerNotPending,
+    PeerRevoked,
+    PeerOffline,
+    SasMismatch,
+    NetworkUnavailable,
+    FetchTimeout,
+    FetchFailed,
+    Canceled,
     ItemNotFound,
     RepresentationNotFound,
     BlobNotFound,
@@ -5541,24 +6449,34 @@ class FfiConverterTypeCoreErrorCode: FfiConverterRustBuffer<CoreErrorCode> {
             case 9: return CoreErrorCode.KeyStoreFailure;
             case 10: return CoreErrorCode.DeviceKeyMissing;
             case 11: return CoreErrorCode.DeviceKeyInvalid;
-            case 12: return CoreErrorCode.ItemNotFound;
-            case 13: return CoreErrorCode.RepresentationNotFound;
-            case 14: return CoreErrorCode.BlobNotFound;
-            case 15: return CoreErrorCode.BlobIncomplete;
-            case 16: return CoreErrorCode.IngestLeaseInvalid;
-            case 17: return CoreErrorCode.NotFound;
-            case 18: return CoreErrorCode.NotReady;
-            case 19: return CoreErrorCode.Busy;
-            case 20: return CoreErrorCode.TooLarge;
-            case 21: return CoreErrorCode.PolicyDenied;
-            case 22: return CoreErrorCode.SoftLimitExceeded;
-            case 23: return CoreErrorCode.ShuttingDown;
-            case 24: return CoreErrorCode.CorruptData;
-            case 25: return CoreErrorCode.Io;
-            case 26: return CoreErrorCode.Internal;
-            case 27: return CoreErrorCode.Unsupported;
-            case 28: return CoreErrorCode.InvalidPairTicket;
-            case 29: return CoreErrorCode.VersionIncompatible;
+            case 12: return CoreErrorCode.Unauthenticated;
+            case 13: return CoreErrorCode.PeerNotTrusted;
+            case 14: return CoreErrorCode.PeerNotPending;
+            case 15: return CoreErrorCode.PeerRevoked;
+            case 16: return CoreErrorCode.PeerOffline;
+            case 17: return CoreErrorCode.SasMismatch;
+            case 18: return CoreErrorCode.NetworkUnavailable;
+            case 19: return CoreErrorCode.FetchTimeout;
+            case 20: return CoreErrorCode.FetchFailed;
+            case 21: return CoreErrorCode.Canceled;
+            case 22: return CoreErrorCode.ItemNotFound;
+            case 23: return CoreErrorCode.RepresentationNotFound;
+            case 24: return CoreErrorCode.BlobNotFound;
+            case 25: return CoreErrorCode.BlobIncomplete;
+            case 26: return CoreErrorCode.IngestLeaseInvalid;
+            case 27: return CoreErrorCode.NotFound;
+            case 28: return CoreErrorCode.NotReady;
+            case 29: return CoreErrorCode.Busy;
+            case 30: return CoreErrorCode.TooLarge;
+            case 31: return CoreErrorCode.PolicyDenied;
+            case 32: return CoreErrorCode.SoftLimitExceeded;
+            case 33: return CoreErrorCode.ShuttingDown;
+            case 34: return CoreErrorCode.CorruptData;
+            case 35: return CoreErrorCode.Io;
+            case 36: return CoreErrorCode.Internal;
+            case 37: return CoreErrorCode.Unsupported;
+            case 38: return CoreErrorCode.InvalidPairTicket;
+            case 39: return CoreErrorCode.VersionIncompatible;
             default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeCoreErrorCode.Read()", value));
         }
     }
@@ -5580,24 +6498,34 @@ class FfiConverterTypeCoreErrorCode: FfiConverterRustBuffer<CoreErrorCode> {
             case CoreErrorCode.KeyStoreFailure: stream.WriteInt(9); break;
             case CoreErrorCode.DeviceKeyMissing: stream.WriteInt(10); break;
             case CoreErrorCode.DeviceKeyInvalid: stream.WriteInt(11); break;
-            case CoreErrorCode.ItemNotFound: stream.WriteInt(12); break;
-            case CoreErrorCode.RepresentationNotFound: stream.WriteInt(13); break;
-            case CoreErrorCode.BlobNotFound: stream.WriteInt(14); break;
-            case CoreErrorCode.BlobIncomplete: stream.WriteInt(15); break;
-            case CoreErrorCode.IngestLeaseInvalid: stream.WriteInt(16); break;
-            case CoreErrorCode.NotFound: stream.WriteInt(17); break;
-            case CoreErrorCode.NotReady: stream.WriteInt(18); break;
-            case CoreErrorCode.Busy: stream.WriteInt(19); break;
-            case CoreErrorCode.TooLarge: stream.WriteInt(20); break;
-            case CoreErrorCode.PolicyDenied: stream.WriteInt(21); break;
-            case CoreErrorCode.SoftLimitExceeded: stream.WriteInt(22); break;
-            case CoreErrorCode.ShuttingDown: stream.WriteInt(23); break;
-            case CoreErrorCode.CorruptData: stream.WriteInt(24); break;
-            case CoreErrorCode.Io: stream.WriteInt(25); break;
-            case CoreErrorCode.Internal: stream.WriteInt(26); break;
-            case CoreErrorCode.Unsupported: stream.WriteInt(27); break;
-            case CoreErrorCode.InvalidPairTicket: stream.WriteInt(28); break;
-            case CoreErrorCode.VersionIncompatible: stream.WriteInt(29); break;
+            case CoreErrorCode.Unauthenticated: stream.WriteInt(12); break;
+            case CoreErrorCode.PeerNotTrusted: stream.WriteInt(13); break;
+            case CoreErrorCode.PeerNotPending: stream.WriteInt(14); break;
+            case CoreErrorCode.PeerRevoked: stream.WriteInt(15); break;
+            case CoreErrorCode.PeerOffline: stream.WriteInt(16); break;
+            case CoreErrorCode.SasMismatch: stream.WriteInt(17); break;
+            case CoreErrorCode.NetworkUnavailable: stream.WriteInt(18); break;
+            case CoreErrorCode.FetchTimeout: stream.WriteInt(19); break;
+            case CoreErrorCode.FetchFailed: stream.WriteInt(20); break;
+            case CoreErrorCode.Canceled: stream.WriteInt(21); break;
+            case CoreErrorCode.ItemNotFound: stream.WriteInt(22); break;
+            case CoreErrorCode.RepresentationNotFound: stream.WriteInt(23); break;
+            case CoreErrorCode.BlobNotFound: stream.WriteInt(24); break;
+            case CoreErrorCode.BlobIncomplete: stream.WriteInt(25); break;
+            case CoreErrorCode.IngestLeaseInvalid: stream.WriteInt(26); break;
+            case CoreErrorCode.NotFound: stream.WriteInt(27); break;
+            case CoreErrorCode.NotReady: stream.WriteInt(28); break;
+            case CoreErrorCode.Busy: stream.WriteInt(29); break;
+            case CoreErrorCode.TooLarge: stream.WriteInt(30); break;
+            case CoreErrorCode.PolicyDenied: stream.WriteInt(31); break;
+            case CoreErrorCode.SoftLimitExceeded: stream.WriteInt(32); break;
+            case CoreErrorCode.ShuttingDown: stream.WriteInt(33); break;
+            case CoreErrorCode.CorruptData: stream.WriteInt(34); break;
+            case CoreErrorCode.Io: stream.WriteInt(35); break;
+            case CoreErrorCode.Internal: stream.WriteInt(36); break;
+            case CoreErrorCode.Unsupported: stream.WriteInt(37); break;
+            case CoreErrorCode.InvalidPairTicket: stream.WriteInt(38); break;
+            case CoreErrorCode.VersionIncompatible: stream.WriteInt(39); break;
             default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeCoreErrorCode.Write()", value));
         }
     }
@@ -5662,6 +6590,38 @@ public record CoreEvent {
         string? Message
     ) : CoreEvent {}
     
+    public record PeerUpdated (
+        PeerInfo Peer
+    ) : CoreEvent {}
+    
+    public record PeerPresenceChanged (
+        string EndpointId,
+        bool Online,
+        ulong SessionEpoch
+    ) : CoreEvent {}
+    
+    public record PendingPeerApproval (
+        string EndpointId,
+        string DeviceName,
+        string Sas,
+        long ExpiresMs
+    ) : CoreEvent {}
+    
+    public record SpacesUpdated (
+        SpaceInfo[] Spaces
+    ) : CoreEvent {}
+    
+    public record SyncUpdated (
+        string SpaceId,
+        string PeerEndpointId,
+        SyncPeerState State,
+        long LastSyncMs
+    ) : CoreEvent {}
+    
+    public record AccountPasswordRotated (
+        string EndpointId
+    ) : CoreEvent {}
+    
 
     
 }
@@ -5720,6 +6680,38 @@ class FfiConverterTypeCoreEvent : FfiConverterRustBuffer<CoreEvent>{
                     FfiConverterTypeFetchFailureReason.INSTANCE.Read(stream),
                     FfiConverterOptionalString.INSTANCE.Read(stream)
                 );
+            case 10:
+                return new CoreEvent.PeerUpdated(
+                    FfiConverterTypePeerInfo.INSTANCE.Read(stream)
+                );
+            case 11:
+                return new CoreEvent.PeerPresenceChanged(
+                    FfiConverterString.INSTANCE.Read(stream),
+                    FfiConverterBoolean.INSTANCE.Read(stream),
+                    FfiConverterUInt64.INSTANCE.Read(stream)
+                );
+            case 12:
+                return new CoreEvent.PendingPeerApproval(
+                    FfiConverterString.INSTANCE.Read(stream),
+                    FfiConverterString.INSTANCE.Read(stream),
+                    FfiConverterString.INSTANCE.Read(stream),
+                    FfiConverterInt64.INSTANCE.Read(stream)
+                );
+            case 13:
+                return new CoreEvent.SpacesUpdated(
+                    FfiConverterSequenceTypeSpaceInfo.INSTANCE.Read(stream)
+                );
+            case 14:
+                return new CoreEvent.SyncUpdated(
+                    FfiConverterString.INSTANCE.Read(stream),
+                    FfiConverterString.INSTANCE.Read(stream),
+                    FfiConverterTypeSyncPeerState.INSTANCE.Read(stream),
+                    FfiConverterInt64.INSTANCE.Read(stream)
+                );
+            case 15:
+                return new CoreEvent.AccountPasswordRotated(
+                    FfiConverterString.INSTANCE.Read(stream)
+                );
             default:
                 throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeCoreEvent.Read()", value));
         }
@@ -5766,6 +6758,32 @@ class FfiConverterTypeCoreEvent : FfiConverterRustBuffer<CoreEvent>{
                     + FfiConverterUInt32.INSTANCE.AllocationSize(variant_value.RepIndex)
                     + FfiConverterTypeFetchFailureReason.INSTANCE.AllocationSize(variant_value.Reason)
                     + FfiConverterOptionalString.INSTANCE.AllocationSize(variant_value.Message);
+            case CoreEvent.PeerUpdated variant_value:
+                return 4
+                    + FfiConverterTypePeerInfo.INSTANCE.AllocationSize(variant_value.Peer);
+            case CoreEvent.PeerPresenceChanged variant_value:
+                return 4
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.EndpointId)
+                    + FfiConverterBoolean.INSTANCE.AllocationSize(variant_value.Online)
+                    + FfiConverterUInt64.INSTANCE.AllocationSize(variant_value.SessionEpoch);
+            case CoreEvent.PendingPeerApproval variant_value:
+                return 4
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.EndpointId)
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.DeviceName)
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.Sas)
+                    + FfiConverterInt64.INSTANCE.AllocationSize(variant_value.ExpiresMs);
+            case CoreEvent.SpacesUpdated variant_value:
+                return 4
+                    + FfiConverterSequenceTypeSpaceInfo.INSTANCE.AllocationSize(variant_value.Spaces);
+            case CoreEvent.SyncUpdated variant_value:
+                return 4
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.SpaceId)
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.PeerEndpointId)
+                    + FfiConverterTypeSyncPeerState.INSTANCE.AllocationSize(variant_value.State)
+                    + FfiConverterInt64.INSTANCE.AllocationSize(variant_value.LastSyncMs);
+            case CoreEvent.AccountPasswordRotated variant_value:
+                return 4
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.EndpointId);
             default:
                 throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeCoreEvent.AllocationSize()", value));
         }
@@ -5820,6 +6838,38 @@ class FfiConverterTypeCoreEvent : FfiConverterRustBuffer<CoreEvent>{
                 FfiConverterUInt32.INSTANCE.Write(variant_value.RepIndex, stream);
                 FfiConverterTypeFetchFailureReason.INSTANCE.Write(variant_value.Reason, stream);
                 FfiConverterOptionalString.INSTANCE.Write(variant_value.Message, stream);
+                break;
+            case CoreEvent.PeerUpdated variant_value:
+                stream.WriteInt(10);
+                FfiConverterTypePeerInfo.INSTANCE.Write(variant_value.Peer, stream);
+                break;
+            case CoreEvent.PeerPresenceChanged variant_value:
+                stream.WriteInt(11);
+                FfiConverterString.INSTANCE.Write(variant_value.EndpointId, stream);
+                FfiConverterBoolean.INSTANCE.Write(variant_value.Online, stream);
+                FfiConverterUInt64.INSTANCE.Write(variant_value.SessionEpoch, stream);
+                break;
+            case CoreEvent.PendingPeerApproval variant_value:
+                stream.WriteInt(12);
+                FfiConverterString.INSTANCE.Write(variant_value.EndpointId, stream);
+                FfiConverterString.INSTANCE.Write(variant_value.DeviceName, stream);
+                FfiConverterString.INSTANCE.Write(variant_value.Sas, stream);
+                FfiConverterInt64.INSTANCE.Write(variant_value.ExpiresMs, stream);
+                break;
+            case CoreEvent.SpacesUpdated variant_value:
+                stream.WriteInt(13);
+                FfiConverterSequenceTypeSpaceInfo.INSTANCE.Write(variant_value.Spaces, stream);
+                break;
+            case CoreEvent.SyncUpdated variant_value:
+                stream.WriteInt(14);
+                FfiConverterString.INSTANCE.Write(variant_value.SpaceId, stream);
+                FfiConverterString.INSTANCE.Write(variant_value.PeerEndpointId, stream);
+                FfiConverterTypeSyncPeerState.INSTANCE.Write(variant_value.State, stream);
+                FfiConverterInt64.INSTANCE.Write(variant_value.LastSyncMs, stream);
+                break;
+            case CoreEvent.AccountPasswordRotated variant_value:
+                stream.WriteInt(15);
+                FfiConverterString.INSTANCE.Write(variant_value.EndpointId, stream);
                 break;
             default:
                 throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeCoreEvent.Write()", value));
@@ -6158,6 +7208,51 @@ class FfiConverterTypeNameConflictPolicy: FfiConverterRustBuffer<NameConflictPol
 
 
 /// <summary>
+/// 导入配对票据后的状态。
+/// </summary>
+public enum PairImportState: int {
+    Dialing,
+    AlreadyTrusted,
+    AlreadyPending,
+    RePairingRevoked
+}
+
+class FfiConverterTypePairImportState: FfiConverterRustBuffer<PairImportState> {
+    public static FfiConverterTypePairImportState INSTANCE = new FfiConverterTypePairImportState();
+
+    public override PairImportState Read(BigEndianStream stream) {
+        var value = stream.ReadInt();
+        switch (value) {
+            case 1: return PairImportState.Dialing;
+            case 2: return PairImportState.AlreadyTrusted;
+            case 3: return PairImportState.AlreadyPending;
+            case 4: return PairImportState.RePairingRevoked;
+            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypePairImportState.Read()", value));
+        }
+    }
+
+    public override int AllocationSize(PairImportState value) {
+        return 4;
+    }
+
+    public override void Write(PairImportState value, BigEndianStream stream) {
+        switch (value) {
+            case PairImportState.Dialing: stream.WriteInt(1); break;
+            case PairImportState.AlreadyTrusted: stream.WriteInt(2); break;
+            case PairImportState.AlreadyPending: stream.WriteInt(3); break;
+            case PairImportState.RePairingRevoked: stream.WriteInt(4); break;
+            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypePairImportState.Write()", value));
+        }
+    }
+}
+
+
+
+
+
+
+
+/// <summary>
 /// 本地 Endpoint 的 Relay 选择。
 /// </summary>
 public record RelayConfig {
@@ -6275,6 +7370,48 @@ class FfiConverterTypeRepresentationState: FfiConverterRustBuffer<Representation
 
 
 /// <summary>
+/// 单对端的 OpLog 同步状态。
+/// </summary>
+public enum SyncPeerState: int {
+    Idle,
+    Exchanging,
+    Error
+}
+
+class FfiConverterTypeSyncPeerState: FfiConverterRustBuffer<SyncPeerState> {
+    public static FfiConverterTypeSyncPeerState INSTANCE = new FfiConverterTypeSyncPeerState();
+
+    public override SyncPeerState Read(BigEndianStream stream) {
+        var value = stream.ReadInt();
+        switch (value) {
+            case 1: return SyncPeerState.Idle;
+            case 2: return SyncPeerState.Exchanging;
+            case 3: return SyncPeerState.Error;
+            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeSyncPeerState.Read()", value));
+        }
+    }
+
+    public override int AllocationSize(SyncPeerState value) {
+        return 4;
+    }
+
+    public override void Write(SyncPeerState value, BigEndianStream stream) {
+        switch (value) {
+            case SyncPeerState.Idle: stream.WriteInt(1); break;
+            case SyncPeerState.Exchanging: stream.WriteInt(2); break;
+            case SyncPeerState.Error: stream.WriteInt(3); break;
+            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeSyncPeerState.Write()", value));
+        }
+    }
+}
+
+
+
+
+
+
+
+/// <summary>
 /// 新到达传输邀约的接受方式。
 /// </summary>
 public enum TransferAcceptPolicy: int {
@@ -6342,6 +7479,48 @@ class FfiConverterTypeTrustPolicyMode: FfiConverterRustBuffer<TrustPolicyMode> {
             case TrustPolicyMode.ManualApprove: stream.WriteInt(1); break;
             case TrustPolicyMode.AutoTrustSameAccount: stream.WriteInt(2); break;
             default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeTrustPolicyMode.Write()", value));
+        }
+    }
+}
+
+
+
+
+
+
+
+/// <summary>
+/// 对端信任状态。
+/// </summary>
+public enum TrustState: int {
+    PendingTrust,
+    Trusted,
+    Revoked
+}
+
+class FfiConverterTypeTrustState: FfiConverterRustBuffer<TrustState> {
+    public static FfiConverterTypeTrustState INSTANCE = new FfiConverterTypeTrustState();
+
+    public override TrustState Read(BigEndianStream stream) {
+        var value = stream.ReadInt();
+        switch (value) {
+            case 1: return TrustState.PendingTrust;
+            case 2: return TrustState.Trusted;
+            case 3: return TrustState.Revoked;
+            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeTrustState.Read()", value));
+        }
+    }
+
+    public override int AllocationSize(TrustState value) {
+        return 4;
+    }
+
+    public override void Write(TrustState value, BigEndianStream stream) {
+        switch (value) {
+            case TrustState.PendingTrust: stream.WriteInt(1); break;
+            case TrustState.Trusted: stream.WriteInt(2); break;
+            case TrustState.Revoked: stream.WriteInt(3); break;
+            default: throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeTrustState.Write()", value));
         }
     }
 }
@@ -6846,6 +8025,37 @@ class FfiConverterOptionalInt64: FfiConverterRustBuffer<long?> {
 
 
 
+class FfiConverterOptionalBoolean: FfiConverterRustBuffer<bool?> {
+    public static FfiConverterOptionalBoolean INSTANCE = new FfiConverterOptionalBoolean();
+
+    public override bool? Read(BigEndianStream stream) {
+        if (stream.ReadByte() == 0) {
+            return null;
+        }
+        return FfiConverterBoolean.INSTANCE.Read(stream);
+    }
+
+    public override int AllocationSize(bool? value) {
+        if (value == null) {
+            return 1;
+        } else {
+            return 1 + FfiConverterBoolean.INSTANCE.AllocationSize((bool)value);
+        }
+    }
+
+    public override void Write(bool? value, BigEndianStream stream) {
+        if (value == null) {
+            stream.WriteByte(0);
+        } else {
+            stream.WriteByte(1);
+            FfiConverterBoolean.INSTANCE.Write((bool)value, stream);
+        }
+    }
+}
+
+
+
+
 class FfiConverterOptionalString: FfiConverterRustBuffer<string?> {
     public static FfiConverterOptionalString INSTANCE = new FfiConverterOptionalString();
 
@@ -7087,6 +8297,37 @@ class FfiConverterOptionalTypeNetworkPolicy: FfiConverterRustBuffer<NetworkPolic
         } else {
             stream.WriteByte(1);
             FfiConverterTypeNetworkPolicy.INSTANCE.Write((NetworkPolicy)value, stream);
+        }
+    }
+}
+
+
+
+
+class FfiConverterOptionalTypePeerAddrs: FfiConverterRustBuffer<PeerAddrs?> {
+    public static FfiConverterOptionalTypePeerAddrs INSTANCE = new FfiConverterOptionalTypePeerAddrs();
+
+    public override PeerAddrs? Read(BigEndianStream stream) {
+        if (stream.ReadByte() == 0) {
+            return null;
+        }
+        return FfiConverterTypePeerAddrs.INSTANCE.Read(stream);
+    }
+
+    public override int AllocationSize(PeerAddrs? value) {
+        if (value == null) {
+            return 1;
+        } else {
+            return 1 + FfiConverterTypePeerAddrs.INSTANCE.AllocationSize((PeerAddrs)value);
+        }
+    }
+
+    public override void Write(PeerAddrs? value, BigEndianStream stream) {
+        if (value == null) {
+            stream.WriteByte(0);
+        } else {
+            stream.WriteByte(1);
+            FfiConverterTypePeerAddrs.INSTANCE.Write((PeerAddrs)value, stream);
         }
     }
 }
@@ -7587,6 +8828,52 @@ class FfiConverterSequenceTypeLogRecord: FfiConverterRustBuffer<LogRecord[]> {
 
 
 
+class FfiConverterSequenceTypePeerInfo: FfiConverterRustBuffer<PeerInfo[]> {
+    public static FfiConverterSequenceTypePeerInfo INSTANCE = new FfiConverterSequenceTypePeerInfo();
+
+    public override PeerInfo[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new PeerInfo[length];
+        var readFn = FfiConverterTypePeerInfo.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(PeerInfo[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterTypePeerInfo.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(PeerInfo[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterTypePeerInfo.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+
+
+
 class FfiConverterSequenceTypeProfileSummary: FfiConverterRustBuffer<ProfileSummary[]> {
     public static FfiConverterSequenceTypeProfileSummary INSTANCE = new FfiConverterSequenceTypeProfileSummary();
 
@@ -7672,6 +8959,52 @@ class FfiConverterSequenceTypeRepresentationInfo: FfiConverterRustBuffer<Represe
 
         stream.WriteInt(value.Length);
         var writerFn = FfiConverterTypeRepresentationInfo.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+
+
+
+class FfiConverterSequenceTypeSpaceInfo: FfiConverterRustBuffer<SpaceInfo[]> {
+    public static FfiConverterSequenceTypeSpaceInfo INSTANCE = new FfiConverterSequenceTypeSpaceInfo();
+
+    public override SpaceInfo[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new SpaceInfo[length];
+        var readFn = FfiConverterTypeSpaceInfo.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(SpaceInfo[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterTypeSpaceInfo.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(SpaceInfo[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterTypeSpaceInfo.INSTANCE.Write;
         value.ForEach(item => writerFn(item, stream));
     }
 }

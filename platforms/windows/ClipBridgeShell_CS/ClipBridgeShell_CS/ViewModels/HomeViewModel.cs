@@ -6,6 +6,8 @@ using ClipBridgeShell_CS.Services;
 
 using CommunityToolkit.Mvvm.ComponentModel;
 
+using NativeCore = global::ClipBridge.Native.Core;
+
 namespace ClipBridgeShell_CS.ViewModels;
 
 /// <summary>
@@ -19,6 +21,8 @@ public sealed class HomeViewModel : CoreAwareViewModel
 
     private readonly HistoryStore _history;
     private readonly ContentStore _content;
+    private readonly PeerStore _peers;
+    private readonly PolicyStore _policy;
     private readonly ClipboardAdapter _adapter;
     private readonly QuickPasteCoordinator _coordinator;
 
@@ -31,22 +35,30 @@ public sealed class HomeViewModel : CoreAwareViewModel
         CoreLifecycleHost core,
         HistoryStore history,
         ContentStore content,
+        PeerStore peers,
+        PolicyStore policy,
         ClipboardAdapter adapter,
         QuickPasteCoordinator coordinator)
         : base(core)
     {
         _history = history ?? throw new ArgumentNullException(nameof(history));
         _content = content ?? throw new ArgumentNullException(nameof(content));
+        _peers = peers ?? throw new ArgumentNullException(nameof(peers));
+        _policy = policy ?? throw new ArgumentNullException(nameof(policy));
         _adapter = adapter ?? throw new ArgumentNullException(nameof(adapter));
         _coordinator = coordinator ?? throw new ArgumentNullException(nameof(coordinator));
         _noticeText = coordinator.LastNotice ?? string.Empty;
         _history.Changed += OnStoreChanged;
         _content.Changed += OnStoreChanged;
+        _peers.Changed += OnSharingChanged;
+        _policy.Changed += OnSharingChanged;
         _coordinator.Notice += OnNotice;
         RefreshItems();
     }
 
     public string Title => "Home";
+
+    public string SharingSummaryLine => BuildSharingSummary();
 
     public ObservableCollection<ClipboardItemView> Items { get; } = new();
 
@@ -137,6 +149,8 @@ public sealed class HomeViewModel : CoreAwareViewModel
         Interlocked.Exchange(ref _disposed, 1);
         _history.Changed -= OnStoreChanged;
         _content.Changed -= OnStoreChanged;
+        _peers.Changed -= OnSharingChanged;
+        _policy.Changed -= OnSharingChanged;
         _coordinator.Notice -= OnNotice;
         base.DisposeCore();
     }
@@ -145,6 +159,37 @@ public sealed class HomeViewModel : CoreAwareViewModel
     {
         if (Volatile.Read(ref _disposed) != 0) return;
         RunOnUi(RefreshItems);
+    }
+
+    private void OnSharingChanged(object? sender, EventArgs e)
+    {
+        if (Volatile.Read(ref _disposed) != 0) return;
+        RunOnUi(() => OnPropertyChanged(nameof(SharingSummaryLine)));
+    }
+
+    private string BuildSharingSummary()
+    {
+        var spaces = _peers.GetSpacesSnapshot();
+        var defaultSpace = spaces.FirstOrDefault(space =>
+            string.Equals(space.SpaceId, "default", StringComparison.OrdinalIgnoreCase)) ?? spaces.FirstOrDefault();
+        var spaceName = defaultSpace is not null && !string.IsNullOrWhiteSpace(defaultSpace.Name)
+            ? defaultSpace.Name
+            : defaultSpace?.SpaceId ?? "default";
+
+        var peers = _peers.GetSnapshot();
+        var onlineTrusted = 0;
+        var sharingTo = 0;
+        foreach (var peer in peers)
+        {
+            if (peer.TrustState != NativeCore.TrustState.Trusted) continue;
+            if (peer.Online) onlineTrusted++;
+            if (peer.ShareTo) sharingTo++;
+        }
+
+        var trustText = _policy.Current?.Trust.Policy == NativeCore.TrustPolicyMode.AutoTrustSameAccount
+            ? "Auto-trust same account"
+            : "Manual approve";
+        return $"Space: {spaceName} · Online trusted: {onlineTrusted} · Sharing to: {sharingTo} · Trust: {trustText}";
     }
 
     private void OnNotice(object? sender, string notice)

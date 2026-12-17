@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use ed25519_dalek::SigningKey;
+use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use zeroize::Zeroizing;
 
 use crate::api::error::CoreError;
@@ -59,6 +59,21 @@ impl DeviceIdentity {
 	/// 64-character lowercase hex of the public key.
 	pub fn endpoint_id(&self) -> &str {
 		&self.endpoint_id
+	}
+
+	/// Sign `message` with this device's Ed25519 private key.
+	pub fn sign(&self, message: &[u8]) -> [u8; 64] {
+		let signing_key = SigningKey::from_bytes(&self.seed);
+		signing_key.sign(message).to_bytes()
+	}
+
+	/// Verify an Ed25519 signature produced by `public_key`.
+	pub fn verify_signature(public_key: &[u8; 32], message: &[u8], signature: &[u8; 64]) -> bool {
+		let Ok(verifying_key) = VerifyingKey::from_bytes(public_key) else {
+			return false;
+		};
+		let sig = Signature::from_bytes(signature);
+		verifying_key.verify(message, &sig).is_ok()
 	}
 
 	fn build(seed: Zeroizing<[u8; DEVICE_KEY_SEED_LEN]>) -> Self {

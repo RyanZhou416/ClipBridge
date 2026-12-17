@@ -18,6 +18,7 @@ public sealed class ShellClipboardRuntime
     private readonly CoreEventPump _pump;
     private readonly HistoryStore _history;
     private readonly PolicyStore _policy;
+    private readonly PeerStore _peers;
     private readonly ClipboardAdapter _adapter;
     private readonly QuickPasteCoordinator _coordinator;
     private int _started;
@@ -28,6 +29,7 @@ public sealed class ShellClipboardRuntime
         CoreEventPump pump,
         HistoryStore history,
         PolicyStore policy,
+        PeerStore peers,
         ClipboardAdapter adapter,
         QuickPasteCoordinator coordinator)
     {
@@ -35,6 +37,7 @@ public sealed class ShellClipboardRuntime
         _pump = pump ?? throw new ArgumentNullException(nameof(pump));
         _history = history ?? throw new ArgumentNullException(nameof(history));
         _policy = policy ?? throw new ArgumentNullException(nameof(policy));
+        _peers = peers ?? throw new ArgumentNullException(nameof(peers));
         _adapter = adapter ?? throw new ArgumentNullException(nameof(adapter));
         _coordinator = coordinator ?? throw new ArgumentNullException(nameof(coordinator));
         _pump.ReconcileRequired += OnReconcileRequired;
@@ -89,6 +92,15 @@ public sealed class ShellClipboardRuntime
         {
             Log("history", error);
         }
+
+        try
+        {
+            await _peers.ReconcileAsync(_host).ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            Log("peers", error);
+        }
     }
 
     public async Task ShutdownAsync()
@@ -129,6 +141,7 @@ public sealed class ShellClipboardRuntime
         {
             _policy.RefreshFromHost(_host);
             await _history.ReconcileAsync(_host).ConfigureAwait(false);
+            await _peers.ReconcileAsync(_host).ConfigureAwait(false);
         }
         catch (Exception error)
         {

@@ -14,6 +14,16 @@ pub enum CoreErrorCode {
 	KeyStoreFailure,
 	DeviceKeyMissing,
 	DeviceKeyInvalid,
+	Unauthenticated,
+	PeerNotTrusted,
+	PeerNotPending,
+	PeerRevoked,
+	PeerOffline,
+	SasMismatch,
+	NetworkUnavailable,
+	FetchTimeout,
+	FetchFailed,
+	Canceled,
 	ItemNotFound,
 	RepresentationNotFound,
 	BlobNotFound,
@@ -58,6 +68,26 @@ pub enum CoreError {
 	DeviceKeyMissing { profile_id: String },
 	#[error("device key invalid: {reason}")]
 	DeviceKeyInvalid { reason: String },
+	#[error("unauthenticated: {reason}")]
+	Unauthenticated { reason: String },
+	#[error("peer not trusted: {endpoint_id}")]
+	PeerNotTrusted { endpoint_id: String },
+	#[error("peer not pending: {endpoint_id}")]
+	PeerNotPending { endpoint_id: String },
+	#[error("peer revoked: {endpoint_id}")]
+	PeerRevoked { endpoint_id: String },
+	#[error("peer offline: {endpoint_id}")]
+	PeerOffline { endpoint_id: String },
+	#[error("SAS mismatch")]
+	SasMismatch,
+	#[error("network unavailable")]
+	NetworkUnavailable,
+	#[error("fetch timeout: {operation}")]
+	FetchTimeout { operation: String },
+	#[error("fetch failed: {reason}")]
+	FetchFailed { reason: String },
+	#[error("operation canceled")]
+	Canceled,
 	#[error("item not found: {item_id}")]
 	ItemNotFound { item_id: String },
 	#[error("representation not found: {item_id}#{rep_index}")]
@@ -110,6 +140,16 @@ impl CoreError {
 			Self::KeyStoreFailure { .. } => CoreErrorCode::KeyStoreFailure,
 			Self::DeviceKeyMissing { .. } => CoreErrorCode::DeviceKeyMissing,
 			Self::DeviceKeyInvalid { .. } => CoreErrorCode::DeviceKeyInvalid,
+			Self::Unauthenticated { .. } => CoreErrorCode::Unauthenticated,
+			Self::PeerNotTrusted { .. } => CoreErrorCode::PeerNotTrusted,
+			Self::PeerNotPending { .. } => CoreErrorCode::PeerNotPending,
+			Self::PeerRevoked { .. } => CoreErrorCode::PeerRevoked,
+			Self::PeerOffline { .. } => CoreErrorCode::PeerOffline,
+			Self::SasMismatch => CoreErrorCode::SasMismatch,
+			Self::NetworkUnavailable => CoreErrorCode::NetworkUnavailable,
+			Self::FetchTimeout { .. } => CoreErrorCode::FetchTimeout,
+			Self::FetchFailed { .. } => CoreErrorCode::FetchFailed,
+			Self::Canceled => CoreErrorCode::Canceled,
 			Self::ItemNotFound { .. } => CoreErrorCode::ItemNotFound,
 			Self::RepresentationNotFound { .. } => CoreErrorCode::RepresentationNotFound,
 			Self::BlobNotFound { .. } => CoreErrorCode::BlobNotFound,

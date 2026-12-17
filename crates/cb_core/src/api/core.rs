@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use parking_lot::{Mutex, RwLock};
 use serde::Serialize;
+use zeroize::Zeroizing;
 
 use crate::api::error::CoreError;
 use crate::api::events::{
@@ -13,12 +14,15 @@ use crate::api::events::{
 	LogSource,
 };
 use crate::api::identity::{open_profile, prepare_auth, rotate_blocking, CoreSecrets};
+use crate::api::peers::{allow_http_relay, CoreMeshBridge};
 use crate::api::types::{
 	BlobLeaseInfo, BlobOpenKind, BlobReceipt, CoreConfig, CorePhase, HealthSnapshot,
 	ProfileSummary, RotatePasswordOutcome, RotatePasswordRequest, ShutdownReport,
 };
 use crate::identity::account::canonicalize_account_uid;
 use crate::identity::space::{SpaceKey, DEFAULT_SPACE_ID};
+use crate::net::mesh::{MeshCallbacks, MeshManager, MeshStartConfig};
+use crate::net::protocol::opaque::OpaqueMaterial;
 use crate::policy::{self, PolicyPatch, ProfilePolicy};
 use crate::runtime::health::HealthCounters;
 use crate::runtime::lifecycle::{Lifecycle, ProfileLock};
@@ -55,6 +59,7 @@ pub fn generate_recovery_key() -> String {
 pub struct Core {
 	instance_id: u64,
 	profile_id: String,
+	device_name: String,
 	data_root: PathBuf,
 	canonical_account_uid: String,
 	pub(super) endpoint_id: String,
@@ -68,6 +73,9 @@ pub struct Core {
 	pub(super) hlc: Arc<HlcClock>,
 	pub(super) active_fetches: Arc<Mutex<HashSet<String>>>,
 	pub(super) tasks: CoreTasks,
+	/// `None` while the network is starting or after a failed startup
+	/// (`CorePhase::Degraded`); local clipboard/history stay fully usable.
+	pub(super) mesh: RwLock<Option<Arc<MeshManager>>>,
 	event_sink: Arc<dyn EventSinkPort>,
 	log_sink: Arc<dyn LogSinkPort>,
 	event_seq: AtomicU64,
@@ -93,10 +101,13 @@ impl Core {
 		)?;
 		let health = Arc::new(HealthCounters::new(now_ms()));
 		let blobs = Arc::new(BlobStore::new(&prepared.profile_dir, Arc::clone(&health))?);
+		let tasks = CoreTasks::new()?;
 		let (state_db, policy, secrets) =
 			open_profile(&prepared, &config, key_store, &canonical_uid, &auth)?;
 		let exports = Arc::new(ExportManager::new(&prepared.profile_dir)?);
 		let endpoint_id = secrets.device.endpoint_id().to_owned();
+		let device_seed = Zeroizing::new(*secrets.device.seed_bytes());
+		let opaque_material = Arc::new(OpaqueMaterial::from_ark(&secrets.ark)?);
 		let (initial_hlc, _initial_seq) = state_db
 			.run_read_tx(|tx| tx_load_initial_hlc_and_seq(tx, DEFAULT_SPACE_ID, &endpoint_id))?;
 		let hlc = Arc::new(HlcClock::new(initial_hlc));
@@ -104,6 +115,7 @@ impl Core {
 		let core = Arc::new(Self {
 			instance_id: config.instance_id,
 			profile_id: config.profile_id,
+			device_name: config.device_name,
 			data_root: prepared.data_root,
 			canonical_account_uid: canonical_uid,
 			endpoint_id,
@@ -116,19 +128,14 @@ impl Core {
 			exports,
 			hlc,
 			active_fetches: Arc::new(Mutex::new(HashSet::new())),
-			tasks: CoreTasks::new(),
+			tasks,
+			mesh: RwLock::new(None),
 			event_sink,
 			log_sink,
 			event_seq: AtomicU64::new(0),
 			lock: Mutex::new(Some(lock)),
 		});
-		core.lifecycle.set_phase(CorePhase::Running);
-		core.emit_phase_changed(CorePhase::Running, None);
-		core.emit_log(
-			LogLevel::Info,
-			"core started",
-			phase_fields(CorePhase::Running, core.instance_id),
-		);
+		start_mesh(&core, device_seed, opaque_material);
 		Ok(core)
 	}
 
@@ -159,6 +166,7 @@ impl Core {
 	pub async fn update_policy(&self, patch: PolicyPatch) -> Result<ProfilePolicy, CoreError> {
 		self.ensure_running()?;
 		let current = self.policy.read().clone();
+		let previous_network = current.network.clone();
 		let data_root = self.data_root.clone();
 		let state_db = Arc::clone(&self.state_db);
 		let next = tasks::run_blocking(move || {
@@ -172,6 +180,18 @@ impl Core {
 		self.emit_event(CoreEvent::PolicyUpdated {
 			policy: next.clone(),
 		});
+		if next.network != previous_network {
+			let mesh = self.mesh.read().clone();
+			if let Some(mesh) = mesh {
+				if let Err(error) = mesh.reconfigure_network(next.network.clone()) {
+					self.emit_log(
+						LogLevel::Warn,
+						&format!("network policy persisted but reconfigure failed: {error}"),
+						None,
+					);
+				}
+			}
+		}
 		Ok(next)
 	}
 
@@ -197,7 +217,22 @@ impl Core {
 			return Err(CoreError::ShuttingDown);
 		};
 		secrets.ark = ark;
+		secrets.account_key_epoch = outcome.account_key_epoch;
+		let material = OpaqueMaterial::from_ark(&secrets.ark).map(Arc::new);
 		drop(guard);
+		match material {
+			Ok(material) => {
+				let mesh = self.mesh.read().clone();
+				if let Some(mesh) = mesh {
+					mesh.update_opaque_material(material);
+				}
+			}
+			Err(error) => self.emit_log(
+				LogLevel::Warn,
+				&format!("account key rotated but OPAQUE material refresh failed: {error}"),
+				None,
+			),
+		}
 		self.emit_event(CoreEvent::AccountKeyRotated {
 			account_key_epoch: outcome.account_key_epoch,
 		});
@@ -225,9 +260,14 @@ impl Core {
 			phase_fields(CorePhase::Stopping, self.instance_id),
 		);
 
+		// Tear the mesh down first so no network callback can outlive the Core.
+		let mesh = self.mesh.write().take();
+		if let Some(mesh) = mesh {
+			mesh.shutdown();
+		}
 		// Cancel in-flight lightweight fetches before any subsystem teardown.
 		self.active_fetches.lock().clear();
-		self.wait_for_tasks();
+		self.tasks.shutdown();
 		self.exports.release_all();
 		let released_leases = self.blobs.release_all();
 		// Close the state.db writer thread before releasing `.profile.lock`.
@@ -315,22 +355,6 @@ impl Core {
 		secrets.default_space_key()
 	}
 
-	/// Close the lightweight task tracker and wait for its tasks when the
-	/// current runtime can be blocked safely. A current-thread runtime cannot
-	/// be blocked from inside its own context; those tasks observe the cleared
-	/// fetch set and the shutdown token and exit without emitting events.
-	fn wait_for_tasks(&self) {
-		let Ok(handle) = tokio::runtime::Handle::try_current() else {
-			return;
-		};
-		if handle.runtime_flavor() != tokio::runtime::RuntimeFlavor::MultiThread {
-			return;
-		}
-		tokio::task::block_in_place(|| {
-			handle.block_on(self.tasks.close_and_wait());
-		});
-	}
-
 	/// If shutdown started while a lease was being created, drop that lease
 	/// instead of leaking it past `release_all`.
 	fn finish_while_running<T>(&self, lease_id: u64, value: T) -> Result<T, CoreError> {
@@ -368,6 +392,71 @@ impl Core {
 			fields_json,
 		};
 		self.log_sink.on_log_batch(vec![record]);
+	}
+
+	/// Emit one structured log record attributed to `module` (mesh callbacks).
+	pub(super) fn emit_log_with_module(&self, level: LogLevel, module: &str, message: &str) {
+		let record = LogRecord {
+			ts_ms: now_ms(),
+			level,
+			source: LogSource::Core,
+			module: module.to_owned(),
+			trace_id: None,
+			profile_id: Some(self.profile_id.clone()),
+			message: message.to_owned(),
+			fields_json: None,
+		};
+		self.log_sink.on_log_batch(vec![record]);
+	}
+}
+
+/// Start the iroh mesh on the Core-owned runtime. Any network failure is
+/// recorded and moves the Core to `Degraded`; local features keep working.
+fn start_mesh(
+	core: &Arc<Core>,
+	device_seed: Zeroizing<[u8; 32]>,
+	opaque_material: Arc<OpaqueMaterial>,
+) {
+	let network = core.policy.read().network.clone();
+	let bridge: Arc<dyn MeshCallbacks> = Arc::new(CoreMeshBridge::new(
+		Arc::downgrade(core),
+		core.canonical_account_uid.clone(),
+		core.device_name.clone(),
+	));
+	let config = MeshStartConfig {
+		endpoint_id_hex: core.endpoint_id.clone(),
+		device_seed,
+		opaque_material,
+		network_policy: network.clone(),
+		allow_http_relay: allow_http_relay(&network),
+	};
+	match MeshManager::start(
+		config,
+		Arc::clone(&core.state_db),
+		Arc::clone(&core.blobs),
+		Arc::clone(&core.hlc),
+		core.tasks.clone(),
+		bridge,
+	) {
+		Ok(mesh) => {
+			*core.mesh.write() = Some(mesh);
+			core.lifecycle.set_phase(CorePhase::Running);
+			core.emit_phase_changed(CorePhase::Running, None);
+			core.emit_log(
+				LogLevel::Info,
+				"core started",
+				phase_fields(CorePhase::Running, core.instance_id),
+			);
+		}
+		Err(error) => {
+			core.lifecycle.set_phase(CorePhase::Degraded);
+			core.emit_phase_changed(CorePhase::Degraded, Some("network".to_owned()));
+			core.emit_log(
+				LogLevel::Warn,
+				&format!("network startup failed; continuing in Degraded: {error}"),
+				phase_fields(CorePhase::Degraded, core.instance_id),
+			);
+		}
 	}
 }
 

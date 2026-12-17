@@ -80,6 +80,7 @@ impl Core {
 		.await?;
 		// The item is durable now: consuming the leases can no longer lose data.
 		self.blobs.consume_ingest_leases(&lease_ids);
+		self.notify_local_oplog_changed();
 		self.emit_event(CoreEvent::ItemAdded { item });
 		Ok(IngestOutcome {
 			item_id,
@@ -111,17 +112,18 @@ impl Core {
 	///
 	/// Already-ready blobs return immediately with `already_ready = true` and
 	/// emit no terminal event. Otherwise the returned `fetch_id` receives
-	/// exactly one `FetchFailed` event strictly after this call returns.
+	/// exactly one `RepresentationReady`/`FetchFailed` event strictly after
+	/// this call returns; the real `cb/blob/1` transfer runs on the Core runtime.
 	pub async fn ensure_representation_ready(
 		self: &Arc<Self>,
 		req: FetchRequest,
 	) -> Result<FetchHandle, CoreError> {
 		self.ensure_running()?;
 		let state_db = Arc::clone(&self.state_db);
-		let item_id = req.item_id.clone();
+		let lookup_item_id = req.item_id.clone();
 		let rep_index = req.rep_index;
 		let representation = tasks::run_blocking(move || {
-			state_db.run_read_tx(|tx| tx_get_representation(tx, &item_id, rep_index))
+			state_db.run_read_tx(|tx| tx_get_representation(tx, &lookup_item_id, rep_index))
 		})
 		.await?;
 		let fetch_id = new_uuid_v7();
@@ -130,37 +132,42 @@ impl Core {
 				.blobs
 				.blob_file_if_exists(&representation.blake3_hex)
 				.is_some();
+		let handle = FetchHandle {
+			fetch_id: fetch_id.clone(),
+			item_id: req.item_id.clone(),
+			rep_index: req.rep_index,
+			blake3_hex: representation.blake3_hex.clone(),
+			size_bytes: representation.size_bytes,
+			already_ready,
+		};
 		if !already_ready {
 			self.active_fetches.lock().insert(fetch_id.clone());
 			let core = Arc::clone(self);
-			let failed_fetch_id = fetch_id.clone();
-			let failed_item_id = req.item_id.clone();
-			let failed_rep_index = req.rep_index;
+			let task_fetch_id = fetch_id.clone();
+			let task_item_id = req.item_id.clone();
+			let task_blake3_hex = representation.blake3_hex.clone();
+			let task_size_bytes = representation.size_bytes;
+			let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
 			drop(self.tasks.spawn(async move {
-				// Defer past the `ensure_representation_ready` return point.
-				tokio::task::yield_now().await;
-				if core.is_shutting_down() {
+				// Barrier: the terminal event may only be dispatched after the
+				// `ensure_representation_ready` call returned its `FetchHandle`.
+				if release_rx.await.is_err() {
 					return;
 				}
-				if core.take_active_fetch(&failed_fetch_id) {
-					core.emit_event(CoreEvent::FetchFailed {
-						fetch_id: failed_fetch_id,
-						item_id: failed_item_id,
-						rep_index: failed_rep_index,
-						reason: FetchFailureReason::Offline,
-						message: Some("no online peer source available".to_owned()),
-					});
-				}
+				tokio::task::yield_now().await;
+				run_lazy_fetch(
+					core,
+					task_fetch_id,
+					task_item_id,
+					rep_index,
+					task_blake3_hex,
+					task_size_bytes,
+				)
+				.await;
 			}));
+			let _ = release_tx.send(());
 		}
-		Ok(FetchHandle {
-			fetch_id,
-			item_id: req.item_id,
-			rep_index: req.rep_index,
-			blake3_hex: representation.blake3_hex,
-			size_bytes: representation.size_bytes,
-			already_ready,
-		})
+		Ok(handle)
 	}
 
 	/// Cancel one in-flight fetch waiter. Idempotent.
@@ -199,6 +206,7 @@ impl Core {
 		if !outcome.changed {
 			return Ok(outcome);
 		}
+		self.notify_local_oplog_changed();
 		if let Some(item) = item {
 			self.emit_event(CoreEvent::ItemUpdated { item });
 		}
@@ -228,6 +236,7 @@ impl Core {
 		})
 		.await?;
 		if !outcome.already_deleted {
+			self.notify_local_oplog_changed();
 			self.emit_event(CoreEvent::ItemDeleted {
 				item_id: outcome.item_id.clone(),
 				tombstone_hlc_ts_ms: outcome.tombstone_hlc_ts_ms,
@@ -441,5 +450,67 @@ impl Core {
 			bytes_freed = bytes_freed.saturating_add(self.blobs.delete_blob_file(hash)?);
 		}
 		Ok((evicted, deleted, bytes_freed))
+	}
+}
+
+/// Run the real `cb/blob/1` Lazy Fetch for one `fetch_id` and deliver exactly
+/// one terminal event (`RepresentationReady` or `FetchFailed`) after it returns.
+async fn run_lazy_fetch(
+	core: Arc<Core>,
+	fetch_id: String,
+	item_id: String,
+	rep_index: u32,
+	blake3_hex: String,
+	size_bytes: u64,
+) {
+	let cancel_core = Arc::clone(&core);
+	let cancel_fetch_id = fetch_id.clone();
+	let cancel_check: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(move || {
+		cancel_core.is_shutting_down()
+			|| !cancel_core.active_fetches.lock().contains(&cancel_fetch_id)
+	});
+	let mesh = core.mesh.read().clone();
+	let result = match mesh {
+		Some(mesh) => {
+			mesh.fetch_clipboard_blob(
+				item_id.clone(),
+				blake3_hex.clone(),
+				size_bytes,
+				cancel_check,
+			)
+			.await
+		}
+		None => Err((
+			FetchFailureReason::Offline,
+			"network unavailable".to_owned(),
+		)),
+	};
+	let still_active = core.take_active_fetch(&fetch_id);
+	if core.is_shutting_down() {
+		return;
+	}
+	match result {
+		Ok(()) if still_active => core.emit_event(CoreEvent::RepresentationReady {
+			fetch_id,
+			item_id,
+			rep_index,
+			blake3_hex,
+			size_bytes,
+			durable: true,
+		}),
+		Ok(()) => core.emit_event(CoreEvent::FetchFailed {
+			fetch_id,
+			item_id,
+			rep_index,
+			reason: FetchFailureReason::Canceled,
+			message: Some("fetch superseded or canceled".to_owned()),
+		}),
+		Err((reason, message)) => core.emit_event(CoreEvent::FetchFailed {
+			fetch_id,
+			item_id,
+			rep_index,
+			reason,
+			message: Some(message),
+		}),
 	}
 }

@@ -2,8 +2,10 @@
 //! envelopes, and deterministic merge decisions (§4.8).
 
 pub mod codec;
+pub mod engine;
 pub mod merge;
 pub mod oplog;
+pub mod space_converge;
 
 pub use codec::{
 	canonical_map, decode_op_body, encode_op_body, ItemUpsertBody, OpBody, OpBodyEnvelope, OpRep,
