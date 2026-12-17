@@ -1130,4 +1130,127 @@
   <data name="Settings_RestoreBackupFailed_Content" xml:space="preserve">
     <value>{0}&#10;&#10;Your current data was kept; nothing was overwritten.</value>
   </data>
+  <data name="Shell_Transfers.Content" xml:space="preserve">
+    <value>Transfers</value>
+  </data>
+  <data name="TransfersPage_Title.Text" xml:space="preserve">
+    <value>Transfers</value>
+  </data>
+  <data name="TransfersPage_SendTitle.Text" xml:space="preserve">
+    <value>Send files to a device</value>
+  </data>
+  <data name="TransfersPage_SendHint.Text" xml:space="preserve">
+    <value>Drop files here or click below to pick files for a trusted device.</value>
+  </data>
+  <data name="TransfersPage_PickFilesButton.Content" xml:space="preserve">
+    <value>Choose files and send</value>
+  </data>
+  <data name="TransfersPage_RefreshButton.Content" xml:space="preserve">
+    <value>Refresh tasks</value>
+  </data>
+  <data name="TransfersPage_PendingOffersTitle.Text" xml:space="preserve">
+    <value>Pending incoming offers</value>
+  </data>
+  <data name="TransfersPage_TaskListTitle.Text" xml:space="preserve">
+    <value>Transfer tasks</value>
+  </data>
+  <data name="DevicesPage_PairingTitle.Text" xml:space="preserve">
+    <value>Device pairing &amp; invitations</value>
+  </data>
+  <data name="DevicesPage_GenerateTicketButton.Content" xml:space="preserve">
+    <value>Generate pairing ticket / QR</value>
+  </data>
+  <data name="DevicesPage_CopyTicketButton.Content" xml:space="preserve">
+    <value>Copy pairing ticket</value>
+  </data>
+  <data name="DevicesPage_RedeemButton.Content" xml:space="preserve">
+    <value>Pair with ticket</value>
+  </data>
+  <data name="DevicesPage_PendingPairingsTitle.Text" xml:space="preserve">
+    <value>Pending pairing confirmations (SAS)</value>
+  </data>
+  <data name="Settings_DisableAcrylicStats_SettingsCard.Header" xml:space="preserve">
+    <value>Disable Acrylic on home cards</value>
+  </data>
+  <data name="Settings_DisableAcrylicStats_SettingsCard.Description" xml:space="preserve">
+    <value>Use solid themed cards instead of Acrylic glass on the Home dashboard</value>
+  </data>
+  <data name="Settings_EnableLogsPage_SettingsCard.Header" xml:space="preserve">
+    <value>Enable Logs page</value>
+  </data>
+  <data name="Settings_EnableLogsPage_SettingsCard.Description" xml:space="preserve">
+    <value>Show the Logs entry in navigation; turning it off releases the embedded Monaco host</value>
+  </data>
+  <data name="Settings_QuickPasteHotkey_SettingsCard.Header" xml:space="preserve">
+    <value>QuickPaste global hotkey</value>
+  </data>
+  <data name="Settings_QuickPasteHotkey_SettingsCard.Description" xml:space="preserve">
+    <value>Summon the QuickPaste overlay from any app (default Alt+V)</value>
+  </data>
+  <data name="Settings_AccountSecurity.Text" xml:space="preserve">
+    <value>Account, security &amp; maintenance</value>
+  </data>
+  <data name="Settings_ChangePassword_SettingsCard.Header" xml:space="preserve">
+    <value>Change account password</value>
+  </data>
+  <data name="Settings_ChangePassword_SettingsCard.Description" xml:space="preserve">
+    <value>Rotate your account password across this device and space (requires current password)</value>
+  </data>
+  <data name="Settings_LockProfile_SettingsCard.Header" xml:space="preserve">
+    <value>Lock current profile</value>
+  </data>
+  <data name="Settings_LockProfile_SettingsCard.Description" xml:space="preserve">
+    <value>Lock this profile now and require unlocking with your account password</value>
+  </data>
+  <data name="Settings_BackupData_SettingsCard.Header" xml:space="preserve">
+    <value>Online data backup &amp; restore</value>
+  </data>
+  <data name="Settings_BackupData_SettingsCard.Description" xml:space="preserve">
+    <value>Create or restore a local backup archive with optional password encryption</value>
+  </data>
+  <data name="Settings_IdentityBundle_SettingsCard.Header" xml:space="preserve">
+    <value>Identity migration bundle (.cbid)</value>
+  </data>
+  <data name="Settings_IdentityBundle_SettingsCard.Description" xml:space="preserve">
+    <value>Export or import an encrypted .cbid identity bundle for account migration</value>
+  </data>
+  <data name="Settings_Diagnostics_SettingsCard.Header" xml:space="preserve">
+    <value>Runtime status &amp; sanitized diagnostics</value>
+  </data>
+  <data name="Settings_CopyDiagnostics_Button.Content" xml:space="preserve">
+    <value>Copy diagnostics</value>
+  </data>
+  <data name="Settings_SyncPolicy.Text" xml:space="preserve">
+    <value>Sync &amp; transfer policy</value>
+  </data>
+  <data name="Settings_CaptureEnabled_SettingsCard.Header" xml:space="preserve">
+    <value>Clipboard capture</value>
+  </data>
+  <data name="Settings_CaptureEnabled_SettingsCard.Description" xml:space="preserve">
+    <value>Monitor system clipboard changes and record local history</value>
+  </data>
+  <data name="Settings_SharingEnabled_SettingsCard.Header" xml:space="preserve">
+    <value>Cross-device sharing</value>
+  </data>
+  <data name="Settings_SharingEnabled_SettingsCard.Description" xml:space="preserve">
+    <value>Automatically sync clipboard updates with trusted peers</value>
+  </data>
+  <data name="Settings_SizeLimits_SettingsCard.Header" xml:space="preserve">
+    <value>Sync limits &amp; retention</value>
+  </data>
+  <data name="Settings_SizeLimits_SettingsCard.Description" xml:space="preserve">
+    <value>Configure max payload size, cache budget, and history retention</value>
+  </data>
+  <data name="Settings_TransferPolicy_SettingsCard.Header" xml:space="preserve">
+    <value>Incoming file transfer policy</value>
+  </data>
+  <data name="Settings_TransferPolicy_SettingsCard.Description" xml:space="preserve">
+    <value>Choose whether files from trusted peers require confirmation or auto-accept</value>
+  </data>
+  <data name="AuthGate_CreateTitle.Text" xml:space="preserve">
+    <value>Create your ClipBridge profile</value>
+  </data>
+  <data name="AuthGate_UnlockTitle.Text" xml:space="preserve">
+    <value>Unlock your profile</value>
+  </data>
 </root>

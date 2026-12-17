@@ -1,3 +1,5 @@
+using ClipBridgeShell_CS.Helpers;
+
 using Microsoft.UI.Xaml;
 
 namespace ClipBridgeShell_CS.Services;
@@ -46,6 +48,7 @@ public sealed class ThemeSelectorService
         if (App.MainWindow?.Content is FrameworkElement root)
         {
             root.RequestedTheme = Theme;
+            TitleBarHelper.UpdateTitleBar(Theme);
         }
     }
 

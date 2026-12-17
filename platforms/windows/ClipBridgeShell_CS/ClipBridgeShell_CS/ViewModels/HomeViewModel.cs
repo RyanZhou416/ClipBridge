@@ -1,215 +1,373 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics;
+using System.Globalization;
 
+using ClipBridgeShell_CS.Core.Models;
 using ClipBridgeShell_CS.Core.Services;
 using ClipBridgeShell_CS.Core.Stores;
+using ClipBridgeShell_CS.Models;
 using ClipBridgeShell_CS.Services;
-
-using CommunityToolkit.Mvvm.ComponentModel;
 
 using NativeCore = global::ClipBridge.Native.Core;
 
 namespace ClipBridgeShell_CS.ViewModels;
 
 /// <summary>
-/// Home recent-items console. Selection only previews an item; the system
-/// clipboard is written exclusively by the explicit Copy command via
-/// <see cref="ClipboardAdapter"/> (shared with History and QuickPaste).
+/// Home dashboard state: hero recent-card strip (latest 12 items), sharing/resource/
+/// control overview, peers and copy toast. Core data is read only from the stores;
+/// policy is written only through <c>update_policy</c>.
 /// </summary>
 public sealed class HomeViewModel : CoreAwareViewModel
 {
-    private const int RecentLimit = 10;
-
+    private const int RecentLimit = 12;
     private readonly HistoryStore _history;
     private readonly ContentStore _content;
-    private readonly PeerStore _peers;
     private readonly PolicyStore _policy;
+    private readonly PeerStore _peers;
+    private readonly TransferStore _transfers;
     private readonly ClipboardAdapter _adapter;
-    private readonly QuickPasteCoordinator _coordinator;
-
-    private ClipboardItemView? _selectedItem;
-    private string _statusText = string.Empty;
-    private string _noticeText;
-    private int _disposed;
+    private readonly LocalSettingsService _settings;
+    private readonly NavigationService _navigation;
+    private string _copyStatusMessage = string.Empty;
+    private string _accountSummaryText = string.Empty;
+    private string _currentCacheBytesFormatted = "0 B";
+    private int _outboundPeerCount;
+    private int _inboundPeerCount;
+    private int _onlinePeerCount;
+    private int _activeTransfersCount;
 
     public HomeViewModel(
         CoreLifecycleHost core,
         HistoryStore history,
         ContentStore content,
-        PeerStore peers,
         PolicyStore policy,
+        PeerStore peers,
+        TransferStore transfers,
         ClipboardAdapter adapter,
-        QuickPasteCoordinator coordinator)
+        LocalSettingsService settings,
+        NavigationService navigation)
         : base(core)
     {
         _history = history ?? throw new ArgumentNullException(nameof(history));
         _content = content ?? throw new ArgumentNullException(nameof(content));
-        _peers = peers ?? throw new ArgumentNullException(nameof(peers));
         _policy = policy ?? throw new ArgumentNullException(nameof(policy));
+        _peers = peers ?? throw new ArgumentNullException(nameof(peers));
+        _transfers = transfers ?? throw new ArgumentNullException(nameof(transfers));
         _adapter = adapter ?? throw new ArgumentNullException(nameof(adapter));
-        _coordinator = coordinator ?? throw new ArgumentNullException(nameof(coordinator));
-        _noticeText = coordinator.LastNotice ?? string.Empty;
-        _history.Changed += OnStoreChanged;
-        _content.Changed += OnStoreChanged;
-        _peers.Changed += OnSharingChanged;
-        _policy.Changed += OnSharingChanged;
-        _coordinator.Notice += OnNotice;
-        RefreshItems();
+        _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+        _navigation = navigation ?? throw new ArgumentNullException(nameof(navigation));
+        _history.Changed += OnHistoryChanged;
+        _peers.Changed += OnPeersChanged;
+        _policy.Changed += OnPolicyChanged;
+        _transfers.Changed += OnTransfersChanged;
+        _settings.Changed += OnSettingsChanged;
+        Core.StateChanged += OnCoreStateChanged;
+        RefreshRecent();
+        RefreshPeers();
+        RefreshTransfers();
+        RefreshCache();
+        RefreshPreferences();
+        RefreshAccountSummary();
     }
 
     public string Title => "Home";
-
-    public string SharingSummaryLine => BuildSharingSummary();
-
-    public ObservableCollection<ClipboardItemView> Items { get; } = new();
-
-    public ClipboardItemView? SelectedItem
+    public ObservableCollection<ClipboardItemView> RecentItems { get; } = new();
+    public ObservableCollection<PeerItemView> Peers { get; } = new();
+    public event EventHandler<bool>? CopyToastRequested;
+    public int OutboundPeerCount
     {
-        get => _selectedItem;
+        get => _outboundPeerCount; private set => SetProperty(ref _outboundPeerCount, value);
+    }
+    public int InboundPeerCount
+    {
+        get => _inboundPeerCount; private set => SetProperty(ref _inboundPeerCount, value);
+    }
+    public int OnlinePeerCount
+    {
+        get => _onlinePeerCount; private set => SetProperty(ref _onlinePeerCount, value);
+    }
+    public int ActiveTransfersCount
+    {
+        get => _activeTransfersCount; private set => SetProperty(ref _activeTransfersCount, value);
+    }
+    public string CurrentCacheBytesFormatted
+    {
+        get => _currentCacheBytesFormatted; private set => SetProperty(ref _currentCacheBytesFormatted, value);
+    }
+    public string CopyStatusMessage
+    {
+        get => _copyStatusMessage; private set => SetProperty(ref _copyStatusMessage, value);
+    }
+    public string AccountSummaryText
+    {
+        get => _accountSummaryText; private set => SetProperty(ref _accountSummaryText, value);
+    }
+
+    public bool ClipboardCaptureEnabled
+    {
+        get => _policy.CaptureEnabled;
         set
         {
-            if (!SetProperty(ref _selectedItem, value)) return;
-            OnPropertyChanged(nameof(HasSelection));
-            OnPropertyChanged(nameof(SelectedPreview));
-            OnPropertyChanged(nameof(SelectedMeta));
-            OnPropertyChanged(nameof(SelectedState));
+            if (value == ClipboardCaptureEnabled) return;
+            _ = ApplyCaptureAsync(value);
         }
     }
 
-    public bool HasSelection => _selectedItem is not null;
-
-    public string SelectedPreview => _selectedItem?.Preview ?? "Select an item to preview it.";
-
-    public string SelectedMeta => _selectedItem?.MetaLine ?? string.Empty;
-
-    public string SelectedState => _selectedItem?.StateText ?? string.Empty;
-
-    public string StatusText
+    public bool ClipboardSharingEnabled
     {
-        get => _statusText;
-        private set => SetProperty(ref _statusText, value);
-    }
-
-    public string NoticeText
-    {
-        get => _noticeText;
-        private set
+        get => _policy.Current?.Sync.Enabled ?? true;
+        set
         {
-            if (SetProperty(ref _noticeText, value)) OnPropertyChanged(nameof(HasNotice));
+            if (value == ClipboardSharingEnabled) return;
+            _ = ApplySharingAsync(value);
         }
     }
 
-    public bool HasNotice => _noticeText.Length > 0;
+    public bool DisableAcrylicOnStatsCards => _settings.Current.DisableAcrylicOnStatsCards;
+    public string BackgroundImagePath => _settings.Current.BackgroundImagePath;
 
-    public async Task CopySelectedAsync()
+    public async Task CopyItemAsync(ClipboardItemView? item)
     {
-        if (_selectedItem is not { } selected) return;
+        if (item is null) return;
         try
         {
-            var result = await _adapter.ApplyItemToClipboardAsync(selected.Item);
-            StatusText = result.Succeeded ? "Copied to clipboard." : result.ErrorMessage ?? "Copy failed.";
+            var result = await _adapter.ApplyItemToClipboardAsync(item.Item);
+            CopyStatusMessage = result.Succeeded
+                ? "Copied to clipboard"
+                : result.ErrorMessage ?? "Failed to copy content";
+            CopyToastRequested?.Invoke(this, result.Succeeded);
         }
         catch (Exception error)
         {
-            StatusText = $"Copy failed: {error.Message}";
+            CopyStatusMessage = $"Copy failed: {error.Message}";
+            CopyToastRequested?.Invoke(this, false);
         }
     }
 
-    public async Task TogglePinSelectedAsync()
+    public async Task ClearCacheAsync()
     {
-        if (_selectedItem is not { } selected) return;
+        if (Core.State != CoreState.Ready)
+        {
+            CopyStatusMessage = "Core is not ready.";
+            CopyToastRequested?.Invoke(this, false);
+            return;
+        }
         try
         {
-            var outcome = await Core.SetItemPinnedAsync(selected.ItemId, !selected.Item.Pinned);
-            StatusText = outcome.Pinned ? "Pinned." : "Unpinned.";
+            var report = await Core.TriggerGcAsync(NativeCore.GcScope.Cache).ConfigureAwait(true);
+            RefreshCache();
+            CopyStatusMessage = $"Cache cleared, {FormatBytes(report.TotalBytesFreed)} freed";
+            CopyToastRequested?.Invoke(this, true);
         }
         catch (Exception error)
         {
-            StatusText = $"Pin failed: {error.Message}";
+            CopyStatusMessage = $"Clear cache failed: {error.Message}";
+            CopyToastRequested?.Invoke(this, false);
         }
     }
 
-    public async Task DeleteSelectedAsync()
+    /// <summary>Re-reads the Core snapshot and every store projection.</summary>
+    public Task RefreshAsync()
     {
-        if (_selectedItem is not { } selected) return;
-        try
-        {
-            await Core.DeleteItemAsync(selected.ItemId);
-            StatusText = "Deleted on all devices.";
-        }
-        catch (Exception error)
-        {
-            StatusText = $"Delete failed: {error.Message}";
-        }
+        if (_policy.Current is null && Core.State == CoreState.Ready) RefreshPolicy();
+        RefreshRecent();
+        RefreshPeers();
+        RefreshTransfers();
+        RefreshCache();
+        RefreshAccountSummary();
+        RefreshPreferences();
+        return Task.CompletedTask;
     }
 
-    public void OpenQuickPaste() => _coordinator.Toggle();
+    public void NavigateToHistory() => _navigation.NavigateTo(ShellPageKeys.History);
+    public void NavigateToDevices() => _navigation.NavigateTo(ShellPageKeys.Devices);
+    public void NavigateToTransfers() => _navigation.NavigateTo(ShellPageKeys.Transfers);
+    public void NavigateToSettings() => _navigation.NavigateTo(ShellPageKeys.Settings);
 
     protected override void DisposeCore()
     {
-        Interlocked.Exchange(ref _disposed, 1);
-        _history.Changed -= OnStoreChanged;
-        _content.Changed -= OnStoreChanged;
-        _peers.Changed -= OnSharingChanged;
-        _policy.Changed -= OnSharingChanged;
-        _coordinator.Notice -= OnNotice;
+        _history.Changed -= OnHistoryChanged;
+        _peers.Changed -= OnPeersChanged;
+        _policy.Changed -= OnPolicyChanged;
+        _transfers.Changed -= OnTransfersChanged;
+        _settings.Changed -= OnSettingsChanged;
+        Core.StateChanged -= OnCoreStateChanged;
         base.DisposeCore();
     }
 
-    private void OnStoreChanged(object? sender, EventArgs e)
+    private async Task ApplyCaptureAsync(bool enabled)
     {
-        if (Volatile.Read(ref _disposed) != 0) return;
-        RunOnUi(RefreshItems);
-    }
-
-    private void OnSharingChanged(object? sender, EventArgs e)
-    {
-        if (Volatile.Read(ref _disposed) != 0) return;
-        RunOnUi(() => OnPropertyChanged(nameof(SharingSummaryLine)));
-    }
-
-    private string BuildSharingSummary()
-    {
-        var spaces = _peers.GetSpacesSnapshot();
-        var defaultSpace = spaces.FirstOrDefault(space =>
-            string.Equals(space.SpaceId, "default", StringComparison.OrdinalIgnoreCase)) ?? spaces.FirstOrDefault();
-        var spaceName = defaultSpace is not null && !string.IsNullOrWhiteSpace(defaultSpace.Name)
-            ? defaultSpace.Name
-            : defaultSpace?.SpaceId ?? "default";
-
-        var peers = _peers.GetSnapshot();
-        var onlineTrusted = 0;
-        var sharingTo = 0;
-        foreach (var peer in peers)
+        var policy = EnsurePolicy();
+        if (policy is null)
         {
-            if (peer.TrustState != NativeCore.TrustState.Trusted) continue;
-            if (peer.Online) onlineTrusted++;
-            if (peer.ShareTo) sharingTo++;
+            NotifyPolicy();
+            return;
         }
-
-        var trustText = _policy.Current?.Trust.Policy == NativeCore.TrustPolicyMode.AutoTrustSameAccount
-            ? "Auto-trust same account"
-            : "Manual approve";
-        return $"Space: {spaceName} · Online trusted: {onlineTrusted} · Sharing to: {sharingTo} · Trust: {trustText}";
+        try
+        {
+            var capture = new NativeCore.CapturePolicy(enabled, policy.Capture.MaxFilesPerList);
+            _policy.Apply(await Core.UpdatePolicyAsync(new NativeCore.PolicyPatch(
+                capture, null, null, null, null, null, null, null, null, null, null))
+                .ConfigureAwait(true));
+        }
+        catch (Exception error)
+        {
+            Debug.WriteLine($"Home clipboard capture update failed: {error.Message}");
+            NotifyPolicy();
+        }
     }
 
-    private void OnNotice(object? sender, string notice)
+    private async Task ApplySharingAsync(bool enabled)
     {
-        if (Volatile.Read(ref _disposed) != 0) return;
-        RunOnUi(() => NoticeText = notice);
+        var policy = EnsurePolicy();
+        if (policy is null)
+        {
+            NotifyPolicy();
+            return;
+        }
+        try
+        {
+            var sync = policy.Sync with { Enabled = enabled };
+            _policy.Apply(await Core.UpdatePolicyAsync(new NativeCore.PolicyPatch(
+                null, null, null, null, null, null, null, sync, null, null, null))
+                .ConfigureAwait(true));
+        }
+        catch (Exception error)
+        {
+            Debug.WriteLine($"Home clipboard sharing update failed: {error.Message}");
+            NotifyPolicy();
+        }
     }
 
-    private void RefreshItems()
+    private NativeCore.ProfilePolicy? EnsurePolicy()
     {
-        var previousId = _selectedItem?.ItemId;
+        if (_policy.Current is { } current) return current;
+        if (Core.State != CoreState.Ready) return null;
+        try
+        {
+            var loaded = Core.GetPolicy();
+            _policy.Apply(loaded);
+            return loaded;
+        }
+        catch (Exception error)
+        {
+            Debug.WriteLine($"Home policy load failed: {error.Message}");
+            return null;
+        }
+    }
+
+    private void RefreshPolicy()
+    {
+        try
+        {
+            _policy.RefreshFromHost(Core);
+        }
+        catch (Exception error)
+        {
+            Debug.WriteLine($"Home policy refresh failed: {error.Message}");
+        }
+    }
+
+    private void RefreshRecent()
+    {
         var snapshot = _history.GetSnapshot();
-        var views = new List<ClipboardItemView>(Math.Min(RecentLimit, snapshot.Count));
+        RecentItems.Clear();
         for (var index = 0; index < snapshot.Count && index < RecentLimit; index++)
         {
-            views.Add(ClipboardItemView.Create(snapshot[index], _content));
+            RecentItems.Add(ClipboardItemView.Create(snapshot[index], _content));
         }
+    }
 
-        Items.Clear();
-        foreach (var view in views) Items.Add(view);
-        SelectedItem = Items.FirstOrDefault(view => view.ItemId == previousId) ?? Items.FirstOrDefault();
+    private void RefreshPeers()
+    {
+        var snapshot = _peers.GetSnapshot();
+        Peers.Clear();
+        var outbound = 0;
+        var inbound = 0;
+        var online = 0;
+        foreach (var peer in snapshot)
+        {
+            var sync = string.IsNullOrEmpty(peer.EndpointId) ? null : _peers.GetSyncStatus(peer.EndpointId);
+            Peers.Add(PeerItemView.Create(peer, null, sync));
+            if (peer.TrustState == NativeCore.TrustState.Trusted)
+            {
+                if (peer.ShareTo) outbound++;
+                if (peer.AcceptFrom) inbound++;
+            }
+            if (peer.Online) online++;
+        }
+        OutboundPeerCount = outbound;
+        InboundPeerCount = inbound;
+        OnlinePeerCount = online;
+    }
+
+    private void RefreshTransfers()
+    {
+        var active = 0;
+        foreach (var task in _transfers.GetSnapshot())
+        {
+            if (task.State is NativeCore.TransferTaskState.Queued
+                or NativeCore.TransferTaskState.Running
+                or NativeCore.TransferTaskState.Paused) active++;
+        }
+        ActiveTransfersCount = active;
+    }
+
+    private void RefreshCache()
+    {
+        if (Core.State != CoreState.Ready)
+        {
+            CurrentCacheBytesFormatted = "0 B";
+            return;
+        }
+        try
+        {
+            CurrentCacheBytesFormatted = FormatBytes(Core.GetHealthSnapshot().BlobCacheBytes);
+        }
+        catch (Exception error)
+        {
+            Debug.WriteLine($"Home health snapshot failed: {error.Message}");
+        }
+    }
+
+    private void RefreshAccountSummary()
+    {
+        var profile = Core.ProfileId;
+        var profileText = profile is null ? "No profile" : $"Profile {profile}";
+        AccountSummaryText = $"{Environment.MachineName} · {profileText}";
+    }
+
+    private void RefreshPreferences()
+    {
+        OnPropertyChanged(nameof(DisableAcrylicOnStatsCards));
+        OnPropertyChanged(nameof(BackgroundImagePath));
+    }
+
+    private void NotifyPolicy()
+    {
+        OnPropertyChanged(nameof(ClipboardCaptureEnabled));
+        OnPropertyChanged(nameof(ClipboardSharingEnabled));
+    }
+
+    private void OnHistoryChanged(object? sender, EventArgs e) => RunOnUi(RefreshRecent);
+    private void OnPeersChanged(object? sender, EventArgs e) => RunOnUi(RefreshPeers);
+    private void OnPolicyChanged(object? sender, EventArgs e) => RunOnUi(NotifyPolicy);
+    private void OnTransfersChanged(object? sender, EventArgs e) => RunOnUi(RefreshTransfers);
+    private void OnSettingsChanged(object? sender, HostPreferences preferences) => RunOnUi(RefreshPreferences);
+
+    private void OnCoreStateChanged(CoreState state) => RunOnUi(() =>
+    {
+        if (state == CoreState.Ready && _policy.Current is null) RefreshPolicy();
+        NotifyPolicy();
+        RefreshCache();
+        RefreshAccountSummary();
+    });
+
+    private static string FormatBytes(ulong bytes)
+    {
+        if (bytes < 1024) return $"{bytes} B";
+        if (bytes < 1024UL * 1024) return (bytes / 1024.0).ToString("F2", CultureInfo.InvariantCulture) + " KB";
+        if (bytes < 1024UL * 1024 * 1024) return (bytes / (1024.0 * 1024)).ToString("F2", CultureInfo.InvariantCulture) + " MB";
+        return (bytes / (1024.0 * 1024 * 1024)).ToString("F2", CultureInfo.InvariantCulture) + " GB";
     }
 }

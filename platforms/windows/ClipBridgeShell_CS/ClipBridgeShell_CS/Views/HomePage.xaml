@@ -2,114 +2,419 @@
     x:Class="ClipBridgeShell_CS.Views.HomePage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:vm="using:ClipBridgeShell_CS.ViewModels">
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:l="using:WinUI3Localizer"
+    xmlns:vm="using:ClipBridgeShell_CS.ViewModels"
+    xmlns:controls="using:ClipBridgeShell_CS.Controls"
+    mc:Ignorable="d">
 
-    <Grid
-        Padding="32"
-        RowSpacing="12">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-        </Grid.RowDefinitions>
+    <Page.Resources>
+        <ResourceDictionary>
+            <!-- Theme dictionaries: gradient overlays must stay first. -->
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <LinearGradientBrush x:Key="BackgroundGradient" StartPoint="0.5,0" EndPoint="0.5,1">
+                        <GradientStop Offset="0.0" Color="#CED8E4" />
+                        <GradientStop Offset="1.0" Color="#D5DBE3" />
+                    </LinearGradientBrush>
+                    <SolidColorBrush x:Key="HeaderForegroundBrush" Color="Black" />
+                    <x:Double x:Key="HeaderImageOpacity">0.9</x:Double>
+                    <LinearGradientBrush x:Key="OverlayRadialGradient" StartPoint="0.5,0" EndPoint="0.5,1">
+                        <GradientStop Offset="0" Color="#FFFFFFFF" />
+                        <GradientStop Offset="0.75" Color="#FFFFFFFF" />
+                        <GradientStop Offset="0.85" Color="#00FFFFFF" />
+                        <GradientStop Offset="1" Color="#00FFFFFF" />
+                    </LinearGradientBrush>
+                    <SolidColorBrush x:Key="CardHoverOverlayBrush" Color="Black" Opacity="0.1" />
+                    <SolidColorBrush x:Key="CardSelectedBorderBrush" Color="Gray" />
+                    <SolidColorBrush x:Key="AvatarBorderBackgroundBrush" Color="#E0E0E0" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="BackgroundGradient" Color="#020B20" />
+                    <SolidColorBrush x:Key="HeaderForegroundBrush" Color="White" />
+                    <x:Double x:Key="HeaderImageOpacity">0.8</x:Double>
+                    <LinearGradientBrush x:Key="OverlayRadialGradient" StartPoint="0.5,0" EndPoint="0.5,1">
+                        <GradientStop Offset="0" Color="#FF000000" />
+                        <GradientStop Offset="0.75" Color="#FF000000" />
+                        <GradientStop Offset="0.85" Color="#00000000" />
+                        <GradientStop Offset="1" Color="#00000000" />
+                    </LinearGradientBrush>
+                    <SolidColorBrush x:Key="CardHoverOverlayBrush" Color="White" Opacity="0.1" />
+                    <SolidColorBrush x:Key="CardSelectedBorderBrush" Color="White" />
+                    <SolidColorBrush x:Key="AvatarBorderBackgroundBrush" Color="#2A2A2A" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
 
-        <StackPanel Spacing="4">
-            <StackPanel Orientation="Horizontal" Spacing="16">
-                <TextBlock
-                    VerticalAlignment="Center"
-                    Style="{StaticResource PageTitleStyle}"
-                    Text="{x:Bind ViewModel.Title}" />
-                <Button
-                    Click="OnOpenQuickPasteClick"
-                    Content="Open QuickPaste (Alt+V)" />
-            </StackPanel>
-            <TextBlock
-                Opacity="0.75"
-                Text="{x:Bind ViewModel.SharingSummaryLine, Mode=OneWay}"
-                TextTrimming="CharacterEllipsis" />
-        </StackPanel>
+            <Style x:Key="CustomTitleTextBlockStyle" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="28" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+                <Setter Property="TextWrapping" Value="NoWrap" />
+            </Style>
 
-        <InfoBar
-            Grid.Row="1"
-            IsClosable="False"
-            IsOpen="{x:Bind ViewModel.HasNotice, Mode=OneWay}"
-            Message="{x:Bind ViewModel.NoticeText, Mode=OneWay}"
-            Severity="Informational" />
+            <!-- Recent item card: 232x172, background is applied by AcrylicBrushConverter in code-behind. -->
+            <Style x:Key="ItemCardStyle" TargetType="Border">
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="Width" Value="232" />
+                <Setter Property="Height" Value="172" />
+            </Style>
 
-        <Grid
-            Grid.Row="2"
-            ColumnSpacing="16">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="2*" />
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
+            <Style x:Key="ChartContainerStyle" TargetType="Border">
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="Padding" Value="16" />
+                <Setter Property="Margin" Value="0" />
+            </Style>
+        </ResourceDictionary>
+    </Page.Resources>
 
-            <ListView
-                Grid.Column="0"
-                IsItemClickEnabled="False"
-                ItemsSource="{x:Bind ViewModel.Items}"
-                SelectedItem="{x:Bind ViewModel.SelectedItem, Mode=TwoWay}"
-                SelectionMode="Single">
-                <ListView.ItemContainerStyle>
-                    <Style TargetType="ListViewItem">
-                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                    </Style>
-                </ListView.ItemContainerStyle>
-                <ListView.ItemTemplate>
-                    <DataTemplate x:DataType="vm:ClipboardItemView">
-                        <StackPanel Padding="2,6">
+    <Grid x:Name="ContentArea">
+        <ScrollViewer
+            x:Name="ContentScrollViewer"
+            VerticalScrollBarVisibility="Auto"
+            VerticalScrollMode="Auto">
+            <StackPanel x:Name="ContentStackPanel" Spacing="24">
+
+                <!-- Hero: real opacity mask over the image (never replace it with a filled rectangle). -->
+                <Grid Height="580">
+                    <controls:OpacityMaskView Height="580" VerticalAlignment="Stretch">
+                        <controls:OpacityMaskView.OpacityMask>
+                            <Rectangle Fill="{ThemeResource OverlayRadialGradient}" />
+                        </controls:OpacityMaskView.OpacityMask>
+                        <Grid
+                            x:Name="ImageGrid"
+                            Margin="0,-100,0,0"
+                            Background="{ThemeResource BackgroundGradient}"
+                            HorizontalAlignment="Stretch"
+                            VerticalAlignment="Stretch">
+                            <Image
+                                x:Name="HeroImage"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Opacity="{ThemeResource HeaderImageOpacity}"
+                                Stretch="UniformToFill">
+                                <Image.Source>
+                                    <BitmapImage UriSource="ms-appx:///Assets/background.jpg" DecodePixelWidth="1280" />
+                                </Image.Source>
+                            </Image>
+                        </Grid>
+                    </controls:OpacityMaskView>
+
+                    <Grid Height="60" Margin="0,48,0,0" Padding="36,0,36,0" VerticalAlignment="Top">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" VerticalAlignment="Top" Spacing="2">
                             <TextBlock
-                                MaxLines="2"
-                                Text="{x:Bind Preview}"
-                                TextTrimming="CharacterEllipsis"
-                                TextWrapping="Wrap" />
+                                x:Name="TitleTextBlock"
+                                l:Uids.Uid="AppName.Text"
+                                VerticalAlignment="Top"
+                                Foreground="{ThemeResource HeaderForegroundBrush}"
+                                Style="{StaticResource CustomTitleTextBlockStyle}" />
                             <TextBlock
-                                FontSize="12"
-                                Opacity="0.7"
-                                Text="{x:Bind MetaLine}"
+                                Opacity="0.75"
+                                Foreground="{ThemeResource HeaderForegroundBrush}"
+                                Style="{ThemeResource CaptionTextBlockStyle}"
+                                Text="{x:Bind ViewModel.AccountSummaryText, Mode=OneWay}"
                                 TextTrimming="CharacterEllipsis" />
                         </StackPanel>
-                    </DataTemplate>
-                </ListView.ItemTemplate>
-            </ListView>
+                        <Border
+                            Grid.Column="2"
+                            x:Name="AvatarBorder"
+                            Width="60"
+                            Height="60"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Center"
+                            Background="{ThemeResource AvatarBorderBackgroundBrush}"
+                            CornerRadius="30"
+                            Tapped="OnAvatarTapped">
+                            <FontIcon
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                FontFamily="Segoe MDL2 Assets"
+                                FontSize="32"
+                                Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                Glyph="&#xE8D4;" />
+                        </Border>
+                    </Grid>
+                </Grid>
 
-            <StackPanel
-                Grid.Column="1"
-                Spacing="8">
-                <TextBlock FontWeight="SemiBold" Text="Selected item" />
-                <TextBlock
-                    Text="{x:Bind ViewModel.SelectedPreview, Mode=OneWay}"
-                    TextWrapping="Wrap" />
-                <TextBlock
-                    Opacity="0.7"
-                    Text="{x:Bind ViewModel.SelectedMeta, Mode=OneWay}"
-                    TextWrapping="Wrap" />
-                <TextBlock
-                    Opacity="0.7"
-                    Text="{x:Bind ViewModel.SelectedState, Mode=OneWay}" />
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                    <Button
-                        Click="OnCopyClick"
-                        Content="Copy to clipboard"
-                        IsEnabled="{x:Bind ViewModel.HasSelection, Mode=OneWay}" />
-                    <Button
-                        Click="OnPinClick"
-                        Content="Pin / Unpin"
-                        IsEnabled="{x:Bind ViewModel.HasSelection, Mode=OneWay}" />
-                    <Button
-                        Click="OnDeleteClick"
-                        Content="Delete"
-                        IsEnabled="{x:Bind ViewModel.HasSelection, Mode=OneWay}" />
-                </StackPanel>
-                <TextBlock
-                    Opacity="0.7"
-                    Text="{x:Bind ViewModel.StatusText, Mode=OneWay}"
-                    TextWrapping="Wrap" />
-                <TextBlock
-                    Opacity="0.7"
-                    Text="Browsing only previews. The clipboard changes only when you press Copy."
-                    TextWrapping="Wrap" />
+                <!-- Parallax only translates the hero image visual; never the acrylic subtree. -->
+                <Grid x:Name="ParallaxContentContainer" Margin="0,-298,0,0">
+                    <StackPanel Spacing="12">
+                        <controls:HorizontalScrollContainer x:Name="RecentlyVisitedContainer" Margin="0,50,0,0">
+                            <controls:HorizontalScrollContainer.Source>
+                                <ItemsRepeater x:Name="RecentItemsRepeater" ItemsSource="{x:Bind ViewModel.RecentItems, Mode=OneWay}">
+                                    <ItemsRepeater.Layout>
+                                        <StackLayout Orientation="Horizontal" Spacing="12" />
+                                    </ItemsRepeater.Layout>
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:ClipboardItemView">
+                                            <Border
+                                                x:Name="CardBorder"
+                                                Style="{StaticResource ItemCardStyle}"
+                                                Background="{ThemeResource AcrylicBackgroundFillColorDefaultBrush}"
+                                                Loaded="OnCardLoaded"
+                                                PointerEntered="OnCardPointerEntered"
+                                                PointerExited="OnCardPointerExited"
+                                                Tapped="OnCardTapped"
+                                                Tag="{x:Bind Mode=OneTime}">
+                                                <Grid>
+                                                    <Rectangle
+                                                        x:Name="HoverOverlay"
+                                                        Margin="-1"
+                                                        HorizontalAlignment="Stretch"
+                                                        VerticalAlignment="Stretch"
+                                                        Fill="{ThemeResource CardHoverOverlayBrush}"
+                                                        IsHitTestVisible="False"
+                                                        Opacity="0"
+                                                        RadiusX="8"
+                                                        RadiusY="8">
+                                                        <Rectangle.OpacityTransition>
+                                                            <ScalarTransition Duration="0:0:0.200" />
+                                                        </Rectangle.OpacityTransition>
+                                                    </Rectangle>
+                                                    <Grid Padding="12" RowDefinitions="Auto,*,Auto">
+                                                        <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto">
+                                                            <Border
+                                                                Grid.Column="0"
+                                                                Padding="6,2"
+                                                                Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                                                                CornerRadius="4">
+                                                                <TextBlock
+                                                                    FontSize="10"
+                                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                    Text="{x:Bind KindText, Mode=OneTime}" />
+                                                            </Border>
+                                                            <FontIcon
+                                                                Grid.Column="2"
+                                                                VerticalAlignment="Center"
+                                                                FontSize="12"
+                                                                Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                                                Glyph="&#xE718;"
+                                                                Visibility="{x:Bind IsPinned, Mode=OneTime, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                        </Grid>
+                                                        <TextBlock
+                                                            Grid.Row="1"
+                                                            Margin="0,8,0,0"
+                                                            MaxLines="3"
+                                                            Style="{ThemeResource BodyStrongTextBlockStyle}"
+                                                            Text="{x:Bind Preview, Mode=OneTime}"
+                                                            TextTrimming="CharacterEllipsis"
+                                                            TextWrapping="WrapWholeWords" />
+                                                        <StackPanel Grid.Row="2" Spacing="2">
+                                                            <TextBlock
+                                                                Style="{ThemeResource CaptionTextBlockStyle}"
+                                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                Text="{x:Bind TimeText, Mode=OneTime}" />
+                                                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                                                <TextBlock
+                                                                    Style="{ThemeResource CaptionTextBlockStyle}"
+                                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                    l:Uids.Uid="MainPage_From" />
+                                                                <TextBlock
+                                                                    MaxLines="1"
+                                                                    Style="{ThemeResource CaptionTextBlockStyle}"
+                                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                    Text="{x:Bind Item.OriginDeviceId, Mode=OneTime}"
+                                                                    TextTrimming="CharacterEllipsis" />
+                                                            </StackPanel>
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+                            </controls:HorizontalScrollContainer.Source>
+                        </controls:HorizontalScrollContainer>
+
+                        <Border
+                            HorizontalAlignment="Right"
+                            Margin="0,12,36,0"
+                            Background="{x:Bind ViewModel.DisableAcrylicOnStatsCards, Mode=OneWay, Converter={StaticResource AcrylicBrushConverter}}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            CornerRadius="4">
+                            <Button
+                                l:Uids.Uid="MainPage_ViewMoreHistory"
+                                Padding="8"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                Click="OnViewMoreHistoryClick" />
+                        </Border>
+
+                        <!-- A. Sharing, B. Local resources, C. Controls -->
+                        <Grid ColumnDefinitions="*,*,*" ColumnSpacing="16" Padding="36,0,36,0">
+                            <Border
+                                Grid.Column="0"
+                                Background="{x:Bind ViewModel.DisableAcrylicOnStatsCards, Mode=OneWay, Converter={StaticResource AcrylicBrushConverter}}"
+                                Style="{StaticResource ChartContainerStyle}">
+                                <StackPanel Spacing="8">
+                                    <TextBlock
+                                        l:Uids.Uid="MainPage_Sharing"
+                                        FontWeight="SemiBold"
+                                        Style="{ThemeResource SubtitleTextBlockStyle}" />
+                                    <StackPanel Spacing="4">
+                                        <TextBlock>
+                                            <Run l:Uids.Uid="MainPage_Outbound" />
+                                            <Run FontWeight="SemiBold" Text="{x:Bind ViewModel.OutboundPeerCount, Mode=OneWay}" />
+                                            <Run l:Uids.Uid="MainPage_Devices" />
+                                        </TextBlock>
+                                        <TextBlock>
+                                            <Run l:Uids.Uid="MainPage_Inbound" />
+                                            <Run FontWeight="SemiBold" Text="{x:Bind ViewModel.InboundPeerCount, Mode=OneWay}" />
+                                            <Run l:Uids.Uid="MainPage_Devices" />
+                                        </TextBlock>
+                                        <TextBlock>
+                                            <Run Text="Online: " />
+                                            <Run FontWeight="SemiBold" Text="{x:Bind ViewModel.OnlinePeerCount, Mode=OneWay}" />
+                                        </TextBlock>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <Border
+                                Grid.Column="1"
+                                Background="{x:Bind ViewModel.DisableAcrylicOnStatsCards, Mode=OneWay, Converter={StaticResource AcrylicBrushConverter}}"
+                                Style="{StaticResource ChartContainerStyle}">
+                                <StackPanel Spacing="8">
+                                    <TextBlock
+                                        l:Uids.Uid="MainPage_LocalResources"
+                                        FontWeight="SemiBold"
+                                        Style="{ThemeResource SubtitleTextBlockStyle}" />
+                                    <StackPanel Spacing="4">
+                                        <TextBlock>
+                                            <Run l:Uids.Uid="MainPage_Cache" />
+                                            <Run FontWeight="SemiBold" Text="{x:Bind ViewModel.CurrentCacheBytesFormatted, Mode=OneWay}" />
+                                        </TextBlock>
+                                        <TextBlock>
+                                            <Run l:Uids.Uid="MainPage_ActiveTransfers" />
+                                            <Run FontWeight="SemiBold" Text="{x:Bind ViewModel.ActiveTransfersCount, Mode=OneWay}" />
+                                        </TextBlock>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <Border
+                                Grid.Column="2"
+                                Background="{x:Bind ViewModel.DisableAcrylicOnStatsCards, Mode=OneWay, Converter={StaticResource AcrylicBrushConverter}}"
+                                Style="{StaticResource ChartContainerStyle}">
+                                <StackPanel Spacing="12">
+                                    <TextBlock
+                                        l:Uids.Uid="MainPage_Controls"
+                                        FontWeight="SemiBold"
+                                        Style="{ThemeResource SubtitleTextBlockStyle}" />
+                                    <ToggleSwitch l:Uids.Uid="MainPage_ClipboardCapture" IsOn="{x:Bind ViewModel.ClipboardCaptureEnabled, Mode=TwoWay}" />
+                                    <ToggleSwitch l:Uids.Uid="MainPage_ClipboardSharing" IsOn="{x:Bind ViewModel.ClipboardSharingEnabled, Mode=TwoWay}" />
+                                    <Border
+                                        HorizontalAlignment="Stretch"
+                                        Background="{x:Bind ViewModel.DisableAcrylicOnStatsCards, Mode=OneWay, Converter={StaticResource AcrylicBrushConverter}}"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="4">
+                                        <Button
+                                            l:Uids.Uid="MainPage_ClearCache"
+                                            HorizontalAlignment="Stretch"
+                                            Background="Transparent"
+                                            BorderThickness="0"
+                                            Click="OnClearCacheClick" />
+                                    </Border>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+
+                        <!-- Connected devices -->
+                        <StackPanel Padding="36,0,36,36" Spacing="16">
+                            <Border
+                                Background="{x:Bind ViewModel.DisableAcrylicOnStatsCards, Mode=OneWay, Converter={StaticResource AcrylicBrushConverter}}"
+                                Style="{StaticResource ChartContainerStyle}">
+                                <StackPanel Spacing="8">
+                                    <TextBlock
+                                        l:Uids.Uid="MainPage_ConnectedDevices"
+                                        FontWeight="SemiBold" />
+                                    <ItemsRepeater ItemsSource="{x:Bind ViewModel.Peers, Mode=OneWay}">
+                                        <ItemsRepeater.Layout>
+                                            <StackLayout Spacing="2" />
+                                        </ItemsRepeater.Layout>
+                                        <ItemsRepeater.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:PeerItemView">
+                                                <Grid
+                                                    Padding="8"
+                                                    ColumnDefinitions="Auto,*,Auto"
+                                                    ColumnSpacing="12">
+                                                    <Ellipse
+                                                        Grid.Column="0"
+                                                        Width="12"
+                                                        Height="12"
+                                                        VerticalAlignment="Center">
+                                                        <Ellipse.Fill>
+                                                            <SolidColorBrush Color="{x:Bind Peer.Online, Mode=OneWay, Converter={StaticResource BooleanToColorConverter}}" />
+                                                        </Ellipse.Fill>
+                                                    </Ellipse>
+                                                    <StackPanel Grid.Column="1">
+                                                        <TextBlock FontWeight="SemiBold" Text="{x:Bind DeviceName, Mode=OneWay}" />
+                                                        <TextBlock
+                                                            FontSize="12"
+                                                            Opacity="0.6"
+                                                            Text="{x:Bind StatusLine, Mode=OneWay}"
+                                                            TextTrimming="CharacterEllipsis" />
+                                                    </StackPanel>
+                                                    <TextBlock
+                                                        Grid.Column="2"
+                                                        VerticalAlignment="Center"
+                                                        FontSize="12"
+                                                        Opacity="0.6"
+                                                        Text="{x:Bind OnlineText, Mode=OneWay}" />
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsRepeater.ItemTemplate>
+                                    </ItemsRepeater>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </StackPanel>
+                </Grid>
             </StackPanel>
-        </Grid>
+        </ScrollViewer>
+
+        <!-- Floating copy toast: always acrylic, independent of the stats-card performance switch. -->
+        <Border
+            x:Name="CopyToast"
+            Margin="0,0,0,24"
+            Padding="16,10"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Bottom"
+            Background="{ThemeResource AcrylicBackgroundFillColorDefaultBrush}"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="1"
+            CornerRadius="8"
+            IsHitTestVisible="False"
+            Opacity="0"
+            Translation="0,24,0">
+            <Border.Shadow>
+                <ThemeShadow />
+            </Border.Shadow>
+            <Border.OpacityTransition>
+                <ScalarTransition Duration="0:0:0.25" />
+            </Border.OpacityTransition>
+            <Border.TranslationTransition>
+                <Vector3Transition Duration="0:0:0.25" />
+            </Border.TranslationTransition>
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <FontIcon x:Name="CopyToastIcon" FontSize="14" Glyph="&#xE73E;" />
+                <TextBlock
+                    VerticalAlignment="Center"
+                    FontSize="13"
+                    Text="{x:Bind ViewModel.CopyStatusMessage, Mode=OneWay}" />
+            </StackPanel>
+        </Border>
     </Grid>
 </Page>

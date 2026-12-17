@@ -71,6 +71,15 @@ public sealed partial class LogsPage : Page
 
     private async void OnRefreshClick(object sender, RoutedEventArgs e) => await ViewModel.RefreshAsync();
 
+    private async void OnClearFiltersClick(object sender, RoutedEventArgs e)
+    {
+        ViewModel.LevelIndex = 0;
+        ViewModel.SourceIndex = 0;
+        ViewModel.ModulePrefix = string.Empty;
+        ViewModel.Keyword = string.Empty;
+        await ViewModel.RefreshAsync();
+    }
+
     private async void OnExportCsvClick(object sender, RoutedEventArgs e) => await ViewModel.ExportCsvAsync();
 
     private async void OnCopyDiagnosticsClick(object sender, RoutedEventArgs e) => await ViewModel.CopyDiagnosticsAsync();

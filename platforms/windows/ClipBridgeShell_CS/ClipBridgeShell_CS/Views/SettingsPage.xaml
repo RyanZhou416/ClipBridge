@@ -1,160 +1,461 @@
 <Page
     x:Class="ClipBridgeShell_CS.Views.SettingsPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:ctk="using:CommunityToolkit.WinUI.Controls"
+    xmlns:l="using:WinUI3Localizer"
+    xmlns:ui="using:CommunityToolkit.WinUI">
 
-    <ScrollViewer>
-        <StackPanel Padding="32" Spacing="12">
-            <TextBlock Style="{StaticResource PageTitleStyle}" Text="{x:Bind ViewModel.Title}" />
+    <Page.Resources>
+        <!-- 模仿 WinUI Gallery 的分组标题样式 -->
+        <Style x:Key="GroupHeaderTextStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="15" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="0" />
+        </Style>
+    </Page.Resources>
 
-            <InfoBar
-                Closed="OnBannerClosed"
-                IsClosable="True"
-                IsOpen="{x:Bind ViewModel.IsBannerOpen, Mode=OneWay}"
-                Message="{x:Bind ViewModel.BannerMessage, Mode=OneWay}"
-                Severity="{x:Bind ViewModel.BannerSeverity, Mode=OneWay}"
-                Title="{x:Bind ViewModel.BannerTitle, Mode=OneWay}" />
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <!-- 固定页眉 -->
+            <RowDefinition Height="*" />
+            <!-- 可滚动正文 -->
+        </Grid.RowDefinitions>
 
-            <Border Padding="16" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8">
-                <StackPanel Spacing="8">
-                    <TextBlock FontWeight="SemiBold" Text="Identity &amp; lock" />
-                    <TextBlock Text="{x:Bind ViewModel.CoreProfileLine, Mode=OneWay}" />
-                    <TextBlock Text="{x:Bind ViewModel.CoreEndpointLine, Mode=OneWay}" />
-                    <TextBlock Opacity="0.7" Text="账号口令、身份迁移包与恢复密钥只在 Core 中处理；Shell 不保存明文密钥。" TextWrapping="Wrap" />
-                    <Button Click="OnLockClick" Content="锁定当前 Profile" IsEnabled="{x:Bind ViewModel.IsCoreReady, Mode=OneWay}" />
-                </StackPanel>
-            </Border>
-
-            <Border Padding="16" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8">
-                <StackPanel Spacing="8">
-                    <TextBlock FontWeight="SemiBold" Text="Clipboard &amp; limits (Core policy)" />
-                    <ToggleSwitch Header="剪贴板采集" IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}" IsOn="{x:Bind ViewModel.CaptureEnabled, Mode=TwoWay}" />
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <NumberBox Width="150" Header="软限额 Text (MiB)" Minimum="0" IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}" Value="{x:Bind ViewModel.SoftTextMiB, Mode=TwoWay}" />
-                        <NumberBox Width="150" Header="软限额 Image (MiB)" Minimum="0" IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}" Value="{x:Bind ViewModel.SoftImageMiB, Mode=TwoWay}" />
-                        <NumberBox Width="150" Header="软限额 Files (MiB)" Minimum="0" IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}" Value="{x:Bind ViewModel.SoftFilesMiB, Mode=TwoWay}" />
-                    </StackPanel>
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <NumberBox Width="150" Header="硬限额 Text (MiB)" Minimum="0" IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}" Value="{x:Bind ViewModel.HardTextMiB, Mode=TwoWay}" />
-                        <NumberBox Width="150" Header="硬限额 Image (MiB)" Minimum="0" IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}" Value="{x:Bind ViewModel.HardImageMiB, Mode=TwoWay}" />
-                        <NumberBox Width="150" Header="硬限额 Files (MiB)" Minimum="0" IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}" Value="{x:Bind ViewModel.HardFilesMiB, Mode=TwoWay}" />
-                    </StackPanel>
-                    <Button Click="OnApplyLimitsClick" Content="应用限额" IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}" />
-                </StackPanel>
-            </Border>
-
-            <Border Padding="16" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8">
-                <StackPanel Spacing="8">
-                    <TextBlock FontWeight="SemiBold" Text="Transfers (Core policy)" />
-                    <TextBlock Text="{x:Bind ViewModel.DownloadDirText, Mode=OneWay}" TextWrapping="Wrap" />
-                    <Button Click="OnPickDownloadDirClick" Content="选择下载目录…" IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}" />
-                    <ToggleSwitch Header="自动接受已信任设备的传入任务" IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}" IsOn="{x:Bind ViewModel.AutoAcceptFromTrusted, Mode=TwoWay}" />
-                </StackPanel>
-            </Border>
-
-            <Border Padding="16" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8">
-                <StackPanel Spacing="8">
-                    <TextBlock FontWeight="SemiBold" Text="Network policy (Core, hot-applied)" />
-                    <ToggleSwitch Header="局域网 mDNS 发现" IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}" IsOn="{x:Bind ViewModel.MdnsEnabled, Mode=TwoWay}" />
-                    <ComboBox Header="Relay 模式" IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}" SelectedIndex="{x:Bind ViewModel.RelayModeIndex, Mode=TwoWay}">
-                        <ComboBoxItem Content="Disabled" />
-                        <ComboBoxItem Content="Custom" />
-                        <ComboBoxItem Content="Default" />
-                    </ComboBox>
-                    <TextBox
-                        Height="88"
-                        AcceptsReturn="True"
-                        Header="Relay 自定义 URL（每行一个，最多 8 个 HTTPS URL）"
-                        IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}"
-                        PlaceholderText="https://relay.example.com"
-                        Text="{x:Bind ViewModel.RelayUrlsText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                        TextWrapping="Wrap" />
-                    <Button Click="OnApplyNetworkClick" Content="应用网络策略" IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}" />
-                </StackPanel>
-            </Border>
-
-            <Border Padding="16" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8">
-                <StackPanel Spacing="8">
-                    <TextBlock FontWeight="SemiBold" Text="Storage &amp; history (Core policy)" />
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <NumberBox Width="190" Header="缓存上限 (MiB)" Minimum="0" IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}" Value="{x:Bind ViewModel.CacheMaxMiB, Mode=TwoWay}" />
-                        <NumberBox Width="190" Header="历史保留 (天)" Minimum="0" IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}" Value="{x:Bind ViewModel.HistoryMaxAgeDays, Mode=TwoWay}" />
-                    </StackPanel>
-                    <Button Click="OnApplyStorageClick" Content="应用存储策略" IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}" />
-                </StackPanel>
-            </Border>
-
-            <Border Padding="16" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8">
-                <StackPanel Spacing="8">
-                    <TextBlock FontWeight="SemiBold" Text="Shell preferences (local)" />
-                    <TextBox Header="QuickPaste 全局热键" Text="{x:Bind ViewModel.HotkeyInput, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <Button Click="OnSaveHotkeyClick" Content="保存热键" />
-                        <TextBlock VerticalAlignment="Center" Opacity="0.75" Text="{x:Bind ViewModel.HotkeyCurrentText, Mode=OneWay}" />
-                    </StackPanel>
-                    <ToggleSwitch Header="QuickPaste Enter 自动粘贴" IsOn="{x:Bind ViewModel.QuickPasteAutoPaste, Mode=TwoWay}" />
-                    <ComboBox Header="关闭主窗口时" SelectedIndex="{x:Bind ViewModel.CloseBehaviorIndex, Mode=TwoWay}">
-                        <ComboBoxItem Content="最小化到托盘（后台继续同步）" />
-                        <ComboBoxItem Content="直接退出 ClipBridge" />
-                    </ComboBox>
-                    <ToggleSwitch Header="开机静默自启（后台驻留托盘）" IsOn="{x:Bind ViewModel.IsStartupEnabled, Mode=TwoWay}" />
-                    <TextBlock Opacity="0.75" Text="{x:Bind ViewModel.StartupStateText, Mode=OneWay}" TextWrapping="Wrap" />
-                </StackPanel>
-            </Border>
-
-            <Border Padding="16" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8">
-                <StackPanel Spacing="8">
-                    <TextBlock FontWeight="SemiBold" Text="Maintenance: garbage collection" />
-                    <TextBlock FontSize="12" Opacity="0.75" Text="GC 只清理 Core 可回收缓存，不影响传输任务暂存与历史元数据。" TextWrapping="Wrap" />
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <ComboBox Width="160" SelectedIndex="{x:Bind ViewModel.GcScopeIndex, Mode=TwoWay}">
-                            <ComboBoxItem Content="Cache" />
-                            <ComboBoxItem Content="History" />
-                            <ComboBoxItem Content="Tombstones" />
-                            <ComboBoxItem Content="Staging" />
-                            <ComboBoxItem Content="All" />
-                        </ComboBox>
-                        <Button Click="OnRunGcClick" Content="立即执行 GC" IsEnabled="{x:Bind ViewModel.CanRunMaintenance, Mode=OneWay}" />
-                    </StackPanel>
-
-                    <TextBlock Margin="0,8,0,0" FontWeight="SemiBold" Text="修改账号口令" />
-                    <PasswordBox x:Name="OldPasswordBox" Header="旧口令" />
-                    <PasswordBox x:Name="NewPasswordBox" Header="新口令" />
-                    <PasswordBox x:Name="ConfirmPasswordBox" Header="确认新口令" />
-                    <Button Click="OnChangePasswordClick" Content="更新账号口令" IsEnabled="{x:Bind ViewModel.CanRunMaintenance, Mode=OneWay}" />
-
-                    <TextBlock Margin="0,8,0,0" FontWeight="SemiBold" Text="数据备份（Core 读写；不含 DeviceKey / logs.db / Shell 偏好）" />
-                    <ToggleSwitch Header="包含对象缓存 (Blobs)" IsOn="{x:Bind ViewModel.IncludeBlobs, Mode=TwoWay}" />
-                    <PasswordBox x:Name="BackupPassphraseBox" Header="备份口令（可选；留空为明文备份）" />
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <Button Click="OnExportBackupClick" Content="选择空目录并导出备份" IsEnabled="{x:Bind ViewModel.CanRunMaintenance, Mode=OneWay}" />
-                        <Button Click="OnRestoreBackupClick" Content="从目录恢复备份" IsEnabled="{x:Bind ViewModel.CanRunMaintenance, Mode=OneWay}" />
-                    </StackPanel>
-                    <TextBlock FontSize="12" Opacity="0.75" Text="明文备份不加密；恢复到新机/新 Profile 会成为新的设备身份，原信任关系不延续。" TextWrapping="Wrap" />
-
-                    <TextBlock Margin="0,8,0,0" FontWeight="SemiBold" Text="身份迁移包（.cbid，加密）" />
-                    <PasswordBox x:Name="IdentityPassphraseBox" Header="迁移口令（必填，独立于账号口令，不保存）" />
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <Button Click="OnExportIdentityClick" Content="导出身份迁移包" IsEnabled="{x:Bind ViewModel.CanRunMaintenance, Mode=OneWay}" />
-                        <Button Click="OnImportIdentityClick" Content="导入身份迁移包" IsEnabled="{x:Bind ViewModel.CanRunMaintenance, Mode=OneWay}" />
-                    </StackPanel>
-                    <TextBlock FontSize="12" Opacity="0.75" Text="导入将覆盖当前设备身份并延续原 EndpointId 与信任关系；迁移口令不写入日志或设置。" TextWrapping="Wrap" />
-
-                    <TextBlock Text="{x:Bind ViewModel.MaintenanceStatusText, Mode=OneWay}" TextWrapping="Wrap" />
-                </StackPanel>
-            </Border>
-
-            <Border Padding="16" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8">
-                <StackPanel Spacing="8">
-                    <TextBlock FontWeight="SemiBold" Text="关于与诊断" />
-                    <TextBlock IsTextSelectionEnabled="True" Text="{x:Bind ViewModel.DiagnosticsCoreState, Mode=OneWay}" TextWrapping="Wrap" />
-                    <TextBlock IsTextSelectionEnabled="True" Text="{x:Bind ViewModel.DiagnosticsPathsSummary, Mode=OneWay}" TextWrapping="Wrap" />
-                    <TextBlock IsTextSelectionEnabled="True" Text="{x:Bind ViewModel.DiagnosticsHotkeyState, Mode=OneWay}" TextWrapping="Wrap" />
-                    <TextBlock IsTextSelectionEnabled="True" Text="{x:Bind ViewModel.DiagnosticsLogStats, Mode=OneWay}" TextWrapping="Wrap" />
-                    <Button Click="OnCopyDiagnosticsClick" Content="复制诊断信息" />
-                    <TextBlock FontSize="12" Opacity="0.75" Text="诊断信息不含密钥、口令、SAS、配对票据或剪贴板正文；复制经内部写入，不产生剪贴板历史。启动状态、路径与热键为只读展示。" TextWrapping="Wrap" />
-                </StackPanel>
-            </Border>
+        <!-- Row 0: 页眉（不随滚动），与内容同一中栏 -->
+        <StackPanel
+            Grid.Row="0"
+            Padding="36,24,36,4">
+            <StackPanel MaxWidth="1064">
+                <TextBlock
+                    l:Uids.Uid="Shell_Settings.Text"
+                    Style="{StaticResource TitleTextBlockStyle}" />
+                <InfoBar
+                    Margin="0,8,0,0"
+                    IsClosable="True"
+                    IsOpen="{x:Bind ViewModel.IsBannerOpen, Mode=OneWay}"
+                    Message="{x:Bind ViewModel.BannerMessage, Mode=OneWay}"
+                    Severity="{x:Bind ViewModel.BannerSeverity, Mode=OneWay}"
+                    Title="{x:Bind ViewModel.BannerTitle, Mode=OneWay}"
+                    Closed="OnBannerClosed" />
+            </StackPanel>
         </StackPanel>
-    </ScrollViewer>
+
+        <!-- Row 1: 可滚动正文 -->
+        <ScrollViewer
+            Grid.Row="1"
+            Padding="36,0,36,36"
+            HorizontalScrollBarVisibility="Disabled"
+            HorizontalScrollMode="Disabled"
+            VerticalScrollBarVisibility="Auto"
+            VerticalScrollMode="Auto">
+            <StackPanel
+                MaxWidth="1064"
+                HorizontalAlignment="Stretch"
+                Spacing="{StaticResource SettingsGroupSpacing}">
+
+                <!-- 个性化 -->
+                <StackPanel Spacing="{StaticResource SettingsItemSpacing}">
+                    <TextBlock
+                        l:Uids.Uid="Settings_Personalization"
+                        Style="{StaticResource GroupHeaderTextStyle}" />
+
+                    <ctk:SettingsCard
+                        l:Uids.Uid="Settings_Theme"
+                        HeaderIcon="{ui:FontIcon Glyph=&#xE771;}"
+                        HorizontalAlignment="Stretch">
+                        <ComboBox
+                            Width="240"
+                            SelectedIndex="{x:Bind ViewModel.ThemeIndex, Mode=TwoWay}">
+                            <ComboBoxItem Content="{x:Bind ViewModel.UiText.FollowSystem, Mode=OneWay}" />
+                            <ComboBoxItem l:Uids.Uid="Settings_Theme_Light" />
+                            <ComboBoxItem l:Uids.Uid="Settings_Theme_Dark" />
+                        </ComboBox>
+                    </ctk:SettingsCard>
+
+                    <ctk:SettingsCard
+                        l:Uids.Uid="Settings_LanguageCombo"
+                        HeaderIcon="{ui:FontIcon Glyph=&#xE8C1;}"
+                        HorizontalAlignment="Stretch">
+                        <ComboBox
+                            Width="240"
+                            SelectedIndex="{x:Bind ViewModel.LanguageIndex, Mode=TwoWay}">
+                            <ComboBoxItem Content="{x:Bind ViewModel.UiText.FollowSystem, Mode=OneWay}" />
+                            <ComboBoxItem l:Uids.Uid="Settings_Lang_Chinese" />
+                            <ComboBoxItem l:Uids.Uid="Settings_Lang_English" />
+                        </ComboBox>
+                    </ctk:SettingsCard>
+
+                    <ctk:SettingsCard
+                        l:Uids.Uid="Settings_BackgroundImage_SettingsCard"
+                        HeaderIcon="{ui:FontIcon Glyph=&#xE8B9;}"
+                        HorizontalAlignment="Stretch">
+                        <StackPanel Spacing="8">
+                            <TextBlock
+                                Opacity="0.75"
+                                Text="{x:Bind ViewModel.BackgroundImageSummary, Mode=OneWay}"
+                                TextWrapping="Wrap" />
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button
+                                    Width="115"
+                                    l:Uids.Uid="Settings_BackgroundImage_SelectButton"
+                                    Click="OnSelectBackgroundImageClick" />
+                                <Button
+                                    Width="115"
+                                    l:Uids.Uid="Settings_BackgroundImage_ResetButton"
+                                    Click="OnResetBackgroundImageClick" />
+                            </StackPanel>
+                        </StackPanel>
+                    </ctk:SettingsCard>
+                </StackPanel>
+
+                <!-- 常规 -->
+                <StackPanel Spacing="{StaticResource SettingsItemSpacing}">
+                    <TextBlock
+                        l:Uids.Uid="Settings_General"
+                        Style="{StaticResource GroupHeaderTextStyle}" />
+
+                    <ctk:SettingsCard
+                        l:Uids.Uid="Settings_CloseBehavior_SettingsCard"
+                        HeaderIcon="{ui:FontIcon Glyph=&#xEDAE;}"
+                        HorizontalAlignment="Stretch">
+                        <ComboBox
+                            Width="240"
+                            SelectedIndex="{x:Bind ViewModel.CloseBehaviorIndex, Mode=TwoWay}">
+                            <ComboBoxItem Content="{x:Bind ViewModel.UiText.CloseMinimizeToTray, Mode=OneWay}" />
+                            <ComboBoxItem Content="{x:Bind ViewModel.UiText.CloseExitApp, Mode=OneWay}" />
+                        </ComboBox>
+                    </ctk:SettingsCard>
+
+                    <ctk:SettingsCard
+                        l:Uids.Uid="Settings_AutoStart_SettingsCard"
+                        HeaderIcon="{ui:FontIcon Glyph=&#xE7E8;}"
+                        Description="{x:Bind ViewModel.StartupStateText, Mode=OneWay}"
+                        HorizontalAlignment="Stretch">
+                        <ToggleSwitch IsOn="{x:Bind ViewModel.IsStartupEnabled, Mode=TwoWay}" />
+                    </ctk:SettingsCard>
+
+                    <ctk:SettingsCard
+                        l:Uids.Uid="Settings_QuickPasteHotkey_SettingsCard"
+                        HeaderIcon="{ui:FontIcon Glyph=&#xE765;}"
+                        HorizontalAlignment="Stretch">
+                        <StackPanel Spacing="6">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <TextBox
+                                    Width="180"
+                                    PlaceholderText="{x:Bind ViewModel.UiText.HotkeyPlaceholder, Mode=OneWay}"
+                                    Text="{x:Bind ViewModel.HotkeyInput, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                <Button
+                                    Content="{x:Bind ViewModel.UiText.HotkeyApply, Mode=OneWay}"
+                                    Click="OnApplyHotkeyClick" />
+                            </StackPanel>
+                            <TextBlock
+                                Opacity="0.75"
+                                Text="{x:Bind ViewModel.HotkeyCurrentText, Mode=OneWay}"
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                    </ctk:SettingsCard>
+                </StackPanel>
+
+                <!-- 性能与界面 -->
+                <StackPanel Spacing="{StaticResource SettingsItemSpacing}">
+                    <TextBlock
+                        l:Uids.Uid="Settings_Performance"
+                        Style="{StaticResource GroupHeaderTextStyle}" />
+
+                    <ctk:SettingsCard
+                        l:Uids.Uid="Settings_DisableAcrylicStats_SettingsCard"
+                        HeaderIcon="{ui:FontIcon Glyph=&#xE9D9;}"
+                        HorizontalAlignment="Stretch">
+                        <ToggleSwitch IsOn="{x:Bind ViewModel.DisableAcrylicOnStatsCards, Mode=TwoWay}" />
+                    </ctk:SettingsCard>
+
+                    <ctk:SettingsCard
+                        l:Uids.Uid="Settings_EnableLogsPage_SettingsCard"
+                        HeaderIcon="{ui:FontIcon Glyph=&#xE756;}"
+                        HorizontalAlignment="Stretch">
+                        <ToggleSwitch IsOn="{x:Bind ViewModel.EnableLogsPage, Mode=TwoWay}" />
+                    </ctk:SettingsCard>
+                </StackPanel>
+
+                <!-- 同步与传输策略 -->
+                <StackPanel Spacing="{StaticResource SettingsItemSpacing}">
+                    <TextBlock
+                        l:Uids.Uid="Settings_SyncPolicy"
+                        Style="{StaticResource GroupHeaderTextStyle}" />
+
+                    <ctk:SettingsCard
+                        l:Uids.Uid="Settings_CaptureEnabled_SettingsCard"
+                        HeaderIcon="{ui:FontIcon Glyph=&#xE77F;}"
+                        HorizontalAlignment="Stretch">
+                        <ToggleSwitch
+                            IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}"
+                            IsOn="{x:Bind ViewModel.CaptureEnabled, Mode=TwoWay}" />
+                    </ctk:SettingsCard>
+
+                    <ctk:SettingsCard
+                        l:Uids.Uid="Settings_SharingEnabled_SettingsCard"
+                        HeaderIcon="{ui:FontIcon Glyph=&#xE895;}"
+                        HorizontalAlignment="Stretch">
+                        <ToggleSwitch
+                            IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}"
+                            IsOn="{x:Bind ViewModel.SyncEnabled, Mode=TwoWay}" />
+                    </ctk:SettingsCard>
+
+                    <ctk:SettingsCard
+                        l:Uids.Uid="Settings_TransferPolicy_SettingsCard"
+                        HeaderIcon="{ui:FontIcon Glyph=&#xE896;}"
+                        HorizontalAlignment="Stretch">
+                        <ToggleSwitch
+                            IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}"
+                            IsOn="{x:Bind ViewModel.AutoAcceptFromTrusted, Mode=TwoWay}"
+                            OffContent="{x:Bind ViewModel.UiText.TransferAskFirst, Mode=OneWay}"
+                            OnContent="{x:Bind ViewModel.UiText.TransferAutoAccept, Mode=OneWay}" />
+                    </ctk:SettingsCard>
+
+                    <ctk:SettingsExpander
+                        l:Uids.Uid="Settings_SizeLimits_SettingsCard"
+                        HeaderIcon="{ui:FontIcon Glyph=&#xE9D5;}"
+                        HorizontalAlignment="Stretch">
+                        <ctk:SettingsExpander.ItemsFooter>
+                            <StackPanel Padding="16,4,16,16" Spacing="10">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <NumberBox
+                                        Width="150"
+                                        Header="{x:Bind ViewModel.UiText.SoftText, Mode=OneWay}"
+                                        IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}"
+                                        Minimum="0"
+                                        Value="{x:Bind ViewModel.SoftTextMiB, Mode=TwoWay}" />
+                                    <NumberBox
+                                        Width="150"
+                                        Header="{x:Bind ViewModel.UiText.SoftImage, Mode=OneWay}"
+                                        IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}"
+                                        Minimum="0"
+                                        Value="{x:Bind ViewModel.SoftImageMiB, Mode=TwoWay}" />
+                                    <NumberBox
+                                        Width="150"
+                                        Header="{x:Bind ViewModel.UiText.SoftFiles, Mode=OneWay}"
+                                        IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}"
+                                        Minimum="0"
+                                        Value="{x:Bind ViewModel.SoftFilesMiB, Mode=TwoWay}" />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <NumberBox
+                                        Width="150"
+                                        Header="{x:Bind ViewModel.UiText.HardText, Mode=OneWay}"
+                                        IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}"
+                                        Minimum="0"
+                                        Value="{x:Bind ViewModel.HardTextMiB, Mode=TwoWay}" />
+                                    <NumberBox
+                                        Width="150"
+                                        Header="{x:Bind ViewModel.UiText.HardImage, Mode=OneWay}"
+                                        IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}"
+                                        Minimum="0"
+                                        Value="{x:Bind ViewModel.HardImageMiB, Mode=TwoWay}" />
+                                    <NumberBox
+                                        Width="150"
+                                        Header="{x:Bind ViewModel.UiText.HardFiles, Mode=OneWay}"
+                                        IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}"
+                                        Minimum="0"
+                                        Value="{x:Bind ViewModel.HardFilesMiB, Mode=TwoWay}" />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <NumberBox
+                                        Width="150"
+                                        Header="{x:Bind ViewModel.UiText.HistoryMaxItems, Mode=OneWay}"
+                                        IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}"
+                                        Minimum="0"
+                                        Value="{x:Bind ViewModel.HistoryMaxItems, Mode=TwoWay}" />
+                                    <NumberBox
+                                        Width="150"
+                                        Header="{x:Bind ViewModel.UiText.HistoryMaxAgeDays, Mode=OneWay}"
+                                        IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}"
+                                        Minimum="0"
+                                        Value="{x:Bind ViewModel.HistoryMaxAgeDays, Mode=TwoWay}" />
+                                    <NumberBox
+                                        Width="150"
+                                        Header="{x:Bind ViewModel.UiText.CacheMaxMiB, Mode=OneWay}"
+                                        IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}"
+                                        Minimum="0"
+                                        Value="{x:Bind ViewModel.CacheMaxMiB, Mode=TwoWay}" />
+                                </StackPanel>
+                                <Button
+                                    Click="OnApplyLimitsClick"
+                                    Content="{x:Bind ViewModel.UiText.SaveLimits, Mode=OneWay}"
+                                    IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}" />
+                            </StackPanel>
+                        </ctk:SettingsExpander.ItemsFooter>
+                    </ctk:SettingsExpander>
+                </StackPanel>
+
+                <!-- 账号、安全与备份维护 -->
+                <StackPanel Spacing="{StaticResource SettingsItemSpacing}">
+                    <TextBlock
+                        l:Uids.Uid="Settings_AccountSecurity"
+                        Style="{StaticResource GroupHeaderTextStyle}" />
+
+                    <ctk:SettingsExpander
+                        l:Uids.Uid="Settings_ChangePassword_SettingsCard"
+                        HeaderIcon="{ui:FontIcon Glyph=&#xE72E;}"
+                        HorizontalAlignment="Stretch">
+                        <ctk:SettingsExpander.ItemsFooter>
+                            <StackPanel Padding="16,4,16,16" Spacing="8">
+                                <PasswordBox
+                                    x:Name="OldPasswordBox"
+                                    Header="{x:Bind ViewModel.UiText.OldPassword, Mode=OneWay}" />
+                                <PasswordBox
+                                    x:Name="NewPasswordBox"
+                                    Header="{x:Bind ViewModel.UiText.NewPassword, Mode=OneWay}" />
+                                <PasswordBox
+                                    x:Name="ConfirmPasswordBox"
+                                    Header="{x:Bind ViewModel.UiText.ConfirmPassword, Mode=OneWay}" />
+                                <Button
+                                    Click="OnChangePasswordClick"
+                                    Content="{x:Bind ViewModel.UiText.ChangePasswordButton, Mode=OneWay}"
+                                    IsEnabled="{x:Bind ViewModel.CanRunMaintenance, Mode=OneWay}" />
+                            </StackPanel>
+                        </ctk:SettingsExpander.ItemsFooter>
+                    </ctk:SettingsExpander>
+
+                    <ctk:SettingsCard
+                        l:Uids.Uid="Settings_LockProfile_SettingsCard"
+                        HeaderIcon="{ui:FontIcon Glyph=&#xE72E;}"
+                        HorizontalAlignment="Stretch">
+                        <Button
+                            Click="OnLockClick"
+                            Content="{x:Bind ViewModel.UiText.LockButton, Mode=OneWay}"
+                            IsEnabled="{x:Bind ViewModel.IsCoreReady, Mode=OneWay}" />
+                    </ctk:SettingsCard>
+
+                    <ctk:SettingsExpander
+                        l:Uids.Uid="Settings_BackupData_SettingsCard"
+                        HeaderIcon="{ui:FontIcon Glyph=&#xE8C7;}"
+                        HorizontalAlignment="Stretch">
+                        <ctk:SettingsExpander.ItemsFooter>
+                            <StackPanel Padding="16,4,16,16" Spacing="8">
+                                <CheckBox
+                                    l:Uids.Uid="Settings_ExportBackup_IncludeContent"
+                                    IsChecked="{x:Bind ViewModel.IncludeBlobsChecked, Mode=TwoWay}" />
+                                <PasswordBox
+                                    x:Name="BackupPassphraseBox"
+                                    Header="{x:Bind ViewModel.UiText.BackupPassphrase, Mode=OneWay}" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button
+                                        l:Uids.Uid="Settings_ExportBackup_Button"
+                                        Click="OnExportBackupClick"
+                                        IsEnabled="{x:Bind ViewModel.CanRunMaintenance, Mode=OneWay}" />
+                                    <Button
+                                        l:Uids.Uid="Settings_RestoreBackup_Button"
+                                        Click="OnRestoreBackupClick"
+                                        IsEnabled="{x:Bind ViewModel.CanRunMaintenance, Mode=OneWay}" />
+                                </StackPanel>
+                            </StackPanel>
+                        </ctk:SettingsExpander.ItemsFooter>
+                    </ctk:SettingsExpander>
+
+                    <ctk:SettingsExpander
+                        l:Uids.Uid="Settings_IdentityBundle_SettingsCard"
+                        HeaderIcon="{ui:FontIcon Glyph=&#xE8D7;}"
+                        HorizontalAlignment="Stretch">
+                        <ctk:SettingsExpander.ItemsFooter>
+                            <StackPanel Padding="16,4,16,16" Spacing="8">
+                                <PasswordBox
+                                    x:Name="IdentityPassphraseBox"
+                                    Header="{x:Bind ViewModel.UiText.IdentityPassphrase, Mode=OneWay}" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button
+                                        Click="OnExportIdentityClick"
+                                        Content="{x:Bind ViewModel.UiText.ExportIdentityButton, Mode=OneWay}"
+                                        IsEnabled="{x:Bind ViewModel.CanRunMaintenance, Mode=OneWay}" />
+                                    <Button
+                                        Click="OnImportIdentityClick"
+                                        Content="{x:Bind ViewModel.UiText.ImportIdentityButton, Mode=OneWay}"
+                                        IsEnabled="{x:Bind ViewModel.CanRunMaintenance, Mode=OneWay}" />
+                                </StackPanel>
+                            </StackPanel>
+                        </ctk:SettingsExpander.ItemsFooter>
+                    </ctk:SettingsExpander>
+
+                    <ctk:SettingsCard
+                        l:Uids.Uid="Settings_DeleteCache_SettingsCard"
+                        HeaderIcon="{ui:FontIcon Glyph=&#xE74D;}"
+                        HorizontalAlignment="Stretch">
+                        <Button
+                            l:Uids.Uid="Settings_DeleteCache_Button"
+                            Click="OnClearCacheClick"
+                            IsEnabled="{x:Bind ViewModel.CanRunMaintenance, Mode=OneWay}" />
+                    </ctk:SettingsCard>
+
+                    <ctk:SettingsCard
+                        Description="{x:Bind ViewModel.UiText.OpenDataDirectoryDescription, Mode=OneWay}"
+                        Header="{x:Bind ViewModel.UiText.OpenDataDirectoryTitle, Mode=OneWay}"
+                        HeaderIcon="{ui:FontIcon Glyph=&#xE838;}"
+                        HorizontalAlignment="Stretch">
+                        <Button
+                            Click="OnOpenDataDirectoryClick"
+                            Content="{x:Bind ViewModel.UiText.OpenDataDirectoryButton, Mode=OneWay}" />
+                    </ctk:SettingsCard>
+
+                    <TextBlock
+                        IsTextSelectionEnabled="True"
+                        Opacity="0.85"
+                        Text="{x:Bind ViewModel.MaintenanceStatusText, Mode=OneWay}"
+                        TextWrapping="Wrap" />
+                </StackPanel>
+
+                <!-- 关于与诊断 -->
+                <StackPanel Spacing="{StaticResource SettingsItemSpacing}">
+                    <TextBlock
+                        l:Uids.Uid="Settings_About"
+                        Style="{StaticResource GroupHeaderTextStyle}" />
+                    <TextBlock
+                        l:Uids.Uid="Settings_AboutDescription"
+                        Opacity="0.75"
+                        TextWrapping="Wrap" />
+
+                    <ctk:SettingsExpander
+                        l:Uids.Uid="Settings_Diagnostics_SettingsCard"
+                        HeaderIcon="{ui:FontIcon Glyph=&#xE946;}"
+                        HorizontalAlignment="Stretch"
+                        IsExpanded="True">
+                        <ctk:SettingsExpander.Content>
+                            <Button
+                                l:Uids.Uid="Settings_CopyDiagnostics_Button"
+                                Click="OnCopyDiagnosticsClick" />
+                        </ctk:SettingsExpander.Content>
+                        <ctk:SettingsExpander.ItemsFooter>
+                            <StackPanel Padding="16,4,16,16" Spacing="6">
+                                <TextBlock
+                                    IsTextSelectionEnabled="True"
+                                    Text="{x:Bind ViewModel.CoreProfileLine, Mode=OneWay}"
+                                    TextWrapping="Wrap" />
+                                <TextBlock
+                                    IsTextSelectionEnabled="True"
+                                    Text="{x:Bind ViewModel.CoreEndpointLine, Mode=OneWay}"
+                                    TextWrapping="Wrap" />
+                                <TextBlock
+                                    IsTextSelectionEnabled="True"
+                                    Text="{x:Bind ViewModel.DiagnosticsCoreState, Mode=OneWay}"
+                                    TextWrapping="Wrap" />
+                                <TextBlock
+                                    IsTextSelectionEnabled="True"
+                                    Text="{x:Bind ViewModel.DiagnosticsPathsSummary, Mode=OneWay}"
+                                    TextWrapping="Wrap" />
+                                <TextBlock
+                                    IsTextSelectionEnabled="True"
+                                    Text="{x:Bind ViewModel.DiagnosticsHotkeyState, Mode=OneWay}"
+                                    TextWrapping="Wrap" />
+                                <TextBlock
+                                    IsTextSelectionEnabled="True"
+                                    Text="{x:Bind ViewModel.DiagnosticsLogStats, Mode=OneWay}"
+                                    TextWrapping="Wrap" />
+                            </StackPanel>
+                        </ctk:SettingsExpander.ItemsFooter>
+                    </ctk:SettingsExpander>
+                </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
 </Page>

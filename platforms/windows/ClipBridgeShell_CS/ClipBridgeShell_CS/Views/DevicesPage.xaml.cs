@@ -1,16 +1,27 @@
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+
 using ClipBridgeShell_CS.Core.Stores;
 using ClipBridgeShell_CS.ViewModels;
 
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Storage.Pickers;
 
 namespace ClipBridgeShell_CS.Views;
 
-public sealed partial class DevicesPage : Page
+public sealed partial class DevicesPage : Page, INotifyPropertyChanged
 {
     private readonly SemaphoreSlim _dialogGate = new(1, 1);
     private bool _unloaded;
+    private bool _isSendingFiles;
+    private TransfersViewModel? _transferSender;
 
     public DevicesPage()
     {
@@ -24,6 +35,31 @@ public sealed partial class DevicesPage : Page
     {
         get;
     }
+
+    /// <summary>View-side projection of peers that currently await SAS confirmation.</summary>
+    public ObservableCollection<PeerItemView> PendingPeers { get; } = new();
+
+    public Visibility PendingSectionVisibility =>
+        PendingPeers.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public int OutboundAllowedCount =>
+        ViewModel.Peers.Count(peer => peer.IsTrusted && peer.ShareTo);
+
+    public int InboundAllowedCount =>
+        ViewModel.Peers.Count(peer => peer.IsTrusted && peer.AcceptFrom);
+
+    public bool IsActionBannerOpen
+    {
+        get; private set;
+    }
+
+    public string ActionBannerTitle { get; private set; } = string.Empty;
+
+    public string ActionBannerMessage { get; private set; } = string.Empty;
+
+    public InfoBarSeverity ActionBannerSeverity { get; private set; } = InfoBarSeverity.Informational;
+
+    public event PropertyChangedEventHandler? PropertyChanged;
 
     public Task ShowSasApprovalDialogAsync(PendingPeerApprovalNotice notice)
     {
@@ -84,7 +120,12 @@ public sealed partial class DevicesPage : Page
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
+        _unloaded = false;
+        ViewModel.PendingApprovalPromptRequested -= OnPendingApprovalPromptRequested;
         ViewModel.PendingApprovalPromptRequested += OnPendingApprovalPromptRequested;
+        ViewModel.Peers.CollectionChanged -= OnPeersCollectionChanged;
+        ViewModel.Peers.CollectionChanged += OnPeersCollectionChanged;
+        RebuildDerivedState();
         await ViewModel.InitializeAsync();
     }
 
@@ -92,6 +133,9 @@ public sealed partial class DevicesPage : Page
     {
         _unloaded = true;
         ViewModel.PendingApprovalPromptRequested -= OnPendingApprovalPromptRequested;
+        ViewModel.Peers.CollectionChanged -= OnPeersCollectionChanged;
+        _transferSender?.Dispose();
+        _transferSender = null;
         ViewModel.Dispose();
     }
 
@@ -115,8 +159,9 @@ public sealed partial class DevicesPage : Page
 
     private async void OnAutoTrustToggled(object sender, RoutedEventArgs e)
     {
-        if (AutoTrustToggle is null || AutoTrustToggle.IsOn == ViewModel.IsAutoTrustSameAccount) return;
-        await ViewModel.SetAutoTrustSameAccountAsync(AutoTrustToggle.IsOn);
+        if (sender is not ToggleSwitch toggle) return;
+        if (toggle.IsOn == ViewModel.IsAutoTrustSameAccount) return;
+        await ViewModel.SetAutoTrustSameAccountAsync(toggle.IsOn);
     }
 
     private async void OnApprovePeerClick(object sender, RoutedEventArgs e)
@@ -143,14 +188,18 @@ public sealed partial class DevicesPage : Page
         });
     }
 
-    private async void OnToggleShareToClick(object sender, RoutedEventArgs e)
+    private async void OnShareToToggled(object sender, RoutedEventArgs e)
     {
-        if (PeerFromSender(sender) is { } peer) await ViewModel.ToggleShareToAsync(peer);
+        if (sender is not ToggleSwitch toggle || PeerFromSender(toggle) is not { } peer) return;
+        if (toggle.IsOn == peer.ShareTo) return;
+        await ViewModel.ToggleShareToAsync(peer);
     }
 
-    private async void OnToggleAcceptFromClick(object sender, RoutedEventArgs e)
+    private async void OnAcceptFromToggled(object sender, RoutedEventArgs e)
     {
-        if (PeerFromSender(sender) is { } peer) await ViewModel.ToggleAcceptFromAsync(peer);
+        if (sender is not ToggleSwitch toggle || PeerFromSender(toggle) is not { } peer) return;
+        if (toggle.IsOn == peer.AcceptFrom) return;
+        await ViewModel.ToggleAcceptFromAsync(peer);
     }
 
     private async void OnCopyPeerInfoClick(object sender, RoutedEventArgs e)
@@ -187,6 +236,166 @@ public sealed partial class DevicesPage : Page
             };
             if (await dialog.ShowAsync() == ContentDialogResult.Primary) await ViewModel.SaveLocalNoteAsync(peer.EndpointId, noteBox.Text);
         });
+    }
+
+    private void OnPeersCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        RebuildDerivedState();
+
+    private void RebuildDerivedState()
+    {
+        PendingPeers.Clear();
+        foreach (var peer in ViewModel.Peers)
+        {
+            if (peer.IsPendingTrust) PendingPeers.Add(peer);
+        }
+
+        OnPropertyChanged(nameof(PendingSectionVisibility));
+        OnPropertyChanged(nameof(OutboundAllowedCount));
+        OnPropertyChanged(nameof(InboundAllowedCount));
+    }
+
+    private void OnPropertyChanged([CallerMemberName] string? propertyName = null) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+
+    private static bool CanSendFilesTo(PeerItemView peer) => peer.IsTrusted && peer.ShareTo;
+
+    private void OnDeviceDragOver(object sender, DragEventArgs e)
+    {
+        if (sender is not Border border) return;
+        var accepted = PeerFromSender(border) is { } peer
+            && CanSendFilesTo(peer)
+            && e.DataView.Contains(StandardDataFormats.StorageItems);
+        e.AcceptedOperation = accepted ? DataPackageOperation.Copy : DataPackageOperation.None;
+        SetDeviceDropHighlight(border, accepted);
+    }
+
+    private void OnDeviceDragLeave(object sender, DragEventArgs e)
+    {
+        if (sender is Border border) SetDeviceDropHighlight(border, false);
+    }
+
+    private async void OnDeviceDrop(object sender, DragEventArgs e)
+    {
+        if (sender is not Border border) return;
+        SetDeviceDropHighlight(border, false);
+        if (e.DataView.Contains(StandardDataFormats.StorageItems) is false) return;
+        if (PeerFromSender(border) is not { } peer || CanSendFilesTo(peer) is false) return;
+
+        var deferral = e.GetDeferral();
+        try
+        {
+            var items = await e.DataView.GetStorageItemsAsync();
+            var paths = items
+                .Select(item => item.Path)
+                .Where(path => !string.IsNullOrWhiteSpace(path))
+                .ToArray();
+            if (paths.Length > 0) await SendFilesToPeerAsync(peer, paths);
+        }
+        catch (Exception)
+        {
+            // A malformed drop must not crash the page.
+        }
+        finally
+        {
+            deferral.Complete();
+        }
+    }
+
+    private void SetDeviceDropHighlight(Border border, bool active)
+    {
+        if (active)
+        {
+            if (Resources["DropTargetBorderBrush"] is Brush borderBrush) border.BorderBrush = borderBrush;
+            if (Resources["DropTargetBackgroundBrush"] is Brush backgroundBrush) border.Background = backgroundBrush;
+            return;
+        }
+
+        border.ClearValue(Border.BorderBrushProperty);
+        border.ClearValue(Border.BackgroundProperty);
+    }
+
+    private async void OnSendFilesClick(object sender, RoutedEventArgs e)
+    {
+        if (PeerFromSender(sender) is not { } peer || CanSendFilesTo(peer) is false) return;
+        if (App.MainWindow is not { } window) return;
+
+        try
+        {
+            var picker = new FileOpenPicker
+            {
+                SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
+                ViewMode = PickerViewMode.List,
+            };
+            picker.FileTypeFilter.Add("*");
+            WinRT.Interop.InitializeWithWindow.Initialize(
+                picker, WinRT.Interop.WindowNative.GetWindowHandle(window));
+            var files = await picker.PickMultipleFilesAsync();
+            if (files is null || files.Count == 0) return;
+            if (_unloaded) return;
+            await SendFilesToPeerAsync(peer, files.Select(file => file.Path).ToArray());
+        }
+        catch (Exception)
+        {
+            // A cancelled or unavailable picker leaves the page usable.
+        }
+    }
+
+    private async Task SendFilesToPeerAsync(PeerItemView peer, IReadOnlyList<string> paths)
+    {
+        if (_unloaded || paths.Count == 0 || CanSendFilesTo(peer) is false || _isSendingFiles) return;
+        _isSendingFiles = true;
+        try
+        {
+            var sender = EnsureTransferSender();
+            sender.SelectedTarget = peer;
+            var taskId = await sender.CreateTaskAsync(paths);
+            if (taskId is null)
+            {
+                if (sender.IsBannerOpen)
+                {
+                    ShowActionBanner(sender.BannerTitle, sender.BannerMessage, sender.BannerSeverity);
+                }
+                else
+                {
+                    ShowActionBanner(
+                        "Send failed",
+                        "The file transfer task could not be created.",
+                        InfoBarSeverity.Error);
+                }
+
+                return;
+            }
+
+            ShowActionBanner(
+                sender.IsBannerOpen ? sender.BannerTitle : "File transfer submitted",
+                sender.IsBannerOpen ? sender.BannerMessage : "Files were submitted to the trusted device.",
+                sender.IsBannerOpen ? sender.BannerSeverity : InfoBarSeverity.Success);
+        }
+        finally
+        {
+            _isSendingFiles = false;
+        }
+    }
+
+    private TransfersViewModel EnsureTransferSender() =>
+        _transferSender ??= App.GetService<TransfersViewModel>();
+
+    private void OnActionBannerClosed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        IsActionBannerOpen = false;
+        OnPropertyChanged(nameof(IsActionBannerOpen));
+    }
+
+    private void ShowActionBanner(string title, string message, InfoBarSeverity severity)
+    {
+        ActionBannerTitle = title;
+        ActionBannerMessage = message;
+        ActionBannerSeverity = severity;
+        IsActionBannerOpen = true;
+        OnPropertyChanged(nameof(ActionBannerTitle));
+        OnPropertyChanged(nameof(ActionBannerMessage));
+        OnPropertyChanged(nameof(ActionBannerSeverity));
+        OnPropertyChanged(nameof(IsActionBannerOpen));
     }
 
     private async Task RunSerializedDialogAsync(Func<Task> showAsync)

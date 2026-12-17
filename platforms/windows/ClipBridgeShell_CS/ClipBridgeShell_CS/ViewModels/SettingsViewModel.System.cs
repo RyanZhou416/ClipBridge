@@ -1,15 +1,15 @@
 using ClipBridgeShell_CS.Core.Services;
+using ClipBridgeShell_CS.Models;
 using ClipBridgeShell_CS.Services;
 
 using Microsoft.UI.Xaml.Controls;
 
-using NativeLog = global::ClipBridge.Native.LogStore;
-
 namespace ClipBridgeShell_CS.ViewModels;
 
-// M5.9 system integration: close-window behavior, real HKCU startup registration,
-// and the read-only "About & diagnostics" card. Diagnostics copying goes through
-// ClipboardAdapter.WriteInternalTextAsync so it never creates a history item.
+// M5.9 system integration and shell preferences: theme, live language switch,
+// home hero background, acrylic/logs gates, close-window behavior, real HKCU
+// startup registration, and localized shell labels. Diagnostics live in the
+// maintenance partial.
 public sealed partial class SettingsViewModel
 {
     private readonly StartupService _startup;
@@ -18,15 +18,121 @@ public sealed partial class SettingsViewModel
     private readonly AppPaths _paths;
     private readonly QuickPasteCoordinator _quickPaste;
     private StartupState _startupState = StartupState.Unknown;
-    private string _diagnosticsCoreState = string.Empty;
-    private string _diagnosticsPathsSummary = string.Empty;
-    private string _diagnosticsHotkeyState = string.Empty;
-    private string _diagnosticsLogStats = string.Empty;
+
+    /// <summary>Localized labels owned by the ViewModel (used by x:Bind).</summary>
+    public sealed record SettingsText(
+        string FollowSystem,
+        string CloseMinimizeToTray,
+        string CloseExitApp,
+        string HotkeyPlaceholder,
+        string HotkeyApply,
+        string HotkeyCurrentFormat,
+        string HotkeyRegistered,
+        string HotkeyNotRegistered,
+        string TransferAutoAccept,
+        string TransferAskFirst,
+        string SoftText,
+        string SoftImage,
+        string SoftFiles,
+        string HardText,
+        string HardImage,
+        string HardFiles,
+        string HistoryMaxItems,
+        string HistoryMaxAgeDays,
+        string CacheMaxMiB,
+        string SaveLimits,
+        string OldPassword,
+        string NewPassword,
+        string ConfirmPassword,
+        string ChangePasswordButton,
+        string LockButton,
+        string BackupPassphrase,
+        string IdentityPassphrase,
+        string ExportIdentityButton,
+        string ImportIdentityButton,
+        string OpenDataDirectoryTitle,
+        string OpenDataDirectoryDescription,
+        string OpenDataDirectoryButton,
+        string BackgroundDefaultSummary);
+
+    public SettingsText UiText { get; private set; } = null!;
 
     public int CloseBehaviorIndex
     {
         get => string.Equals(_settings.Current.CloseBehavior, "ExitApp", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
         set => _ = SaveCloseBehaviorAsync(value == 1 ? "ExitApp" : "MinimizeToTray");
+    }
+
+    public int ThemeIndex
+    {
+        get => _settings.Current.Theme?.Trim().ToLowerInvariant() switch
+        {
+            "light" => 1,
+            "dark" => 2,
+            _ => 0,
+        };
+        set
+        {
+            if (value == ThemeIndex) return;
+            _ = SetThemeAsync(value);
+        }
+    }
+
+    public int LanguageIndex
+    {
+        get
+        {
+            var preference = _localization.CurrentLanguage;
+            if (string.IsNullOrWhiteSpace(preference)) preference = _settings.Current.Language;
+            return preference.Trim().ToLowerInvariant() switch
+            {
+                "zh-cn" => 1,
+                "en-us" => 2,
+                _ => 0,
+            };
+        }
+        set
+        {
+            if (value == LanguageIndex) return;
+            _ = SetLanguageAsync(value);
+        }
+    }
+
+    public string BackgroundImagePath => _settings.Current.BackgroundImagePath;
+
+    public string BackgroundImagesDirectory => Path.Combine(_paths.AppDataDir, "BackgroundImages");
+
+    public string BackgroundImageSummary
+    {
+        get
+        {
+            var path = _settings.Current.BackgroundImagePath;
+            return string.IsNullOrWhiteSpace(path) ? UiText.BackgroundDefaultSummary : Path.GetFileName(path);
+        }
+    }
+
+    public bool DisableAcrylicOnStatsCards
+    {
+        get => _settings.Current.DisableAcrylicOnStatsCards;
+        set
+        {
+            if (value == DisableAcrylicOnStatsCards) return;
+            _ = SavePreferenceAsync(
+                preferences => preferences with { DisableAcrylicOnStatsCards = value },
+                nameof(DisableAcrylicOnStatsCards));
+        }
+    }
+
+    public bool EnableLogsPage
+    {
+        get => _settings.Current.EnableLogsPage;
+        set
+        {
+            if (value == EnableLogsPage) return;
+            _ = SavePreferenceAsync(
+                preferences => preferences with { EnableLogsPage = value },
+                nameof(EnableLogsPage));
+        }
     }
 
     public bool IsStartupEnabled
@@ -41,62 +147,95 @@ public sealed partial class SettingsViewModel
 
     public string StartupStateText => DescribeStartupState();
 
-    public string DiagnosticsCoreState
+    public string HotkeyCurrentText
     {
-        get => _diagnosticsCoreState;
-        private set => SetProperty(ref _diagnosticsCoreState, value);
+        get
+        {
+            var hotkey = _settings.Current.HotkeyToggleQuickPaste;
+            var state = _quickPaste.IsHotkeyRegistered ? UiText.HotkeyRegistered : UiText.HotkeyNotRegistered;
+            return string.Format(UiText.HotkeyCurrentFormat, hotkey, state);
+        }
     }
 
-    public string DiagnosticsPathsSummary
-    {
-        get => _diagnosticsPathsSummary;
-        private set => SetProperty(ref _diagnosticsPathsSummary, value);
-    }
+    /// <summary>
+    /// Page-level localization helper: uses the resource Uid when present and the
+    /// language-appropriate fallback otherwise.
+    /// </summary>
+    public string Localize(string uid, string chinese, string english) => T(uid, chinese, english);
 
-    public string DiagnosticsHotkeyState
+    public async Task SaveHotkeyAsync()
     {
-        get => _diagnosticsHotkeyState;
-        private set => SetProperty(ref _diagnosticsHotkeyState, value);
-    }
-
-    public string DiagnosticsLogStats
-    {
-        get => _diagnosticsLogStats;
-        private set => SetProperty(ref _diagnosticsLogStats, value);
-    }
-
-    public async Task CopyDiagnosticsAsync()
-    {
-        NativeLog.LogStats? stats = null;
+        var text = _hotkeyInput.Trim();
+        if (!QuickPastePlacement.TryParseHotkey(text, out _, out _))
+        {
+            SetBanner("热键无效", "请使用带修饰键的组合，例如 Alt+V 或 Ctrl+Shift+V。", InfoBarSeverity.Warning);
+            return;
+        }
         try
         {
-            stats = _logStore.Stats();
+            await _settings.SaveAsync(_settings.Current with { HotkeyToggleQuickPaste = text }).ConfigureAwait(true);
+            SetBanner("热键已保存", $"QuickPaste 全局热键已设置为 {text}。", InfoBarSeverity.Informational);
         }
-        catch (Exception)
+        catch (Exception error)
         {
-            // Diagnostics still copy when the log store cannot report stats.
+            SetBanner("保存失败", $"无法保存热键（{error.GetType().Name}）。", InfoBarSeverity.Warning);
         }
+    }
 
-        var version = typeof(SettingsViewModel).Assembly.GetName().Version?.ToString() ?? "unknown";
-        var summary = LogExportFormatter.BuildDiagnosticsSummary(
-            version,
-            Core.ProfileId ?? "(none)",
-            Core.EndpointId ?? "(none)",
-            Core.State.ToString(),
-            _policyStore.Current,
-            stats);
-        var result = await _clipboard.WriteInternalTextAsync(summary).ConfigureAwait(true);
-        if (result.Succeeded)
+    public async Task<bool> SetBackgroundImageAsync(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        var previous = _settings.Current.BackgroundImagePath;
+        try
+        {
+            await _settings.SaveAsync(_settings.Current with { BackgroundImagePath = path }).ConfigureAwait(true);
+        }
+        catch (Exception error)
         {
             SetBanner(
-                "已复制诊断信息",
-                "诊断信息已复制（内部写入，不产生剪贴板历史）。",
-                InfoBarSeverity.Informational);
+                T("Settings_BackgroundImage_Error_Title", "设置背景图片失败", "Failed to set background image"),
+                $"（{error.GetType().Name}）",
+                InfoBarSeverity.Warning);
+            return false;
         }
-        else
+
+        if (!string.Equals(previous, path, StringComparison.OrdinalIgnoreCase))
         {
-            SetBanner("复制失败", result.ErrorMessage ?? "无法写入剪贴板。", InfoBarSeverity.Warning);
+            TryDeleteBackgroundFile(previous);
         }
+
+        OnPropertyChanged(nameof(BackgroundImagePath));
+        OnPropertyChanged(nameof(BackgroundImageSummary));
+        SetBanner(
+            T("Settings_BackgroundImage_Updated_Title", "背景图片已更新", "Background image updated"),
+            T("Settings_BackgroundImage_Updated_Content", "首页 Hero 图已切换为新图片。", "The home hero image now uses the selected picture."),
+            InfoBarSeverity.Success);
+        return true;
+    }
+
+    public async Task ResetBackgroundImageAsync()
+    {
+        var previous = _settings.Current.BackgroundImagePath;
+        try
+        {
+            await _settings.SaveAsync(_settings.Current with { BackgroundImagePath = string.Empty }).ConfigureAwait(true);
+        }
+        catch (Exception error)
+        {
+            SetBanner(
+                T("Settings_BackgroundImage_Error_Title", "设置背景图片失败", "Failed to set background image"),
+                $"（{error.GetType().Name}）",
+                InfoBarSeverity.Warning);
+            return;
+        }
+
+        TryDeleteBackgroundFile(previous);
+        OnPropertyChanged(nameof(BackgroundImagePath));
+        OnPropertyChanged(nameof(BackgroundImageSummary));
+        SetBanner(
+            T("Settings_BackgroundImage_ResetDone_Title", "已恢复默认背景", "Default background restored"),
+            T("Settings_BackgroundImage_ResetDone", "背景图片已重置为默认图片。", "Background image has been reset to the default."),
+            InfoBarSeverity.Informational);
     }
 
     private async Task SaveCloseBehaviorAsync(string value)
@@ -116,24 +255,74 @@ public sealed partial class SettingsViewModel
         }
     }
 
+    private async Task SavePreferenceAsync(Func<HostPreferences, HostPreferences> update, string propertyName)
+    {
+        try
+        {
+            await _settings.SaveAsync(update(_settings.Current)).ConfigureAwait(true);
+        }
+        catch (Exception error)
+        {
+            SetBanner("保存失败", $"无法保存设置（{error.GetType().Name}）。", InfoBarSeverity.Warning);
+            OnPropertyChanged(propertyName);
+        }
+    }
+
+    private async Task SetThemeAsync(int index)
+    {
+        var theme = index switch { 1 => "Light", 2 => "Dark", _ => "System" };
+        try
+        {
+            await _themeSelector.SetThemeAsync(theme).ConfigureAwait(true);
+        }
+        catch (Exception error)
+        {
+            SetBanner(
+                T("Settings_Theme_ApplyFailed_Title", "主题切换失败", "Theme switch failed"),
+                $"（{error.GetType().Name}）",
+                InfoBarSeverity.Warning);
+        }
+        OnPropertyChanged(nameof(ThemeIndex));
+    }
+
+    private async Task SetLanguageAsync(int index)
+    {
+        var preference = index switch { 1 => "zh-CN", 2 => "en-US", _ => "System" };
+        try
+        {
+            await _localization.SetLanguageAsync(preference).ConfigureAwait(true);
+        }
+        catch (Exception error)
+        {
+            SetBanner(
+                T("Settings_Language_SwitchFailed_Title", "语言切换失败", "Language switch failed"),
+                $"（{error.GetType().Name}）",
+                InfoBarSeverity.Warning);
+        }
+        OnPropertyChanged(nameof(LanguageIndex));
+        RefreshLocalizedText();
+    }
+
     private async Task SetStartupEnabledAsync(bool enabled)
     {
         var result = await Task.Run(() => _startup.SetEnabled(enabled)).ConfigureAwait(true);
         _startupState = result.State;
         if (!result.Success)
         {
-            SetBanner("开机自启未更新", result.Error ?? DescribeStartupState(), InfoBarSeverity.Warning);
+            SetBanner(
+                T("Settings_AutoStart_UpdateFailed_Title", "开机自启未更新", "Auto-start not updated"),
+                DescribeStartupState() + (string.IsNullOrWhiteSpace(result.Error) ? string.Empty : Environment.NewLine + result.Error),
+                InfoBarSeverity.Warning);
         }
         else
         {
             SetBanner(
-                "开机自启已更新",
+                T("Settings_AutoStart_Updated_Title", "开机自启已更新", "Auto-start updated"),
                 enabled
-                    ? "已开启：登录 Windows 后将静默启动并驻留托盘。"
-                    : "已关闭：登录 Windows 后不会自动启动。",
+                    ? T("Settings_AutoStart_UpdatedOn_Content", "已开启：登录 Windows 后将静默启动并驻留托盘。", "Enabled: ClipBridge starts silently at sign-in and stays in the tray.")
+                    : T("Settings_AutoStart_UpdatedOff_Content", "已关闭：登录 Windows 后不会自动启动。", "Disabled: ClipBridge will not start automatically at sign-in."),
                 InfoBarSeverity.Informational);
         }
-
         RefreshSystemProperties();
         RefreshDiagnostics();
     }
@@ -144,60 +333,106 @@ public sealed partial class SettingsViewModel
         OnPropertyChanged(nameof(CloseBehaviorIndex));
         OnPropertyChanged(nameof(IsStartupEnabled));
         OnPropertyChanged(nameof(StartupStateText));
+        OnPropertyChanged(nameof(QuickPasteAutoPaste));
+        OnPropertyChanged(nameof(HotkeyCurrentText));
+        OnPropertyChanged(nameof(ThemeIndex));
+        OnPropertyChanged(nameof(LanguageIndex));
+        OnPropertyChanged(nameof(BackgroundImagePath));
+        OnPropertyChanged(nameof(BackgroundImageSummary));
+        OnPropertyChanged(nameof(DisableAcrylicOnStatsCards));
+        OnPropertyChanged(nameof(EnableLogsPage));
         RefreshHotkeyDiagnostic();
     }
 
-    private void RefreshDiagnostics()
+    private void RefreshLocalizedText()
     {
-        var appVersion = typeof(SettingsViewModel).Assembly.GetName().Version?.ToString() ?? "unknown";
-        DiagnosticsCoreState =
-            $"CoreState: {Core.State} · Core {CoreVersionText} · App {appVersion} · Profile {Core.ProfileId ?? "(none)"}";
-        var portable = _paths.IsPortable ? Environment.NewLine + "portable: true" : string.Empty;
-        DiagnosticsPathsSummary =
-            $"data_root: {_paths.DataRoot}{Environment.NewLine}"
-            + $"log_dir: {_paths.LogDir}{Environment.NewLine}"
-            + $"app_data_dir: {_paths.AppDataDir}{portable}";
-        RefreshHotkeyDiagnostic();
-        DiagnosticsLogStats = ReadLogStats();
+        UiText = new SettingsText(
+            FollowSystem: T("Settings_Language_System", "跟随系统", "Follow system"),
+            CloseMinimizeToTray: T("Settings_CloseBehavior_MinimizeToTray", "最小化到托盘", "Minimize to tray"),
+            CloseExitApp: T("Settings_CloseBehavior_ExitApp", "退出应用", "Exit application"),
+            HotkeyPlaceholder: T("Settings_QuickPasteHotkey_Placeholder", "例如 Alt+V", "e.g. Alt+V"),
+            HotkeyApply: T("Settings_QuickPasteHotkey_ApplyButton", "应用", "Apply"),
+            HotkeyCurrentFormat: T("Settings_QuickPasteHotkey_Current", "当前热键：{0}（{1}）", "Current hotkey: {0} ({1})"),
+            HotkeyRegistered: T("Settings_QuickPasteHotkey_State_Registered", "已注册", "registered"),
+            HotkeyNotRegistered: T("Settings_QuickPasteHotkey_State_NotRegistered", "未注册/冲突", "not registered / conflict"),
+            TransferAutoAccept: T("Settings_TransferPolicy_AutoAccept", "自动接受", "Auto-accept"),
+            TransferAskFirst: T("Settings_TransferPolicy_AskFirst", "需手动确认", "Ask for confirmation"),
+            SoftText: T("Settings_SizeLimits_SoftText", "文本软限额 (MiB)", "Soft text (MiB)"),
+            SoftImage: T("Settings_SizeLimits_SoftImage", "图片软限额 (MiB)", "Soft image (MiB)"),
+            SoftFiles: T("Settings_SizeLimits_SoftFiles", "文件软限额 (MiB)", "Soft files (MiB)"),
+            HardText: T("Settings_SizeLimits_HardText", "文本硬限额 (MiB)", "Hard text (MiB)"),
+            HardImage: T("Settings_SizeLimits_HardImage", "图片硬限额 (MiB)", "Hard image (MiB)"),
+            HardFiles: T("Settings_SizeLimits_HardFiles", "文件硬限额 (MiB)", "Hard files (MiB)"),
+            HistoryMaxItems: T("Settings_SizeLimits_HistoryMaxItems", "保留条数", "Max retained items"),
+            HistoryMaxAgeDays: T("Settings_SizeLimits_HistoryMaxAgeDays", "保留天数", "Retention days"),
+            CacheMaxMiB: T("Settings_SizeLimits_CacheMaxMiB", "缓存上限 (MiB)", "Cache budget (MiB)"),
+            SaveLimits: T("Settings_SizeLimits_SaveButton", "保存限额与保留策略", "Save limits & retention"),
+            OldPassword: T("Settings_ChangePassword_OldPassword", "当前口令", "Current password"),
+            NewPassword: T("Settings_ChangePassword_NewPassword", "新口令", "New password"),
+            ConfirmPassword: T("Settings_ChangePassword_ConfirmPassword", "确认新口令", "Confirm new password"),
+            ChangePasswordButton: T("Settings_ChangePassword_Button", "更新账号口令", "Update password"),
+            LockButton: T("Settings_LockProfile_Button", "立即锁定", "Lock now"),
+            BackupPassphrase: T("Settings_BackupData_Passphrase", "备份口令（可选，留空为明文备份）", "Backup passphrase (optional; leave blank for an unencrypted backup)"),
+            IdentityPassphrase: T("Settings_IdentityBundle_Passphrase", "迁移口令（必填，不保存）", "Migration passphrase (required; never saved)"),
+            ExportIdentityButton: T("Settings_IdentityBundle_ExportButton", "导出身份迁移包", "Export identity bundle"),
+            ImportIdentityButton: T("Settings_IdentityBundle_ImportButton", "导入身份迁移包", "Import identity bundle"),
+            OpenDataDirectoryTitle: T("Settings_OpenDataDirectory_SettingsCard", "打开本地数据目录", "Open local data directory"),
+            OpenDataDirectoryDescription: T("Settings_OpenDataDirectory_Description", "在文件资源管理器中打开 data_root", "Open data_root in File Explorer"),
+            OpenDataDirectoryButton: T("Settings_OpenDataDirectory_Button", "打开文件夹", "Open folder"),
+            BackgroundDefaultSummary: T("Settings_BackgroundImage_DefaultSummary", "默认背景图（内置）", "Default background (built-in)"));
+        OnPropertyChanged(nameof(UiText));
+        OnPropertyChanged(nameof(StartupStateText));
+        OnPropertyChanged(nameof(HotkeyCurrentText));
+        OnPropertyChanged(nameof(BackgroundImageSummary));
+        OnPropertyChanged(nameof(LanguageIndex));
     }
 
-    private void RefreshHotkeyDiagnostic()
+    private void OnLanguageChanged(object? sender, string language) => RunOnUi(RefreshLocalizedText);
+
+    private string T(string uid, string chinese, string english)
     {
-        var hotkey = _settings.Current.HotkeyToggleQuickPaste;
-        DiagnosticsHotkeyState = _quickPaste.IsHotkeyRegistered
-            ? $"HotkeyState: Registered ({hotkey})"
-            : $"HotkeyState: NotRegistered/Conflict ({hotkey})";
+        var fallback = _localization.EffectiveLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ? chinese : english;
+        var value = LocalizationService.GetString(uid, fallback);
+        return string.IsNullOrWhiteSpace(value) || string.Equals(value, uid, StringComparison.Ordinal)
+            ? fallback
+            : value;
+    }
+
+    private void TryDeleteBackgroundFile(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        try
+        {
+            var full = Path.GetFullPath(path);
+            var root = Path.GetFullPath(BackgroundImagesDirectory) + Path.DirectorySeparatorChar;
+            if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase) || !File.Exists(full)) return;
+            File.Delete(full);
+        }
+        catch (Exception)
+        {
+            // A locked or already removed background file must not block the reset.
+        }
     }
 
     private string DescribeStartupState()
     {
         var stateText = _startupState switch
         {
-            StartupState.Enabled => "已启用（Enabled）：登录 Windows 后静默启动并驻留托盘。",
-            StartupState.Disabled => "未启用（Disabled）：登录 Windows 后不会自动启动。",
-            StartupState.DisabledByUser =>
-                "已被系统“启动应用/任务管理器”禁用（DisabledByUser）：请在系统设置中重新启用；ClipBridge 不会自动覆盖系统禁用。",
-            StartupState.NotSupported => "当前环境不支持（NotSupported）：权限或系统策略限制。",
-            _ => "无法读取（Unknown）开机自启状态。",
+            StartupState.Enabled => T("Settings_Startup_State_Enabled", "自启已启用", "Auto-start is enabled"),
+            StartupState.Disabled => T("Settings_Startup_State_Disabled", "自启已关闭", "Auto-start is disabled"),
+            StartupState.DisabledByUser => T(
+                "Settings_Startup_State_DisabledByUser",
+                "当前方式已被系统禁用。请在任务管理器 > 启动 中启用，或切换其他自启方式",
+                "This method is disabled by the system. Enable it in Task Manager > Startup, or choose another auto-start method."),
+            StartupState.NotSupported => T("Settings_Startup_State_NotSupported", "当前系统不支持此自启方式", "This auto-start method is not supported on the current system."),
+            _ => T("Settings_Startup_State_Unknown", "无法确定自启状态，操作可能未成功", "Unable to determine the auto-start state; the operation may have failed."),
         };
         return _paths.IsPortable
-            ? stateText
-                + "（便携模式：自启指向当前目录的 ClipBridge 可执行文件；移动或删除便携目录前请先关闭自启。）"
+            ? stateText + T(
+                "Settings_Startup_State_PortableSuffix",
+                "（便携模式：自启指向当前目录的 ClipBridge 可执行文件；移动或删除便携目录前请先关闭自启。）",
+                " (Portable mode: startup points to ClipBridge in this folder. Disable it before moving or deleting the portable folder.)")
             : stateText;
     }
 
-    private string ReadLogStats()
-    {
-        try
-        {
-            var stats = _logStore.Stats();
-            return $"LogStore: {(_logStore.IsAvailable ? "Available" : "Unavailable")}"
-                + $" · rows={stats.TotalRows} · db_bytes={stats.DbBytes}"
-                + $" · dropped={stats.DroppedTotal} · flush_failures={stats.FlushFailures}";
-        }
-        catch (Exception error)
-        {
-            return $"LogStore: Unavailable ({error.GetType().Name})";
-        }
-    }
 }

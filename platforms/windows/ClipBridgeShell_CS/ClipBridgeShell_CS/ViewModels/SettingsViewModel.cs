@@ -21,13 +21,15 @@ public sealed partial class SettingsViewModel : CoreAwareViewModel
     private readonly ProfileUnlockOrchestrator _orchestrator;
     private readonly LocalSettingsService _settings;
     private readonly ILocalUnlockStore _unlockStore;
+    private readonly ThemeSelectorService _themeSelector;
+    private readonly LocalizationService _localization;
     private double _softTextMiB, _softImageMiB, _softFilesMiB;
     private double _hardTextMiB, _hardImageMiB, _hardFilesMiB;
-    private double _cacheMaxMiB, _historyMaxAgeDays;
+    private double _cacheMaxMiB, _historyMaxAgeDays, _historyMaxItems;
+    private string _hotkeyInput = string.Empty;
     private bool _mdnsEnabled;
     private int _relayModeIndex;
     private string _relayUrlsText = string.Empty;
-    private string _hotkeyInput = string.Empty;
     private bool _isApplyingPolicy;
     private bool _isBannerOpen;
     private string _bannerTitle = string.Empty;
@@ -44,7 +46,9 @@ public sealed partial class SettingsViewModel : CoreAwareViewModel
         ClipboardAdapter clipboard,
         LogStoreBridge logStore,
         AppPaths paths,
-        QuickPasteCoordinator quickPaste)
+        QuickPasteCoordinator quickPaste,
+        ThemeSelectorService themeSelector,
+        LocalizationService localization)
         : base(core)
     {
         _policyStore = policyStore ?? throw new ArgumentNullException(nameof(policyStore));
@@ -56,9 +60,13 @@ public sealed partial class SettingsViewModel : CoreAwareViewModel
         _logStore = logStore ?? throw new ArgumentNullException(nameof(logStore));
         _paths = paths ?? throw new ArgumentNullException(nameof(paths));
         _quickPaste = quickPaste ?? throw new ArgumentNullException(nameof(quickPaste));
+        _themeSelector = themeSelector ?? throw new ArgumentNullException(nameof(themeSelector));
+        _localization = localization ?? throw new ArgumentNullException(nameof(localization));
         Core.StateChanged += OnCoreStateChanged;
         _policyStore.Changed += OnPolicyChanged;
         _settings.Changed += OnSettingsChanged;
+        _localization.LanguageChanged += OnLanguageChanged;
+        RefreshLocalizedText();
         RefreshPolicyProperties();
         RefreshPreferenceProperties();
         RefreshDiagnostics();
@@ -66,7 +74,6 @@ public sealed partial class SettingsViewModel : CoreAwareViewModel
     public string Title => "Settings";
     public bool IsCoreReady => Core.State == CoreState.Ready;
     public bool CanEditPolicy => IsCoreReady && !_isApplyingPolicy;
-    public string DownloadDirText => _policyStore.Current?.Transfer.DownloadDir ?? "(Core 未就绪)";
     public bool CaptureEnabled
     {
         get => _policyStore.Current?.Capture.Enabled ?? false;
@@ -74,6 +81,15 @@ public sealed partial class SettingsViewModel : CoreAwareViewModel
         {
             if (value == CaptureEnabled) return;
             _ = ApplyCaptureAsync(value);
+        }
+    }
+    public bool SyncEnabled
+    {
+        get => _policyStore.Current?.Sync.Enabled ?? false;
+        set
+        {
+            if (value == SyncEnabled) return;
+            _ = ApplySyncAsync(value);
         }
     }
     public bool AutoAcceptFromTrusted
@@ -117,6 +133,15 @@ public sealed partial class SettingsViewModel : CoreAwareViewModel
     {
         get => _historyMaxAgeDays; set => SetProperty(ref _historyMaxAgeDays, value);
     }
+    public double HistoryMaxItems
+    {
+        get => _historyMaxItems; set => SetProperty(ref _historyMaxItems, value);
+    }
+    public string HotkeyInput
+    {
+        get => _hotkeyInput; set => SetProperty(ref _hotkeyInput, value);
+    }
+    public string DownloadDirText => _policyStore.Current?.Transfer.DownloadDir ?? "(Core 未就绪)";
     public bool MdnsEnabled
     {
         get => _mdnsEnabled; set => SetProperty(ref _mdnsEnabled, value);
@@ -129,11 +154,6 @@ public sealed partial class SettingsViewModel : CoreAwareViewModel
     {
         get => _relayUrlsText; set => SetProperty(ref _relayUrlsText, value);
     }
-    public string HotkeyInput
-    {
-        get => _hotkeyInput; set => SetProperty(ref _hotkeyInput, value);
-    }
-    public string HotkeyCurrentText => $"当前热键: {_settings.Current.HotkeyToggleQuickPaste}";
     public bool QuickPasteAutoPaste
     {
         get => _settings.Current.QuickPasteAutoPaste;
@@ -171,6 +191,37 @@ public sealed partial class SettingsViewModel : CoreAwareViewModel
             new NativeCore.PolicyPatch(null, limits, null, null, null, null, null, null, null, null, null),
             "剪贴板大小限额已更新。");
     }
+    public async Task ApplyLimitsAndRetentionAsync()
+    {
+        var policy = _policyStore.Current;
+        if (!CanEditPolicy || policy is null) return;
+        var limits = new NativeCore.LimitsPolicy(
+            ToBytes(_softTextMiB), ToBytes(_softImageMiB), ToBytes(_softFilesMiB),
+            ToBytes(_hardTextMiB), ToBytes(_hardImageMiB), ToBytes(_hardFilesMiB));
+        var history = policy.History with
+        {
+            MaxItems = ToCount(_historyMaxItems),
+            MaxAgeDays = ToCount(_historyMaxAgeDays),
+        };
+        var cache = policy.Cache with { MaxBytes = ToBytes(_cacheMaxMiB) };
+        await ApplyPatchAsync(
+            new NativeCore.PolicyPatch(null, limits, history, cache, null, null, null, null, null, null, null),
+            "剪贴板大小限额、历史保留与缓存上限已更新。");
+    }
+    public async Task ApplyStorageAsync()
+    {
+        var policy = _policyStore.Current;
+        if (!CanEditPolicy || policy is null) return;
+        var cache = policy.Cache with { MaxBytes = ToBytes(_cacheMaxMiB) };
+        var history = policy.History with
+        {
+            MaxItems = ToCount(_historyMaxItems),
+            MaxAgeDays = ToCount(_historyMaxAgeDays),
+        };
+        await ApplyPatchAsync(
+            new NativeCore.PolicyPatch(null, null, history, cache, null, null, null, null, null, null, null),
+            "存储缓存与历史保留策略已更新。");
+    }
     public async Task SetDownloadDirAsync(string path)
     {
         var policy = _policyStore.Current;
@@ -200,37 +251,6 @@ public sealed partial class SettingsViewModel : CoreAwareViewModel
             new NativeCore.PolicyPatch(null, null, null, null, null, null, null, null, null, network, null),
             "网络策略已通过 Core 热生效。");
     }
-    public async Task ApplyStorageAsync()
-    {
-        var policy = _policyStore.Current;
-        if (!CanEditPolicy || policy is null) return;
-        var cache = policy.Cache with { MaxBytes = ToBytes(_cacheMaxMiB) };
-        var history = policy.History with
-        {
-            MaxAgeDays = (uint)Math.Max(0, Math.Round(_historyMaxAgeDays)),
-        };
-        await ApplyPatchAsync(
-            new NativeCore.PolicyPatch(null, null, history, cache, null, null, null, null, null, null, null),
-            "存储缓存与历史保留策略已更新。");
-    }
-    public async Task SaveHotkeyAsync()
-    {
-        var text = _hotkeyInput.Trim();
-        if (!QuickPastePlacement.TryParseHotkey(text, out _, out _))
-        {
-            SetBanner("热键无效", "请使用带修饰键的组合，例如 Alt+V 或 Ctrl+Shift+V。", InfoBarSeverity.Warning);
-            return;
-        }
-        try
-        {
-            await _settings.SaveAsync(_settings.Current with { HotkeyToggleQuickPaste = text });
-            SetBanner("热键已保存", $"QuickPaste 全局热键已设置为 {text}。", InfoBarSeverity.Informational);
-        }
-        catch (Exception error)
-        {
-            SetBanner("保存失败", $"无法保存热键（{error.GetType().Name}）。", InfoBarSeverity.Warning);
-        }
-    }
     public void DismissBanner() => IsBannerOpen = false;
     protected override void DisposeCore()
     {
@@ -238,6 +258,7 @@ public sealed partial class SettingsViewModel : CoreAwareViewModel
         Core.StateChanged -= OnCoreStateChanged;
         _policyStore.Changed -= OnPolicyChanged;
         _settings.Changed -= OnSettingsChanged;
+        _localization.LanguageChanged -= OnLanguageChanged;
         base.DisposeCore();
     }
     private async Task ApplyCaptureAsync(bool enabled)
@@ -253,6 +274,19 @@ public sealed partial class SettingsViewModel : CoreAwareViewModel
             new NativeCore.PolicyPatch(capture, null, null, null, null, null, null, null, null, null, null),
             enabled ? "剪贴板采集已开启（Core 生效）。" : "剪贴板采集已关闭（Core 生效）。");
         OnPropertyChanged(nameof(CaptureEnabled));
+    }
+    private async Task ApplySyncAsync(bool enabled)
+    {
+        var policy = _policyStore.Current;
+        if (!CanEditPolicy || policy is null)
+        {
+            OnPropertyChanged(nameof(SyncEnabled));
+            return;
+        }
+        await ApplyPatchAsync(
+            new NativeCore.PolicyPatch(null, null, null, null, null, null, null, new NativeCore.SyncPolicy(enabled), null, null, null),
+            enabled ? "跨设备同步共享已开启（Core 生效）。" : "跨设备同步共享已关闭（Core 生效）。");
+        OnPropertyChanged(nameof(SyncEnabled));
     }
     private async Task ApplyTransferAcceptAsync(bool autoAccept)
     {
@@ -338,6 +372,33 @@ public sealed partial class SettingsViewModel : CoreAwareViewModel
             _hardFilesMiB = ToMiB(policy.Limits.HardFileTotalBytes);
             _cacheMaxMiB = ToMiB(policy.Cache.MaxBytes);
             _historyMaxAgeDays = policy.History.MaxAgeDays;
+            _historyMaxItems = policy.History.MaxItems;
+        }
+        OnPropertyChanged(nameof(CaptureEnabled));
+        OnPropertyChanged(nameof(SyncEnabled));
+        OnPropertyChanged(nameof(AutoAcceptFromTrusted));
+        OnPropertyChanged(nameof(SoftTextMiB));
+        OnPropertyChanged(nameof(SoftImageMiB));
+        OnPropertyChanged(nameof(SoftFilesMiB));
+        OnPropertyChanged(nameof(HardTextMiB));
+        OnPropertyChanged(nameof(HardImageMiB));
+        OnPropertyChanged(nameof(HardFilesMiB));
+        OnPropertyChanged(nameof(CacheMaxMiB));
+        OnPropertyChanged(nameof(HistoryMaxAgeDays));
+        OnPropertyChanged(nameof(HistoryMaxItems));
+        OnPropertyChanged(nameof(CanEditPolicy));
+        RefreshNetworkPolicyProperties(policy);
+    }
+    private void RefreshPreferenceProperties()
+    {
+        _hotkeyInput = _settings.Current.HotkeyToggleQuickPaste;
+        OnPropertyChanged(nameof(HotkeyInput));
+        RefreshSystemProperties();
+    }
+    private void RefreshNetworkPolicyProperties(NativeCore.ProfilePolicy? policy)
+    {
+        if (policy is not null)
+        {
             _mdnsEnabled = policy.Network.MdnsEnabled;
             _relayModeIndex = policy.Network.Relay switch
             {
@@ -349,35 +410,21 @@ public sealed partial class SettingsViewModel : CoreAwareViewModel
                 ? string.Join(Environment.NewLine, custom.Urls)
                 : string.Empty;
         }
-        OnPropertyChanged(nameof(CaptureEnabled));
-        OnPropertyChanged(nameof(AutoAcceptFromTrusted));
         OnPropertyChanged(nameof(DownloadDirText));
-        OnPropertyChanged(nameof(SoftTextMiB));
-        OnPropertyChanged(nameof(SoftImageMiB));
-        OnPropertyChanged(nameof(SoftFilesMiB));
-        OnPropertyChanged(nameof(HardTextMiB));
-        OnPropertyChanged(nameof(HardImageMiB));
-        OnPropertyChanged(nameof(HardFilesMiB));
-        OnPropertyChanged(nameof(CacheMaxMiB));
-        OnPropertyChanged(nameof(HistoryMaxAgeDays));
         OnPropertyChanged(nameof(MdnsEnabled));
         OnPropertyChanged(nameof(RelayModeIndex));
         OnPropertyChanged(nameof(RelayUrlsText));
-        OnPropertyChanged(nameof(CanEditPolicy));
-    }
-    private void RefreshPreferenceProperties()
-    {
-        _hotkeyInput = _settings.Current.HotkeyToggleQuickPaste;
-        OnPropertyChanged(nameof(HotkeyInput));
-        OnPropertyChanged(nameof(HotkeyCurrentText));
-        OnPropertyChanged(nameof(QuickPasteAutoPaste));
-        RefreshSystemProperties();
     }
     private static double ToMiB(ulong bytes) => bytes / (1024.0 * 1024.0);
     private static ulong ToBytes(double mib)
     {
         if (double.IsNaN(mib) || double.IsInfinity(mib) || mib <= 0) return 0;
         return (ulong)Math.Round(mib * 1024.0 * 1024.0);
+    }
+    private static uint ToCount(double value)
+    {
+        if (double.IsNaN(value) || double.IsInfinity(value) || value <= 0) return 0;
+        return (uint)Math.Min(Math.Round(value), uint.MaxValue);
     }
     private void SetBanner(string title, string message, InfoBarSeverity severity)
     {

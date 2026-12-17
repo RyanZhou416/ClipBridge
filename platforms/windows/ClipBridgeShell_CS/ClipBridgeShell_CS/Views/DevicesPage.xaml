@@ -2,9 +2,28 @@
     x:Class="ClipBridgeShell_CS.Views.DevicesPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:ctk="using:CommunityToolkit.WinUI.Controls"
+    xmlns:l="using:WinUI3Localizer"
+    xmlns:ui="using:CommunityToolkit.WinUI"
     xmlns:vm="using:ClipBridgeShell_CS.ViewModels">
 
-    <Grid Padding="32" RowSpacing="12">
+    <Page.Resources>
+        <!-- Same card tokens as 4699c28; kept page-local on purpose. -->
+        <Style x:Key="ItemCardStyle" TargetType="Border">
+            <Setter Property="Background" Value="{ThemeResource LayerFillColorDefaultBrush}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="16" />
+        </Style>
+
+        <SolidColorBrush x:Key="DropTargetBorderBrush" Color="{ThemeResource SystemAccentColor}" />
+        <SolidColorBrush x:Key="DropTargetBackgroundBrush"
+                         Color="{ThemeResource SystemAccentColor}"
+                         Opacity="0.12" />
+    </Page.Resources>
+
+    <Grid Padding="36,24,36,24" RowSpacing="12">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -12,22 +31,29 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
+        <!-- Fixed page header. -->
         <Grid Grid.Row="0" ColumnSpacing="12">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <TextBlock VerticalAlignment="Center" Style="{StaticResource PageTitleStyle}" Text="{x:Bind ViewModel.Title}" />
-            <CheckBox
-                x:Name="IncludeRevokedCheckBox"
-                Grid.Column="1"
+            <TextBlock
                 VerticalAlignment="Center"
-                Checked="OnIncludeRevokedChanged"
-                Content="Show revoked"
-                IsChecked="True"
-                Unchecked="OnIncludeRevokedChanged" />
-            <Button Grid.Column="2" Click="OnRefreshClick" Content="Refresh" IsEnabled="{x:Bind ViewModel.IsCoreReady, Mode=OneWay}" />
+                Style="{StaticResource TitleTextBlockStyle}"
+                l:Uids.Uid="DevicesPage_DevicesTitle.Text" />
+            <Button
+                Grid.Column="1"
+                Click="OnRefreshClick"
+                IsEnabled="{x:Bind ViewModel.IsCoreReady, Mode=OneWay}"
+                MinWidth="0"
+                Padding="8">
+                <ToolTipService.ToolTip>
+                    <ToolTip>
+                        <TextBlock l:Uids.Uid="DevicesPage_RefreshButton.Text" />
+                    </ToolTip>
+                </ToolTipService.ToolTip>
+                <FontIcon Glyph="&#xE72C;" FontSize="16" />
+            </Button>
         </Grid>
 
         <InfoBar
@@ -39,178 +65,619 @@
             Severity="{x:Bind ViewModel.BannerSeverity, Mode=OneWay}"
             Title="{x:Bind ViewModel.BannerTitle, Mode=OneWay}" />
 
-        <Border
+        <InfoBar
             Grid.Row="2"
-            Padding="16"
-            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-            BorderThickness="1"
-            CornerRadius="8">
-            <Grid ColumnSpacing="24" RowSpacing="8">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
+            Closed="OnActionBannerClosed"
+            IsClosable="True"
+            IsOpen="{x:Bind IsActionBannerOpen, Mode=OneWay}"
+            Message="{x:Bind ActionBannerMessage, Mode=OneWay}"
+            Severity="{x:Bind ActionBannerSeverity, Mode=OneWay}"
+            Title="{x:Bind ActionBannerTitle, Mode=OneWay}" />
 
-                <StackPanel Grid.Column="0" Spacing="4">
-                    <StackPanel Orientation="Horizontal" Spacing="12">
-                        <TextBlock FontWeight="SemiBold" Text="{x:Bind ViewModel.LocalDeviceName, Mode=OneWay}" />
-                        <TextBlock Opacity="0.75" Text="{x:Bind ViewModel.CoreProfileLine, Mode=OneWay}" />
-                        <TextBlock Opacity="0.75" Text="{x:Bind ViewModel.SpaceLine, Mode=OneWay}" />
-                    </StackPanel>
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <TextBlock VerticalAlignment="Center" FontFamily="Consolas" FontSize="12" Opacity="0.8" Text="{x:Bind ViewModel.ShortEndpointId, Mode=OneWay}" />
-                        <Button Click="OnToggleEndpointClick" Content="{x:Bind ViewModel.EndpointExpandButtonText, Mode=OneWay}" />
-                        <Button Click="OnCopyEndpointClick" Content="Copy ID" IsEnabled="{x:Bind ViewModel.HasEndpointId, Mode=OneWay}" />
-                    </StackPanel>
-                    <TextBlock
-                        FontFamily="Consolas"
-                        FontSize="12"
-                        IsTextSelectionEnabled="True"
-                        Opacity="0.8"
-                        Text="{x:Bind ViewModel.FullEndpointId, Mode=OneWay}"
-                        TextWrapping="Wrap"
-                        Visibility="{x:Bind ViewModel.FullEndpointVisibility, Mode=OneWay}" />
-                </StackPanel>
+        <ScrollViewer
+            Grid.Row="3"
+            HorizontalScrollBarVisibility="Disabled"
+            VerticalScrollBarVisibility="Auto">
+            <StackPanel Spacing="12">
 
-                <StackPanel Grid.Column="1" MaxWidth="360" Spacing="4">
-                    <ToggleSwitch
-                        x:Name="AutoTrustToggle"
-                        Header="Auto-trust same account"
-                        IsEnabled="{x:Bind ViewModel.CanToggleTrustPolicy, Mode=OneWay}"
-                        IsOn="{x:Bind ViewModel.IsAutoTrustSameAccount, Mode=OneWay}"
-                        Toggled="OnAutoTrustToggled" />
-                    <TextBlock FontSize="12" Opacity="0.75" Text="{x:Bind ViewModel.TrustPolicyDescription, Mode=OneWay}" TextWrapping="Wrap" />
-                </StackPanel>
-            </Grid>
-        </Border>
+                <!-- Local identity and sharing summary. -->
+                <Border Style="{StaticResource ItemCardStyle}">
+                    <StackPanel Spacing="12">
+                        <TextBlock
+                            Style="{ThemeResource SubtitleTextBlockStyle}"
+                            FontWeight="SemiBold"
+                            l:Uids.Uid="DevicesPage_SharingSummary.Text" />
 
-        <Grid Grid.Row="3" ColumnSpacing="16">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="2*" />
-                <ColumnDefinition Width="*" MinWidth="300" />
-            </Grid.ColumnDefinitions>
+                        <Grid ColumnSpacing="24">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
 
-            <Grid Grid.Column="0" RowSpacing="8">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
-                </Grid.RowDefinitions>
-
-                <TextBlock Grid.Row="0" FontWeight="SemiBold" Text="{x:Bind ViewModel.PeerCountText, Mode=OneWay}" />
-                <TextBlock
-                    Grid.Row="1"
-                    Opacity="0.7"
-                    Text="Devices discovered on your LAN or paired via cb-pair:// tickets appear here."
-                    TextWrapping="Wrap"
-                    Visibility="{x:Bind ViewModel.EmptyPeersVisibility, Mode=OneWay}" />
-
-                <ListView
-                    Grid.Row="2"
-                    IsItemClickEnabled="False"
-                    ItemsSource="{x:Bind ViewModel.Peers}"
-                    SelectedItem="{x:Bind ViewModel.SelectedPeer, Mode=TwoWay}"
-                    SelectionMode="Single">
-                    <ListView.ItemContainerStyle>
-                        <Style TargetType="ListViewItem">
-                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                        </Style>
-                    </ListView.ItemContainerStyle>
-                    <ListView.ItemTemplate>
-                        <DataTemplate x:DataType="vm:PeerItemView">
-                            <Grid Padding="8" ColumnSpacing="12">
-                                <Grid.ContextFlyout>
-                                    <MenuFlyout>
-                                        <MenuFlyoutItem Click="OnToggleShareToClick" IsEnabled="{x:Bind CanToggleRules}" Tag="{x:Bind}" Text="{x:Bind ShareToMenuText}" />
-                                        <MenuFlyoutItem Click="OnToggleAcceptFromClick" IsEnabled="{x:Bind CanToggleRules}" Tag="{x:Bind}" Text="{x:Bind AcceptFromMenuText}" />
-                                        <MenuFlyoutSeparator />
-                                        <MenuFlyoutItem Click="OnApprovePeerClick" Tag="{x:Bind}" Text="Approve / Verify SAS…" Visibility="{x:Bind ApproveActionVisibility}" />
-                                        <MenuFlyoutItem Click="OnRevokePeerClick" Tag="{x:Bind}" Text="{x:Bind RevokeMenuText}" Visibility="{x:Bind RevokeActionVisibility}" />
-                                        <MenuFlyoutSeparator />
-                                        <MenuFlyoutItem Click="OnCopyPeerInfoClick" Tag="{x:Bind}" Text="Copy device info" />
-                                        <MenuFlyoutItem Click="OnEditLocalNoteClick" Tag="{x:Bind}" Text="Set local note…" />
-                                    </MenuFlyout>
-                                </Grid.ContextFlyout>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-
-                                <StackPanel Grid.Column="0" Spacing="2">
-                                    <StackPanel Orientation="Horizontal" Spacing="8">
-                                        <TextBlock FontWeight="SemiBold" Text="{x:Bind DisplayTitle}" />
-                                        <TextBlock
-                                            FontSize="12"
-                                            FontWeight="SemiBold"
-                                            Foreground="{ThemeResource SystemFillColorCautionBrush}"
-                                            Text="Waiting for approval"
-                                            Visibility="{x:Bind PendingBadgeVisibility}" />
-                                    </StackPanel>
-                                    <TextBlock FontFamily="Consolas" FontSize="12" Opacity="0.7" Text="{x:Bind ShortEndpointId}" />
-                                    <TextBlock FontSize="12" Opacity="0.75" Text="{x:Bind StatusLine}" TextTrimming="CharacterEllipsis" />
-                                    <TextBlock FontSize="12" Opacity="0.75" Text="{x:Bind RulesSummary}" />
+                            <StackPanel Grid.Column="0" Spacing="8">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Ellipse Width="10" Height="10" VerticalAlignment="Center">
+                                        <Ellipse.Fill>
+                                            <SolidColorBrush Color="{x:Bind ViewModel.IsCoreReady, Mode=OneWay, Converter={StaticResource BooleanToColorConverter}}" />
+                                        </Ellipse.Fill>
+                                    </Ellipse>
+                                    <TextBlock
+                                        VerticalAlignment="Center"
+                                        FontWeight="SemiBold"
+                                        Text="{x:Bind ViewModel.LocalDeviceName, Mode=OneWay}" />
+                                    <TextBlock
+                                        VerticalAlignment="Center"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}">
+                                        <Run l:Uids.Uid="DevicesPage_State" />
+                                        <Run FontWeight="SemiBold" Text="{x:Bind ViewModel.CoreStateText, Mode=OneWay}" />
+                                    </TextBlock>
                                 </StackPanel>
 
-                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal" Spacing="6">
-                                    <Button Click="OnApprovePeerClick" Content="Verify SAS" Tag="{x:Bind}" Visibility="{x:Bind ApproveActionVisibility}" />
-                                    <Button Click="OnToggleShareToClick" Content="{x:Bind ShareButtonText}" IsEnabled="{x:Bind CanToggleRules}" Tag="{x:Bind}" />
-                                    <Button Click="OnToggleAcceptFromClick" Content="{x:Bind AcceptButtonText}" IsEnabled="{x:Bind CanToggleRules}" Tag="{x:Bind}" />
-                                    <Button Click="OnRevokePeerClick" Content="{x:Bind RevokeButtonText}" Tag="{x:Bind}" Visibility="{x:Bind RevokeActionVisibility}" />
+                                <StackPanel Orientation="Horizontal" Spacing="12">
+                                    <TextBlock
+                                        FontSize="12"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Text="{x:Bind ViewModel.CoreProfileLine, Mode=OneWay}" />
+                                    <TextBlock
+                                        FontSize="12"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Text="{x:Bind ViewModel.SpaceLine, Mode=OneWay}" />
                                 </StackPanel>
-                            </Grid>
-                        </DataTemplate>
-                    </ListView.ItemTemplate>
-                </ListView>
-            </Grid>
 
-            <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto">
-                <Border
-                    Padding="16"
-                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1"
-                    CornerRadius="8">
-                    <StackPanel Spacing="10">
-                        <TextBlock FontWeight="SemiBold" Text="Cross-network pairing" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <TextBlock
+                                        VerticalAlignment="Center"
+                                        FontFamily="Consolas"
+                                        FontSize="12"
+                                        Opacity="0.8"
+                                        Text="{x:Bind ViewModel.ShortEndpointId, Mode=OneWay}" />
+                                    <Button
+                                        Click="OnToggleEndpointClick"
+                                        Content="{x:Bind ViewModel.EndpointExpandButtonText, Mode=OneWay}"
+                                        FontSize="12"
+                                        Padding="8,4" />
+                                    <Button
+                                        Click="OnCopyEndpointClick"
+                                        Content="Copy ID"
+                                        FontSize="12"
+                                        IsEnabled="{x:Bind ViewModel.HasEndpointId, Mode=OneWay}"
+                                        Padding="8,4" />
+                                </StackPanel>
+
+                                <TextBlock
+                                    FontFamily="Consolas"
+                                    FontSize="12"
+                                    IsTextSelectionEnabled="True"
+                                    Opacity="0.8"
+                                    Text="{x:Bind ViewModel.FullEndpointId, Mode=OneWay}"
+                                    TextWrapping="Wrap"
+                                    Visibility="{x:Bind ViewModel.FullEndpointVisibility, Mode=OneWay}" />
+
+                                <Grid ColumnSpacing="24">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" TextWrapping="Wrap">
+                                        <Run l:Uids.Uid="DevicesPage_OutboundAllowed" />
+                                        <Run FontWeight="SemiBold" Text="{x:Bind OutboundAllowedCount, Mode=OneWay}" />
+                                        <Run l:Uids.Uid="DevicesPage_Devices" />
+                                    </TextBlock>
+                                    <TextBlock Grid.Column="1" TextWrapping="Wrap">
+                                        <Run l:Uids.Uid="DevicesPage_InboundAllowed" />
+                                        <Run FontWeight="SemiBold" Text="{x:Bind InboundAllowedCount, Mode=OneWay}" />
+                                        <Run l:Uids.Uid="DevicesPage_Devices" />
+                                    </TextBlock>
+                                </Grid>
+                            </StackPanel>
+
+                            <StackPanel
+                                Grid.Column="1"
+                                MinWidth="240"
+                                Spacing="6"
+                                VerticalAlignment="Top">
+                                <ToggleSwitch
+                                    Header="Auto-trust same account"
+                                    IsEnabled="{x:Bind ViewModel.CanToggleTrustPolicy, Mode=OneWay}"
+                                    IsOn="{x:Bind ViewModel.IsAutoTrustSameAccount, Mode=OneWay}"
+                                    Toggled="OnAutoTrustToggled" />
+                                <TextBlock
+                                    FontSize="12"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Text="{x:Bind ViewModel.TrustPolicyDescription, Mode=OneWay}"
+                                    TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- Cross-network pairing and ticket import. -->
+                <Border Style="{StaticResource ItemCardStyle}">
+                    <StackPanel Spacing="12">
+                        <ctk:SettingsCard
+                            Background="Transparent"
+                            BorderThickness="0"
+                            HeaderIcon="{ui:FontIcon Glyph=&#xE703;}"
+                            IsHitTestVisible="False"
+                            IsTabStop="False"
+                            Margin="0"
+                            MinHeight="0"
+                            Padding="0">
+                            <ctk:SettingsCard.Header>
+                                <TextBlock
+                                    Style="{ThemeResource SubtitleTextBlockStyle}"
+                                    FontWeight="SemiBold"
+                                    l:Uids.Uid="DevicesPage_PairingTitle.Text" />
+                            </ctk:SettingsCard.Header>
+                        </ctk:SettingsCard>
+
                         <TextBlock
                             FontSize="12"
-                            Opacity="0.75"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                             Text="Generate a cb-pair:// ticket to connect across networks. Tickets are never logged or saved."
                             TextWrapping="Wrap" />
 
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <Button Click="OnGenerateTicketClick" Content="Generate Ticket" IsEnabled="{x:Bind ViewModel.CanExportTicket, Mode=OneWay}" />
-                            <Button Click="OnCopyTicketClick" Content="Copy Ticket" IsEnabled="{x:Bind ViewModel.HasActiveTicket, Mode=OneWay}" />
-                        </StackPanel>
+                        <Grid ColumnSpacing="24">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
 
-                        <StackPanel Spacing="8" Visibility="{x:Bind ViewModel.ActiveTicketVisibility, Mode=OneWay}">
-                            <Border Padding="8" HorizontalAlignment="Left" Background="White" CornerRadius="4" Visibility="{x:Bind ViewModel.TicketQrVisibility, Mode=OneWay}">
-                                <Image Width="196" Height="196" Source="{x:Bind ViewModel.TicketQrBitmap, Mode=OneWay}" Stretch="Uniform" />
-                            </Border>
-                            <TextBlock
-                                FontSize="12"
-                                Foreground="{ThemeResource SystemFillColorCautionBrush}"
-                                Text="{x:Bind ViewModel.QrTooLargeMessage, Mode=OneWay}"
-                                TextWrapping="Wrap"
-                                Visibility="{x:Bind ViewModel.QrTooLargeVisibility, Mode=OneWay}" />
-                            <TextBlock FontSize="12" Opacity="0.75" Text="{x:Bind ViewModel.TicketExpiryText, Mode=OneWay}" TextWrapping="Wrap" />
-                        </StackPanel>
+                            <!-- Left: generate, QR, copy. -->
+                            <StackPanel Grid.Column="0" Spacing="10">
+                                <Button
+                                    Style="{StaticResource AccentButtonStyle}"
+                                    Click="OnGenerateTicketClick"
+                                    HorizontalAlignment="Stretch"
+                                    IsEnabled="{x:Bind ViewModel.CanExportTicket, Mode=OneWay}"
+                                    l:Uids.Uid="DevicesPage_GenerateTicketButton" />
 
-                        <TextBlock Margin="0,8,0,0" FontWeight="SemiBold" Text="Import pairing ticket" />
-                        <TextBox
-                            IsEnabled="{x:Bind ViewModel.CanImportTicket, Mode=OneWay}"
-                            PlaceholderText="Paste cb-pair:// ticket"
-                            Text="{x:Bind ViewModel.ImportTicketInput, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <Button Click="OnImportTicketClick" Content="Import" IsEnabled="{x:Bind ViewModel.CanImportTicket, Mode=OneWay}" />
-                            <Button Click="OnPasteAndImportClick" Content="Paste &amp; Import" IsEnabled="{x:Bind ViewModel.CanImportTicket, Mode=OneWay}" />
-                        </StackPanel>
+                                <StackPanel
+                                    Spacing="8"
+                                    Visibility="{x:Bind ViewModel.ActiveTicketVisibility, Mode=OneWay}">
+                                    <Border
+                                        HorizontalAlignment="Left"
+                                        Background="White"
+                                        CornerRadius="8"
+                                        Padding="8"
+                                        Visibility="{x:Bind ViewModel.TicketQrVisibility, Mode=OneWay}">
+                                        <Image
+                                            Width="196"
+                                            Height="196"
+                                            Source="{x:Bind ViewModel.TicketQrBitmap, Mode=OneWay}"
+                                            Stretch="Uniform" />
+                                    </Border>
+                                    <TextBlock
+                                        FontSize="12"
+                                        Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                                        Text="{x:Bind ViewModel.QrTooLargeMessage, Mode=OneWay}"
+                                        TextWrapping="Wrap"
+                                        Visibility="{x:Bind ViewModel.QrTooLargeVisibility, Mode=OneWay}" />
+                                    <TextBlock
+                                        FontSize="12"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Text="{x:Bind ViewModel.TicketExpiryText, Mode=OneWay}"
+                                        TextWrapping="Wrap" />
+                                    <Button
+                                        Click="OnCopyTicketClick"
+                                        IsEnabled="{x:Bind ViewModel.HasActiveTicket, Mode=OneWay}">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <FontIcon Glyph="&#xE8C8;" FontSize="16" />
+                                            <TextBlock l:Uids.Uid="DevicesPage_CopyTicketButton.Text" />
+                                        </StackPanel>
+                                    </Button>
+                                </StackPanel>
+                            </StackPanel>
 
-                        <TextBlock FontSize="12" Opacity="0.8" Text="{x:Bind ViewModel.PairingStatusText, Mode=OneWay}" TextWrapping="Wrap" />
+                            <!-- Right: paste a ticket generated elsewhere. -->
+                            <StackPanel Grid.Column="1" Spacing="10">
+                                <TextBox
+                                    IsEnabled="{x:Bind ViewModel.CanImportTicket, Mode=OneWay}"
+                                    PlaceholderText="Paste cb-pair:// ticket"
+                                    Text="{x:Bind ViewModel.ImportTicketInput, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button
+                                        Style="{StaticResource AccentButtonStyle}"
+                                        Click="OnImportTicketClick"
+                                        IsEnabled="{x:Bind ViewModel.CanImportTicket, Mode=OneWay}"
+                                        l:Uids.Uid="DevicesPage_RedeemButton" />
+                                    <Button
+                                        Click="OnPasteAndImportClick"
+                                        Content="Paste &amp; import"
+                                        IsEnabled="{x:Bind ViewModel.CanImportTicket, Mode=OneWay}" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Grid>
+
+                        <TextBlock
+                            FontSize="12"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Text="{x:Bind ViewModel.PairingStatusText, Mode=OneWay}"
+                            TextWrapping="Wrap"
+                            Visibility="{x:Bind ViewModel.PairingStatusText, Mode=OneWay, Converter={StaticResource StringToVisibilityConverter}}" />
                     </StackPanel>
                 </Border>
-            </ScrollViewer>
-        </Grid>
+
+                <!-- Pending SAS confirmations; hidden when nothing is pending. -->
+                <StackPanel
+                    Spacing="0"
+                    Visibility="{x:Bind PendingSectionVisibility, Mode=OneWay}">
+                    <TextBlock
+                        Margin="0,0,0,8"
+                        Style="{ThemeResource SubtitleTextBlockStyle}"
+                        FontWeight="SemiBold"
+                        l:Uids.Uid="DevicesPage_PendingPairingsTitle.Text" />
+
+                    <Grid Margin="0,0,0,8" ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock
+                            Grid.Column="0"
+                            VerticalAlignment="Center"
+                            FontSize="12"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Text="{x:Bind ViewModel.TrustPolicyDescription, Mode=OneWay}"
+                            TextWrapping="Wrap" />
+                        <ToggleSwitch
+                            Grid.Column="1"
+                            Header="Auto-trust same account"
+                            IsEnabled="{x:Bind ViewModel.CanToggleTrustPolicy, Mode=OneWay}"
+                            IsOn="{x:Bind ViewModel.IsAutoTrustSameAccount, Mode=OneWay}"
+                            Toggled="OnAutoTrustToggled" />
+                    </Grid>
+
+                    <ItemsRepeater ItemsSource="{x:Bind PendingPeers, Mode=OneWay}">
+                        <ItemsRepeater.Layout>
+                            <StackLayout Spacing="12" />
+                        </ItemsRepeater.Layout>
+                        <ItemsRepeater.ItemTemplate>
+                            <DataTemplate x:DataType="vm:PeerItemView">
+                                <Border
+                                    Style="{StaticResource ItemCardStyle}"
+                                    BorderBrush="{ThemeResource AccentFillColorDefaultBrush}">
+                                    <Grid ColumnSpacing="16">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <FontIcon
+                                            Grid.Column="0"
+                                            VerticalAlignment="Top"
+                                            FontSize="20"
+                                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                            Glyph="&#xE7F4;" />
+
+                                        <StackPanel Grid.Column="1" Spacing="6">
+                                            <TextBlock
+                                                FontWeight="SemiBold"
+                                                Text="{x:Bind DisplayTitle}"
+                                                TextTrimming="CharacterEllipsis" />
+                                            <TextBlock
+                                                FontFamily="Consolas"
+                                                FontSize="12"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Text="{x:Bind ShortEndpointId}" />
+                                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                                <TextBlock
+                                                    VerticalAlignment="Center"
+                                                    FontSize="12"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    Text="SAS" />
+                                                <Border
+                                                    Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                                    CornerRadius="6"
+                                                    Padding="10,4"
+                                                    Visibility="{x:Bind HasPendingSas, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                    <TextBlock
+                                                        FontFamily="Consolas"
+                                                        FontSize="28"
+                                                        FontWeight="Bold"
+                                                        CharacterSpacing="120"
+                                                        Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                                                        IsTextSelectionEnabled="True"
+                                                        Text="{x:Bind PendingSas}" />
+                                                </Border>
+                                            </StackPanel>
+                                            <TextBlock
+                                                FontSize="12"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Text="{x:Bind StatusLine}"
+                                                TextWrapping="Wrap" />
+                                        </StackPanel>
+
+                                        <StackPanel
+                                            Grid.Column="2"
+                                            Spacing="8"
+                                            VerticalAlignment="Center">
+                                            <Button
+                                                Style="{StaticResource AccentButtonStyle}"
+                                                Click="OnApprovePeerClick"
+                                                Content="Approve &amp; Trust"
+                                                Tag="{x:Bind Mode=OneTime}"
+                                                Visibility="{x:Bind ApproveActionVisibility}" />
+                                            <Button
+                                                Click="OnRevokePeerClick"
+                                                Content="{x:Bind RevokeButtonText}"
+                                                Tag="{x:Bind Mode=OneTime}"
+                                                Visibility="{x:Bind RevokeActionVisibility}" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsRepeater.ItemTemplate>
+                    </ItemsRepeater>
+                </StackPanel>
+
+                <!-- Paired / discovered devices. -->
+                <StackPanel Spacing="0">
+                    <Grid Margin="0,0,0,8" ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock
+                            Grid.Column="0"
+                            VerticalAlignment="Center"
+                            Style="{ThemeResource SubtitleTextBlockStyle}"
+                            FontWeight="SemiBold"
+                            Text="{x:Bind ViewModel.PeerCountText, Mode=OneWay}"
+                            TextWrapping="Wrap" />
+                        <CheckBox
+                            x:Name="IncludeRevokedCheckBox"
+                            Grid.Column="1"
+                            VerticalAlignment="Center"
+                            Content="Show revoked"
+                            IsChecked="True"
+                            Checked="OnIncludeRevokedChanged"
+                            Unchecked="OnIncludeRevokedChanged" />
+                    </Grid>
+
+                    <TextBlock
+                        Margin="0,0,0,12"
+                        FontSize="12"
+                        Opacity="0.7"
+                        Text="Devices discovered on your LAN or paired via cb-pair:// tickets appear here."
+                        TextWrapping="Wrap"
+                        Visibility="{x:Bind ViewModel.EmptyPeersVisibility, Mode=OneWay}" />
+
+                    <ItemsRepeater ItemsSource="{x:Bind ViewModel.Peers, Mode=OneWay}">
+                        <ItemsRepeater.Layout>
+                            <StackLayout Spacing="12" />
+                        </ItemsRepeater.Layout>
+                        <ItemsRepeater.ItemTemplate>
+                            <DataTemplate x:DataType="vm:PeerItemView">
+                                <Border
+                                    Style="{StaticResource ItemCardStyle}"
+                                    AllowDrop="True"
+                                    DragLeave="OnDeviceDragLeave"
+                                    DragOver="OnDeviceDragOver"
+                                    Drop="OnDeviceDrop"
+                                    Tag="{x:Bind Mode=OneTime}">
+                                    <Grid ColumnSpacing="16">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <!-- Online dot + device glyph. -->
+                                        <StackPanel
+                                            Grid.Column="0"
+                                            Spacing="8"
+                                            VerticalAlignment="Top">
+                                            <Ellipse
+                                                Width="12"
+                                                Height="12"
+                                                HorizontalAlignment="Center">
+                                                <Ellipse.Fill>
+                                                    <SolidColorBrush Color="{x:Bind Peer.Online, Converter={StaticResource BooleanToColorConverter}}" />
+                                                </Ellipse.Fill>
+                                            </Ellipse>
+                                            <FontIcon
+                                                HorizontalAlignment="Center"
+                                                FontSize="20"
+                                                Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                                Glyph="&#xE7F4;" />
+                                        </StackPanel>
+
+                                        <StackPanel Grid.Column="1" Spacing="6">
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock
+                                                    Grid.Column="0"
+                                                    VerticalAlignment="Center"
+                                                    FontSize="16"
+                                                    FontWeight="SemiBold"
+                                                    Text="{x:Bind DisplayTitle}"
+                                                    TextTrimming="CharacterEllipsis" />
+                                                <Border
+                                                    Grid.Column="1"
+                                                    VerticalAlignment="Center"
+                                                    Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                                                    CornerRadius="4"
+                                                    Padding="8,2">
+                                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                                        <Ellipse
+                                                            Width="6"
+                                                            Height="6"
+                                                            Fill="{ThemeResource SystemFillColorSuccessBrush}"
+                                                            Visibility="{x:Bind IsTrusted, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                        <Ellipse
+                                                            Width="6"
+                                                            Height="6"
+                                                            Fill="{ThemeResource SystemFillColorCautionBrush}"
+                                                            Visibility="{x:Bind IsPendingTrust, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                        <Ellipse
+                                                            Width="6"
+                                                            Height="6"
+                                                            Fill="{ThemeResource SystemFillColorCriticalBrush}"
+                                                            Visibility="{x:Bind IsRevoked, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                        <TextBlock FontSize="12" Text="{x:Bind TrustStateText}" />
+                                                    </StackPanel>
+                                                </Border>
+                                            </Grid>
+
+                                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                                <TextBlock
+                                                    FontFamily="Consolas"
+                                                    FontSize="12"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    Text="{x:Bind ShortEndpointId}" />
+                                                <TextBlock
+                                                    FontSize="12"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    Text="{x:Bind OnlineText}" />
+                                            </StackPanel>
+
+                                            <TextBlock
+                                                FontSize="12"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Text="{x:Bind StatusLine}"
+                                                TextWrapping="Wrap" />
+
+                                            <StackPanel
+                                                Orientation="Horizontal"
+                                                Spacing="6"
+                                                Visibility="{x:Bind LocalNote, Converter={StaticResource StringToVisibilityConverter}}">
+                                                <FontIcon
+                                                    FontSize="12"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    Glyph="&#xE70F;" />
+                                                <TextBlock
+                                                    FontSize="12"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    Text="{x:Bind LocalNote}"
+                                                    TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+
+                                            <TextBlock
+                                                FontSize="12"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Text="{x:Bind RulesSummary}" />
+                                        </StackPanel>
+
+                                        <StackPanel
+                                            Grid.Column="2"
+                                            Spacing="8"
+                                            VerticalAlignment="Top">
+                                            <StackPanel
+                                                HorizontalAlignment="Right"
+                                                Orientation="Horizontal"
+                                                Spacing="8">
+                                                <ToggleSwitch
+                                                    IsEnabled="{x:Bind CanToggleRules, Mode=OneTime}"
+                                                    IsOn="{x:Bind ShareTo, Mode=OneTime}"
+                                                    Tag="{x:Bind Mode=OneTime}"
+                                                    Toggled="OnShareToToggled"
+                                                    l:Uids.Uid="DevicesPage_ShareTo" />
+                                                <ToggleSwitch
+                                                    IsEnabled="{x:Bind CanToggleRules, Mode=OneTime}"
+                                                    IsOn="{x:Bind AcceptFrom, Mode=OneTime}"
+                                                    Tag="{x:Bind Mode=OneTime}"
+                                                    Toggled="OnAcceptFromToggled"
+                                                    l:Uids.Uid="DevicesPage_AcceptFrom" />
+                                            </StackPanel>
+
+                                            <StackPanel
+                                                HorizontalAlignment="Right"
+                                                Orientation="Horizontal"
+                                                Spacing="4">
+                                                <!-- Drag is supported on the whole card; this opens the picker. -->
+                                                <Button
+                                                    Click="OnSendFilesClick"
+                                                    IsEnabled="{x:Bind ShareTo, Mode=OneTime}"
+                                                    MinWidth="0"
+                                                    Padding="8"
+                                                    Tag="{x:Bind Mode=OneTime}"
+                                                    Visibility="{x:Bind CanToggleRules, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                    <ToolTipService.ToolTip>
+                                                        <ToolTip>
+                                                            <TextBlock l:Uids.Uid="TransfersPage_SendTitle.Text" />
+                                                        </ToolTip>
+                                                    </ToolTipService.ToolTip>
+                                                    <FontIcon Glyph="&#xE898;" FontSize="16" />
+                                                </Button>
+                                                <Button
+                                                    Click="OnEditLocalNoteClick"
+                                                    MinWidth="0"
+                                                    Padding="8"
+                                                    Tag="{x:Bind Mode=OneTime}">
+                                                    <ToolTipService.ToolTip>
+                                                        <ToolTip>
+                                                            <TextBlock l:Uids.Uid="DevicesPage_Menu_SetAlias.Text" />
+                                                        </ToolTip>
+                                                    </ToolTipService.ToolTip>
+                                                    <FontIcon Glyph="&#xE70F;" FontSize="16" />
+                                                </Button>
+                                                <Button MinWidth="0" Padding="8">
+                                                    <ToolTipService.ToolTip>
+                                                        <ToolTip>
+                                                            <TextBlock Text="More actions" />
+                                                        </ToolTip>
+                                                    </ToolTipService.ToolTip>
+                                                    <Button.Flyout>
+                                                        <MenuFlyout>
+                                                            <MenuFlyoutItem
+                                                                Click="OnSendFilesClick"
+                                                                IsEnabled="{x:Bind ShareTo, Mode=OneTime}"
+                                                                Tag="{x:Bind Mode=OneTime}"
+                                                                Visibility="{x:Bind CanToggleRules, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                                l:Uids.Uid="TransfersPage_SendTitle">
+                                                                <MenuFlyoutItem.Icon>
+                                                                    <FontIcon Glyph="&#xE898;" />
+                                                                </MenuFlyoutItem.Icon>
+                                                            </MenuFlyoutItem>
+                                                            <MenuFlyoutItem
+                                                                Click="OnApprovePeerClick"
+                                                                Tag="{x:Bind Mode=OneTime}"
+                                                                Text="Approve &amp; Trust"
+                                                                Visibility="{x:Bind ApproveActionVisibility}" />
+                                                            <MenuFlyoutItem
+                                                                Click="OnEditLocalNoteClick"
+                                                                Tag="{x:Bind Mode=OneTime}"
+                                                                l:Uids.Uid="DevicesPage_Menu_SetAlias">
+                                                                <MenuFlyoutItem.Icon>
+                                                                    <FontIcon Glyph="&#xE70F;" />
+                                                                </MenuFlyoutItem.Icon>
+                                                            </MenuFlyoutItem>
+                                                            <MenuFlyoutItem
+                                                                Click="OnCopyPeerInfoClick"
+                                                                Tag="{x:Bind Mode=OneTime}"
+                                                                l:Uids.Uid="DevicesPage_Menu_CopyInfo">
+                                                                <MenuFlyoutItem.Icon>
+                                                                    <FontIcon Glyph="&#xE8C8;" />
+                                                                </MenuFlyoutItem.Icon>
+                                                            </MenuFlyoutItem>
+                                                            <MenuFlyoutSeparator />
+                                                            <MenuFlyoutItem
+                                                                Click="OnRevokePeerClick"
+                                                                Tag="{x:Bind Mode=OneTime}"
+                                                                Text="{x:Bind RevokeMenuText}"
+                                                                Visibility="{x:Bind RevokeActionVisibility}">
+                                                                <MenuFlyoutItem.Icon>
+                                                                    <FontIcon Glyph="&#xE74D;" />
+                                                                </MenuFlyoutItem.Icon>
+                                                            </MenuFlyoutItem>
+                                                        </MenuFlyout>
+                                                    </Button.Flyout>
+                                                    <FontIcon Glyph="&#xE712;" FontSize="16" />
+                                                </Button>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsRepeater.ItemTemplate>
+                    </ItemsRepeater>
+                </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
     </Grid>
 </Page>

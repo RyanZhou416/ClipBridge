@@ -45,41 +45,11 @@ public sealed partial class SettingsPage : Page
         }
     }
 
-    private async void OnApplyLimitsClick(object sender, RoutedEventArgs e) => await ViewModel.ApplyLimitsAsync();
+    private async void OnApplyLimitsClick(object sender, RoutedEventArgs e) =>
+        await ViewModel.ApplyLimitsAndRetentionAsync();
 
-    private async void OnPickDownloadDirClick(object sender, RoutedEventArgs e)
-    {
-        var path = await PickFolderAsync(PickerLocationId.Downloads);
-        if (!string.IsNullOrWhiteSpace(path)) await ViewModel.SetDownloadDirAsync(path);
-    }
-
-    private async void OnApplyNetworkClick(object sender, RoutedEventArgs e) => await ViewModel.ApplyNetworkAsync();
-
-    private async void OnApplyStorageClick(object sender, RoutedEventArgs e) => await ViewModel.ApplyStorageAsync();
-
-    private async void OnSaveHotkeyClick(object sender, RoutedEventArgs e) => await ViewModel.SaveHotkeyAsync();
-
-    private async void OnCopyDiagnosticsClick(object sender, RoutedEventArgs e) => await ViewModel.CopyDiagnosticsAsync();
-
-    private async void OnRunGcClick(object sender, RoutedEventArgs e)
-    {
-        await RunSerializedDialogAsync(async () =>
-        {
-            var dialog = new ContentDialog
-            {
-                XamlRoot = XamlRoot,
-                Title = "执行垃圾回收？",
-                Content = "将按 Core GC 配额清理可回收缓存；不影响传输任务暂存与历史元数据。",
-                PrimaryButtonText = "执行",
-                CloseButtonText = "取消",
-                DefaultButton = ContentDialogButton.Close,
-            };
-            if (await dialog.ShowAsync() == ContentDialogResult.Primary)
-            {
-                await ViewModel.RunGcAsync();
-            }
-        });
-    }
+    private async void OnApplyHotkeyClick(object sender, RoutedEventArgs e) =>
+        await ViewModel.SaveHotkeyAsync();
 
     private async void OnChangePasswordClick(object sender, RoutedEventArgs e)
     {
@@ -90,6 +60,26 @@ public sealed partial class SettingsPage : Page
         OldPasswordBox.Password = string.Empty;
         NewPasswordBox.Password = string.Empty;
         ConfirmPasswordBox.Password = string.Empty;
+    }
+
+    private async void OnCopyDiagnosticsClick(object sender, RoutedEventArgs e) =>
+        await ViewModel.CopyDiagnosticsAsync();
+
+    private async void OnOpenDataDirectoryClick(object sender, RoutedEventArgs e) =>
+        await ViewModel.OpenDataDirectoryAsync();
+
+    private async void OnClearCacheClick(object sender, RoutedEventArgs e)
+    {
+        var result = await ConfirmAsync(
+            ViewModel.Localize("Settings_DeleteCacheConfirm_Title", "清理本地缓存？", "Clear local cache?"),
+            ViewModel.Localize(
+                "Settings_ClearLocalCacheConfirm_Content",
+                "将清理 Core 可回收的缓存与临时文件，不影响历史元数据与传输任务。",
+                "Reclaims reclaimable Core cache and temporary files; history metadata and transfer staging are untouched."),
+            ViewModel.Localize("Settings_DeleteCacheConfirm_Primary", "清理", "Clear"),
+            ViewModel.Localize("Settings_BackgroundImage_Cancel", "取消", "Cancel"));
+        if (result != ContentDialogResult.Primary) return;
+        await ViewModel.ClearLocalCacheAsync();
     }
 
     private async void OnExportBackupClick(object sender, RoutedEventArgs e)
@@ -104,23 +94,17 @@ public sealed partial class SettingsPage : Page
     {
         var path = await PickFolderAsync(PickerLocationId.DocumentsLibrary);
         if (string.IsNullOrWhiteSpace(path)) return;
-        await RunSerializedDialogAsync(async () =>
-        {
-            var dialog = new ContentDialog
-            {
-                XamlRoot = XamlRoot,
-                Title = "恢复数据备份？",
-                Content = "将用所选备份覆盖当前 Profile 数据。恢复到新机/新 Profile 会成为新的设备身份，原信任关系不延续。此操作不可撤销。",
-                PrimaryButtonText = "恢复",
-                CloseButtonText = "取消",
-                DefaultButton = ContentDialogButton.Close,
-            };
-            if (await dialog.ShowAsync() == ContentDialogResult.Primary)
-            {
-                await ViewModel.RestoreDataBackupAsync(path, BackupPassphraseBox.Password);
-                BackupPassphraseBox.Password = string.Empty;
-            }
-        });
+        var result = await ConfirmAsync(
+            ViewModel.Localize("Settings_RestoreBackupConfirm_Title", "恢复数据备份？", "Restore data backup?"),
+            ViewModel.Localize(
+                "Settings_RestoreDataBackupConfirm_Content",
+                "将用所选备份覆盖当前 Profile 数据。恢复到新机/新 Profile 会成为新的设备身份，原信任关系不延续。此操作不可撤销。",
+                "The selected backup will replace the current Profile data. Restoring on a new device or profile creates a new device identity; trust does not carry over. This cannot be undone."),
+            ViewModel.Localize("Settings_RestoreBackupConfirm_Primary", "恢复", "Restore"),
+            ViewModel.Localize("Settings_RestoreBackupConfirm_Secondary", "取消", "Cancel"));
+        if (result != ContentDialogResult.Primary) return;
+        await ViewModel.RestoreDataBackupAsync(path, BackupPassphraseBox.Password);
+        BackupPassphraseBox.Password = string.Empty;
     }
 
     private async void OnExportIdentityClick(object sender, RoutedEventArgs e)
@@ -151,23 +135,68 @@ public sealed partial class SettingsPage : Page
         InitializePicker(picker, window);
         var file = await picker.PickSingleFileAsync();
         if (file is null) return;
-        await RunSerializedDialogAsync(async () =>
+        var result = await ConfirmAsync(
+            ViewModel.Localize("Settings_ImportIdentityConfirm_Title", "导入身份迁移包？", "Import identity bundle?"),
+            ViewModel.Localize(
+                "Settings_ImportIdentityConfirm_Content",
+                "将覆盖当前设备身份（DeviceKey 与 Profile）；导入成功后沿用原 EndpointId 与信任关系。需要迁移口令，且口令不会被保存。",
+                "The current device identity (DeviceKey and Profile) will be replaced; the original EndpointId and trust relationships continue after a successful import. A migration passphrase is required and is never saved."),
+            ViewModel.Localize("Settings_ImportIdentityConfirm_Primary", "导入并覆盖", "Import and overwrite"),
+            ViewModel.Localize("Settings_BackgroundImage_Cancel", "取消", "Cancel"));
+        if (result != ContentDialogResult.Primary) return;
+        await ViewModel.ImportIdentityBundleAsync(file.Path, IdentityPassphraseBox.Password);
+        IdentityPassphraseBox.Password = string.Empty;
+    }
+
+    private async void OnSelectBackgroundImageClick(object sender, RoutedEventArgs e)
+    {
+        if (App.MainWindow is not { } window) return;
+        try
         {
-            var dialog = new ContentDialog
+            var picker = new FileOpenPicker
             {
-                XamlRoot = XamlRoot,
-                Title = "导入身份迁移包？",
-                Content = "将覆盖当前设备身份（DeviceKey 与 Profile）；导入成功后沿用原 EndpointId 与信任关系。需要迁移口令，且口令不会被保存。",
-                PrimaryButtonText = "导入并覆盖",
-                CloseButtonText = "取消",
-                DefaultButton = ContentDialogButton.Close,
+                ViewMode = PickerViewMode.Thumbnail,
+                SuggestedStartLocation = PickerLocationId.PicturesLibrary,
             };
-            if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+            foreach (var extension in new[] { ".jpg", ".jpeg", ".png", ".webp", ".bmp" })
             {
-                await ViewModel.ImportIdentityBundleAsync(file.Path, IdentityPassphraseBox.Password);
-                IdentityPassphraseBox.Password = string.Empty;
+                picker.FileTypeFilter.Add(extension);
             }
-        });
+            InitializePicker(picker, window);
+            var file = await picker.PickSingleFileAsync();
+            if (file is null) return;
+
+            var folder = ViewModel.BackgroundImagesDirectory;
+            Directory.CreateDirectory(folder);
+            var destination = Path.Combine(
+                folder,
+                $"background_{DateTime.UtcNow.Ticks}{Path.GetExtension(file.Path)}");
+            File.Copy(file.Path, destination, overwrite: true);
+            if (!await ViewModel.SetBackgroundImageAsync(destination))
+            {
+                try { File.Delete(destination); } catch (Exception) { }
+            }
+        }
+        catch (Exception error)
+        {
+            await ShowMessageAsync(
+                ViewModel.Localize("Settings_BackgroundImage_Error_Title", "设置背景图片失败", "Failed to set background image"),
+                error.Message);
+        }
+    }
+
+    private async void OnResetBackgroundImageClick(object sender, RoutedEventArgs e)
+    {
+        var result = await ConfirmAsync(
+            ViewModel.Localize("Settings_BackgroundImage_ResetConfirm_Title", "重置背景图片", "Reset background image"),
+            ViewModel.Localize(
+                "Settings_BackgroundImage_ResetConfirm_Content",
+                "确定要将背景图片重置为默认图片吗？当前自定义图片将被删除。",
+                "Reset to the default background? The current custom image will be removed."),
+            ViewModel.Localize("Settings_BackgroundImage_ResetConfirm_Primary", "重置", "Reset"),
+            ViewModel.Localize("Settings_BackgroundImage_ResetConfirm_Secondary", "取消", "Cancel"));
+        if (result != ContentDialogResult.Primary) return;
+        await ViewModel.ResetBackgroundImageAsync();
     }
 
     private async Task<string?> PickFolderAsync(PickerLocationId startLocation)
@@ -187,21 +216,53 @@ public sealed partial class SettingsPage : Page
         }
     }
 
-    private static void InitializePicker(object picker, Window window) =>
-        WinRT.Interop.InitializeWithWindow.Initialize(
-            picker, WinRT.Interop.WindowNative.GetWindowHandle(window));
-
-    private async Task RunSerializedDialogAsync(Func<Task> showAsync)
+    private async Task<ContentDialogResult> ConfirmAsync(string title, string content, string primary, string close)
     {
-        if (_unloaded || XamlRoot is null) return;
+        if (_unloaded || XamlRoot is null) return ContentDialogResult.None;
         await _dialogGate.WaitAsync();
         try
         {
-            if (!_unloaded && XamlRoot is not null) await showAsync();
+            if (_unloaded || XamlRoot is null) return ContentDialogResult.None;
+            var dialog = new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                Title = title,
+                Content = content,
+                PrimaryButtonText = primary,
+                CloseButtonText = close,
+                DefaultButton = ContentDialogButton.Close,
+            };
+            return await dialog.ShowAsync();
         }
         finally
         {
             _dialogGate.Release();
         }
     }
+
+    private async Task ShowMessageAsync(string title, string message)
+    {
+        if (_unloaded || XamlRoot is null) return;
+        await _dialogGate.WaitAsync();
+        try
+        {
+            if (_unloaded || XamlRoot is null) return;
+            var dialog = new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                Title = title,
+                Content = message,
+                CloseButtonText = "OK",
+            };
+            await dialog.ShowAsync();
+        }
+        finally
+        {
+            _dialogGate.Release();
+        }
+    }
+
+    private static void InitializePicker(object picker, Window window) =>
+        WinRT.Interop.InitializeWithWindow.Initialize(
+            picker, WinRT.Interop.WindowNative.GetWindowHandle(window));
 }

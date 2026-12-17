@@ -10,6 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 
 using NativeCore = global::ClipBridge.Native.Core;
 using NativeLog = global::ClipBridge.Native.LogStore;
@@ -42,6 +43,24 @@ public partial class App : Application
         get; private set;
     }
 
+    /// <summary>
+    /// The shell's title-bar text element. <see cref="Helpers.TitleBarHelper"/> uses it
+    /// to re-apply the system theme to the caption buttons when Windows switches theme.
+    /// </summary>
+    public static UIElement? AppTitlebar
+    {
+        get; set;
+    }
+
+    /// <summary>
+    /// The native Settings item created by the shell NavigationView, so the localizer
+    /// can refresh its caption when the language changes.
+    /// </summary>
+    public static NavigationViewItem? SettingsNavItem
+    {
+        get; set;
+    }
+
     public static T GetService<T>()
         where T : class
     {
@@ -56,37 +75,73 @@ public partial class App : Application
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         StartupTrace.Mark("onlaunched-enter");
-        var singleInstance = GetService<SingleInstanceService>();
-        if (!singleInstance.TryAcquirePrimary())
+        _ = LaunchAsync();
+    }
+
+    private async Task LaunchAsync()
+    {
+        try
         {
-            var command = HasFlag("--quickpaste")
-                ? ActivationCommand.ToggleQuickPaste
-                : ActivationCommand.ActivateMainWindow;
-            _ = singleInstance.TrySignalPrimary(command);
-            singleInstance.Dispose();
-            Exit();
-            return;
+            var singleInstance = GetService<SingleInstanceService>();
+            if (!singleInstance.TryAcquirePrimary())
+            {
+                var command = HasFlag("--quickpaste")
+                    ? ActivationCommand.ToggleQuickPaste
+                    : ActivationCommand.ActivateMainWindow;
+                _ = singleInstance.TrySignalPrimary(command);
+                singleInstance.Dispose();
+                Exit();
+                return;
+            }
+
+            singleInstance.ActivationReceived += OnActivationReceived;
+
+            // Load preferences and build the localizer before the first window so the
+            // very first frame already uses the persisted language and theme (no flash).
+            await GetService<LocalSettingsService>().LoadAsync();
+            await GetService<LocalizationService>().InitializeAsync();
+
+            var themeSelector = GetService<ThemeSelectorService>();
+            await themeSelector.InitializeAsync();
+
+            var tray = GetService<TrayService>();
+            var window = new MainWindow();
+            MainWindow = window;
+
+            // MainWindow.xaml may either declare the shell directly or stay empty;
+            // in the latter case create it from the container.
+            if (window.Content is not ShellPage shellPage)
+            {
+                shellPage = GetService<ShellPage>();
+                window.Content = shellPage;
+            }
+
+            shellPage.AttachCustomTitleBar();
+            themeSelector.ApplyToMainWindow();
+            window.AppWindow.Closing += OnAppWindowClosing;
+            window.Closed += async (_, _) => await ShutdownHostAsync();
+            if (!HasFlag("--background")) window.Activate();
+
+            tray.Attach(WinRT.Interop.WindowNative.GetWindowHandle(window));
+            tray.OpenMainWindowRequested += (_, _) => ShowAndActivateMainWindow();
+            tray.QuickPasteRequested += (_, _) => GetService<QuickPasteCoordinator>().Toggle();
+            tray.ToggleCaptureRequested += (_, _) => _ = ToggleCaptureAsync();
+            tray.OpenSettingsRequested += (_, _) => OpenSettingsFromTray();
+            tray.ExitRequested += (_, _) => RequestExplicitExit();
+            GetService<PolicyStore>().Changed += (_, _) => RefreshTray();
+            RefreshTray();
+
+            _ = InitializeShellAsync();
+            _ = StartClipboardRuntimeAsync();
         }
-
-        singleInstance.ActivationReceived += OnActivationReceived;
-        var tray = GetService<TrayService>();
-        var window = new MainWindow();
-        MainWindow = window;
-        window.AppWindow.Closing += OnAppWindowClosing;
-        window.Closed += async (_, _) => await ShutdownHostAsync();
-        if (!HasFlag("--background")) window.Activate();
-
-        tray.Attach(WinRT.Interop.WindowNative.GetWindowHandle(window));
-        tray.OpenMainWindowRequested += (_, _) => ShowAndActivateMainWindow();
-        tray.QuickPasteRequested += (_, _) => GetService<QuickPasteCoordinator>().Toggle();
-        tray.ToggleCaptureRequested += (_, _) => _ = ToggleCaptureAsync();
-        tray.OpenSettingsRequested += (_, _) => OpenSettingsFromTray();
-        tray.ExitRequested += (_, _) => RequestExplicitExit();
-        GetService<PolicyStore>().Changed += (_, _) => RefreshTray();
-        RefreshTray();
-
-        _ = InitializeShellAsync();
-        _ = StartClipboardRuntimeAsync();
+        catch (Exception)
+        {
+            // A startup failure must not leave a window-less, tray-less process alive.
+            if (MainWindow is null)
+            {
+                Exit();
+            }
+        }
     }
 
     private void OnActivationReceived(object? sender, ActivationCommand command)
@@ -185,10 +240,6 @@ public partial class App : Application
     {
         try
         {
-            var themeSelector = GetService<ThemeSelectorService>();
-            await themeSelector.InitializeAsync();
-            themeSelector.ApplyToMainWindow();
-
             var logStore = GetService<LogStoreBridge>();
             logStore.Push(new NativeLog.StoreLogRecord(
                 DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
@@ -292,6 +343,7 @@ public partial class App : Application
             new LocalUnlockStore(provider.GetRequiredService<ISecretBackend>()));
         services.AddSingleton<ProfileUnlockOrchestrator>();
         services.AddSingleton(new LocalSettingsService(paths.AppDataDir));
+        services.AddSingleton<LocalizationService>();
         services.AddSingleton(new LogStoreBridge(paths.LogDir));
 
         // M5.2-M5.8 stores/event pipeline, clipboard, transfers, power signals, Monaco host.

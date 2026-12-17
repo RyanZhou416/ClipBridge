@@ -1,17 +1,29 @@
+using System.Diagnostics;
 using System.Text;
+
+using ClipBridgeShell_CS.Core.Services;
+
+using Microsoft.UI.Xaml.Controls;
+
 using NativeCore = global::ClipBridge.Native.Core;
+using NativeLog = global::ClipBridge.Native.LogStore;
 
 namespace ClipBridgeShell_CS.ViewModels;
 
 // Maintenance & security actions: GC, account password rotation, data backup
 // export/restore, and encrypted identity bundle export/import. Secrets are only
-// passed through to Core and are never stored, logged, or echoed back.
+// passed through to Core and are never stored, logged, or echoed back. Also owns
+// diagnostics copying, cache cleanup and the data-directory shortcut.
 public sealed partial class SettingsViewModel
 {
     private int _gcScopeIndex;
     private bool _maintenanceBusy;
     private string _maintenanceStatusText = string.Empty;
     private bool _includeBlobs = true;
+    private string _diagnosticsCoreState = string.Empty;
+    private string _diagnosticsPathsSummary = string.Empty;
+    private string _diagnosticsHotkeyState = string.Empty;
+    private string _diagnosticsLogStats = string.Empty;
     public int GcScopeIndex
     {
         get => _gcScopeIndex;
@@ -20,13 +32,46 @@ public sealed partial class SettingsViewModel
     public bool IncludeBlobs
     {
         get => _includeBlobs;
-        set => SetProperty(ref _includeBlobs, value);
+        set
+        {
+            if (SetProperty(ref _includeBlobs, value)) OnPropertyChanged(nameof(IncludeBlobsChecked));
+        }
+    }
+    public bool? IncludeBlobsChecked
+    {
+        get => _includeBlobs;
+        set
+        {
+            var next = value ?? false;
+            if (next == _includeBlobs) return;
+            IncludeBlobs = next;
+        }
     }
 
     public string MaintenanceStatusText
     {
         get => _maintenanceStatusText;
         private set => SetProperty(ref _maintenanceStatusText, value);
+    }
+    public string DiagnosticsCoreState
+    {
+        get => _diagnosticsCoreState;
+        private set => SetProperty(ref _diagnosticsCoreState, value);
+    }
+    public string DiagnosticsPathsSummary
+    {
+        get => _diagnosticsPathsSummary;
+        private set => SetProperty(ref _diagnosticsPathsSummary, value);
+    }
+    public string DiagnosticsHotkeyState
+    {
+        get => _diagnosticsHotkeyState;
+        private set => SetProperty(ref _diagnosticsHotkeyState, value);
+    }
+    public string DiagnosticsLogStats
+    {
+        get => _diagnosticsLogStats;
+        private set => SetProperty(ref _diagnosticsLogStats, value);
     }
     public bool CanRunMaintenance => IsCoreReady && !_maintenanceBusy;
     public async Task RunGcAsync()
@@ -264,10 +309,120 @@ public sealed partial class SettingsViewModel
         }
     }
 
+    public async Task ClearLocalCacheAsync()
+    {
+        if (!CanRunMaintenance) return;
+        SetMaintenanceBusy(true);
+        MaintenanceStatusText = "正在清理本地缓存…";
+        try
+        {
+            var report = await Core.TriggerGcAsync(NativeCore.GcScope.Cache).ConfigureAwait(true);
+            MaintenanceStatusText = $"本地缓存已清理：释放 {TransferTaskItemView.FormatBytes(report.TotalBytesFreed)}。";
+        }
+        catch (Exception error)
+        {
+            MaintenanceStatusText = "清理本地缓存失败: " + DevicesViewModel.DescribeCoreError(error);
+        }
+        finally
+        {
+            SetMaintenanceBusy(false);
+        }
+    }
+
+    public Task OpenDataDirectoryAsync()
+    {
+        try
+        {
+            var path = _paths.DataRoot;
+            if (!Directory.Exists(path))
+            {
+                SetBanner("数据目录不存在", path, InfoBarSeverity.Warning);
+                return Task.CompletedTask;
+            }
+            Process.Start(new ProcessStartInfo { FileName = path, UseShellExecute = true });
+        }
+        catch (Exception error)
+        {
+            SetBanner("无法打开数据目录", $"{error.GetType().Name}: {error.Message}", InfoBarSeverity.Warning);
+        }
+        return Task.CompletedTask;
+    }
+
+    public async Task CopyDiagnosticsAsync()
+    {
+        NativeLog.LogStats? stats = null;
+        try
+        {
+            stats = _logStore.Stats();
+        }
+        catch (Exception)
+        {
+            // Diagnostics still copy when the log store cannot report stats.
+        }
+
+        var version = typeof(SettingsViewModel).Assembly.GetName().Version?.ToString() ?? "unknown";
+        var summary = LogExportFormatter.BuildDiagnosticsSummary(
+            version,
+            Core.ProfileId ?? "(none)",
+            Core.EndpointId ?? "(none)",
+            Core.State.ToString(),
+            _policyStore.Current,
+            stats);
+        var result = await _clipboard.WriteInternalTextAsync(summary).ConfigureAwait(true);
+        if (result.Succeeded)
+        {
+            SetBanner(
+                "已复制诊断信息",
+                "诊断信息已复制（内部写入，不产生剪贴板历史）。",
+                InfoBarSeverity.Informational);
+        }
+        else
+        {
+            SetBanner("复制失败", result.ErrorMessage ?? "无法写入剪贴板。", InfoBarSeverity.Warning);
+        }
+    }
+
     private void SetMaintenanceBusy(bool busy)
     {
         _maintenanceBusy = busy;
         OnPropertyChanged(nameof(CanRunMaintenance));
+    }
+
+    private void RefreshDiagnostics()
+    {
+        var appVersion = typeof(SettingsViewModel).Assembly.GetName().Version?.ToString() ?? "unknown";
+        DiagnosticsCoreState =
+            $"CoreState: {Core.State} · Core {CoreVersionText} · App {appVersion} · Profile {Core.ProfileId ?? "(none)"}";
+        var portable = _paths.IsPortable ? Environment.NewLine + "portable: true" : string.Empty;
+        DiagnosticsPathsSummary =
+            $"data_root: {_paths.DataRoot}{Environment.NewLine}"
+            + $"log_dir: {_paths.LogDir}{Environment.NewLine}"
+            + $"app_data_dir: {_paths.AppDataDir}{portable}";
+        RefreshHotkeyDiagnostic();
+        DiagnosticsLogStats = ReadLogStats();
+    }
+
+    private void RefreshHotkeyDiagnostic()
+    {
+        var hotkey = _settings.Current.HotkeyToggleQuickPaste;
+        DiagnosticsHotkeyState = _quickPaste.IsHotkeyRegistered
+            ? $"HotkeyState: Registered ({hotkey})"
+            : $"HotkeyState: NotRegistered/Conflict ({hotkey})";
+    }
+
+    private string ReadLogStats()
+    {
+        try
+        {
+            var stats = _logStore.Stats();
+            return $"LogStore: {(_logStore.IsAvailable ? "Available" : "Unavailable")}"
+                + $" · rows={stats.TotalRows} · db_bytes={stats.DbBytes}"
+                + $" · dropped={stats.DroppedTotal} · flush_failures={stats.FlushFailures}";
+        }
+        catch (Exception error)
+        {
+            return $"LogStore: Unavailable ({error.GetType().Name})";
+        }
     }
 
     private static string FormatReceipt(string prefix, NativeCore.MaintenanceReceipt receipt, string detail)

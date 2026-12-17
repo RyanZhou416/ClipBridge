@@ -2,9 +2,14 @@ using ClipBridgeShell_CS.ViewModels;
 
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Data;
+using Microsoft.UI.Xaml.Media;
 
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage.Pickers;
+using Windows.UI;
+
+using NativeCore = global::ClipBridge.Native.Core;
 
 namespace ClipBridgeShell_CS.Views;
 
@@ -127,6 +132,16 @@ public sealed partial class TransfersPage : Page
         await ShowApprovalDialogAsync(item);
     }
 
+    private async void OnAcceptPendingClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.FirstPendingApproval is { } item) await ViewModel.AcceptAsync(item);
+    }
+
+    private async void OnRejectPendingClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.FirstPendingApproval is { } item) await ViewModel.RejectAsync(item);
+    }
+
     private async void OnAcceptClick(object sender, RoutedEventArgs e)
     {
         if (ItemFromSender(sender) is { } item) await ViewModel.AcceptAsync(item);
@@ -171,8 +186,26 @@ public sealed partial class TransfersPage : Page
             : DataPackageOperation.None;
     }
 
+    private void OnDragLeave(object sender, DragEventArgs e) => SetSendDropHighlight(false);
+
+    private void OnSendZoneDragOver(object sender, DragEventArgs e)
+    {
+        var hasFiles = e.DataView.Contains(StandardDataFormats.StorageItems);
+        e.AcceptedOperation = hasFiles ? DataPackageOperation.Copy : DataPackageOperation.None;
+        SetSendDropHighlight(hasFiles);
+    }
+
+    private void OnSendZoneDragLeave(object sender, DragEventArgs e) => SetSendDropHighlight(false);
+
+    private void SetSendDropHighlight(bool active)
+    {
+        if (SendDropHighlight is null) return;
+        SendDropHighlight.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private async void OnDrop(object sender, DragEventArgs e)
     {
+        SetSendDropHighlight(false);
         if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
         var deferral = e.GetDeferral();
         try
@@ -211,4 +244,42 @@ public sealed partial class TransfersPage : Page
         sender is FrameworkElement element
             ? element.Tag as TransferTaskItemView ?? element.DataContext as TransferTaskItemView
             : null;
+}
+
+/// <summary>Uses the Fluent send / receive glyph for a transfer direction.</summary>
+public sealed class TransferDirectionGlyphConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, string language) =>
+        value is NativeCore.TransferDirection direction
+            && direction == NativeCore.TransferDirection.Incoming
+                ? "\uE896"
+                : "\uE898";
+
+    public object ConvertBack(object value, Type targetType, object parameter, string language) =>
+        throw new NotSupportedException();
+}
+
+/// <summary>Subtle translucent fills for the six core transfer states.</summary>
+public sealed class TransferStateBrushConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, string language)
+    {
+        var color = value is NativeCore.TransferTaskState state
+            ? state switch
+            {
+                NativeCore.TransferTaskState.Queued => Color.FromArgb(0x33, 0x9E, 0x9E, 0x9E),
+                NativeCore.TransferTaskState.Running => Color.FromArgb(0x33, 0x00, 0x78, 0xD4),
+                NativeCore.TransferTaskState.Paused => Color.FromArgb(0x33, 0xFF, 0xB9, 0x00),
+                NativeCore.TransferTaskState.Completed => Color.FromArgb(0x33, 0x10, 0x7C, 0x10),
+                NativeCore.TransferTaskState.Failed => Color.FromArgb(0x33, 0xD1, 0x34, 0x38),
+                NativeCore.TransferTaskState.Cancelled => Color.FromArgb(0x33, 0x9E, 0x9E, 0x9E),
+                _ => Color.FromArgb(0x33, 0x9E, 0x9E, 0x9E),
+            }
+            : Color.FromArgb(0x33, 0x9E, 0x9E, 0x9E);
+
+        return new SolidColorBrush(color);
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, string language) =>
+        throw new NotSupportedException();
 }

@@ -151,7 +151,7 @@
     <value>默认</value>
   </data>
   <data name="Settings_About.Text" xml:space="preserve">
-    <value>About this application</value>
+    <value>关于与诊断</value>
   </data>
   <data name="Settings_AboutDescription.Text" xml:space="preserve">
     <value>跨设备剪贴板同步工具，支持文本、图片和文件的实时共享。</value>
@@ -1129,5 +1129,128 @@
   </data>
   <data name="Settings_RestoreBackupFailed_Content" xml:space="preserve">
     <value>{0}&#10;&#10;当前数据保持不变，没有被覆盖。</value>
+  </data>
+  <data name="Shell_Transfers.Content" xml:space="preserve">
+    <value>文件传输</value>
+  </data>
+  <data name="TransfersPage_Title.Text" xml:space="preserve">
+    <value>文件传输</value>
+  </data>
+  <data name="TransfersPage_SendTitle.Text" xml:space="preserve">
+    <value>发送文件到设备</value>
+  </data>
+  <data name="TransfersPage_SendHint.Text" xml:space="preserve">
+    <value>拖拽文件到此区域，或点击下方按钮选择要发送的文件。</value>
+  </data>
+  <data name="TransfersPage_PickFilesButton.Content" xml:space="preserve">
+    <value>选择文件并发送</value>
+  </data>
+  <data name="TransfersPage_RefreshButton.Content" xml:space="preserve">
+    <value>刷新任务</value>
+  </data>
+  <data name="TransfersPage_PendingOffersTitle.Text" xml:space="preserve">
+    <value>待确认接收请求</value>
+  </data>
+  <data name="TransfersPage_TaskListTitle.Text" xml:space="preserve">
+    <value>传输任务列表</value>
+  </data>
+  <data name="DevicesPage_PairingTitle.Text" xml:space="preserve">
+    <value>设备配对与邀请</value>
+  </data>
+  <data name="DevicesPage_GenerateTicketButton.Content" xml:space="preserve">
+    <value>生成配对票据 / 二维码</value>
+  </data>
+  <data name="DevicesPage_CopyTicketButton.Content" xml:space="preserve">
+    <value>复制配对票据</value>
+  </data>
+  <data name="DevicesPage_RedeemButton.Content" xml:space="preserve">
+    <value>使用票据配对</value>
+  </data>
+  <data name="DevicesPage_PendingPairingsTitle.Text" xml:space="preserve">
+    <value>待确认配对请求（SAS 核验）</value>
+  </data>
+  <data name="Settings_DisableAcrylicStats_SettingsCard.Header" xml:space="preserve">
+    <value>禁用首页卡片亚克力</value>
+  </data>
+  <data name="Settings_DisableAcrylicStats_SettingsCard.Description" xml:space="preserve">
+    <value>关闭首页卡片与统计区的毛玻璃亚克力效果，改用实色背景以降低 GPU 合成开销</value>
+  </data>
+  <data name="Settings_EnableLogsPage_SettingsCard.Header" xml:space="preserve">
+    <value>启用日志页</value>
+  </data>
+  <data name="Settings_EnableLogsPage_SettingsCard.Description" xml:space="preserve">
+    <value>在左侧导航栏显示日志页；关闭时释放内嵌 Monaco 视图资源</value>
+  </data>
+  <data name="Settings_QuickPasteHotkey_SettingsCard.Header" xml:space="preserve">
+    <value>QuickPaste 全局快捷键</value>
+  </data>
+  <data name="Settings_QuickPasteHotkey_SettingsCard.Description" xml:space="preserve">
+    <value>在任意应用中呼出快速粘贴悬浮窗（默认 Alt+V）</value>
+  </data>
+  <data name="Settings_AccountSecurity.Text" xml:space="preserve">
+    <value>账号、安全与备份维护</value>
+  </data>
+  <data name="Settings_ChangePassword_SettingsCard.Header" xml:space="preserve">
+    <value>修改账号口令</value>
+  </data>
+  <data name="Settings_ChangePassword_SettingsCard.Description" xml:space="preserve">
+    <value>轮换本机与同步空间的账号口令（需要当前口令）</value>
+  </data>
+  <data name="Settings_LockProfile_SettingsCard.Header" xml:space="preserve">
+    <value>锁定当前 Profile</value>
+  </data>
+  <data name="Settings_LockProfile_SettingsCard.Description" xml:space="preserve">
+    <value>立即锁定当前 Profile 并要求重新输入口令解锁</value>
+  </data>
+  <data name="Settings_BackupData_SettingsCard.Header" xml:space="preserve">
+    <value>在线数据备份与恢复</value>
+  </data>
+  <data name="Settings_BackupData_SettingsCard.Description" xml:space="preserve">
+    <value>导出或恢复包含历史与元数据的备份归档（支持可选加密口令）</value>
+  </data>
+  <data name="Settings_IdentityBundle_SettingsCard.Header" xml:space="preserve">
+    <value>身份迁移包（.cbid）</value>
+  </data>
+  <data name="Settings_IdentityBundle_SettingsCard.Description" xml:space="preserve">
+    <value>导出或导入加密的 .cbid 身份迁移包以迁移账号身份</value>
+  </data>
+  <data name="Settings_Diagnostics_SettingsCard.Header" xml:space="preserve">
+    <value>运行状态与脱敏诊断</value>
+  </data>
+  <data name="Settings_CopyDiagnostics_Button.Content" xml:space="preserve">
+    <value>复制诊断信息</value>
+  </data>
+  <data name="Settings_SyncPolicy.Text" xml:space="preserve">
+    <value>同步与传输策略</value>
+  </data>
+  <data name="Settings_CaptureEnabled_SettingsCard.Header" xml:space="preserve">
+    <value>剪贴板采集</value>
+  </data>
+  <data name="Settings_CaptureEnabled_SettingsCard.Description" xml:space="preserve">
+    <value>监听系统剪贴板变化并写入本地历史</value>
+  </data>
+  <data name="Settings_SharingEnabled_SettingsCard.Header" xml:space="preserve">
+    <value>跨设备同步共享</value>
+  </data>
+  <data name="Settings_SharingEnabled_SettingsCard.Description" xml:space="preserve">
+    <value>允许与已信任设备自动同步剪贴板更新</value>
+  </data>
+  <data name="Settings_SizeLimits_SettingsCard.Header" xml:space="preserve">
+    <value>同步体积与历史上限</value>
+  </data>
+  <data name="Settings_SizeLimits_SettingsCard.Description" xml:space="preserve">
+    <value>配置单条剪贴板同步限制、缓存预算与保留策略</value>
+  </data>
+  <data name="Settings_TransferPolicy_SettingsCard.Header" xml:space="preserve">
+    <value>定向文件接收策略</value>
+  </data>
+  <data name="Settings_TransferPolicy_SettingsCard.Description" xml:space="preserve">
+    <value>控制已信任设备发送文件时是手动确认还是自动接收</value>
+  </data>
+  <data name="AuthGate_CreateTitle.Text" xml:space="preserve">
+    <value>创建你的 ClipBridge 身份</value>
+  </data>
+  <data name="AuthGate_UnlockTitle.Text" xml:space="preserve">
+    <value>解锁当前 Profile</value>
   </data>
 </root>

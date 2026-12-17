@@ -1,89 +1,230 @@
 <Page
     x:Class="ClipBridgeShell_CS.Views.LogsPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:l="using:WinUI3Localizer">
 
-    <Grid Padding="32" RowSpacing="10">
+    <Grid Padding="12" RowSpacing="8">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <Grid Grid.Row="0" ColumnSpacing="12">
+        <!-- Search + command toolbar. -->
+        <Grid Grid.Row="0" ColumnSpacing="8">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <StackPanel Orientation="Horizontal" Spacing="12">
-                <TextBlock VerticalAlignment="Center" Style="{StaticResource PageTitleStyle}" Text="{x:Bind ViewModel.Title}" />
-                <TextBlock VerticalAlignment="Center" Opacity="0.7" Text="{x:Bind ViewModel.FollowingText, Mode=OneWay}" />
-            </StackPanel>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
-                <Button Click="OnRefreshClick" Content="刷新" />
-                <Button Click="OnExportCsvClick" Content="导出 CSV" />
-                <Button Click="OnCopyDiagnosticsClick" Content="复制诊断信息" />
-                <Button Click="OnPruneOldClick" Content="清理 7 天前日志" />
-            </StackPanel>
+
+            <TextBox
+                x:Name="SearchBox"
+                Grid.Column="0"
+                MinWidth="160"
+                VerticalAlignment="Center"
+                Text="{x:Bind ViewModel.Keyword, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                l:Uids.Uid="LogsPage_SearchBox" />
+
+            <CommandBar
+                Grid.Column="1"
+                Background="Transparent"
+                DefaultLabelPosition="Right"
+                IsDynamicOverflowEnabled="True">
+                <AppBarButton
+                    x:Name="RefreshButton"
+                    Click="OnRefreshClick"
+                    l:Uids.Uid="LogsPage_RefreshButton.Label">
+                    <AppBarButton.Icon>
+                        <FontIcon Glyph="&#xE72C;" />
+                    </AppBarButton.Icon>
+                </AppBarButton>
+                <AppBarButton
+                    x:Name="ExportButton"
+                    Click="OnExportCsvClick"
+                    l:Uids.Uid="LogsPage_ExportCsvButton.Label">
+                    <AppBarButton.Icon>
+                        <FontIcon Glyph="&#xE74E;" />
+                    </AppBarButton.Icon>
+                </AppBarButton>
+                <AppBarButton
+                    x:Name="CopyDiagnosticsButton"
+                    Click="OnCopyDiagnosticsClick"
+                    l:Uids.Uid="ShellPage_Menu_CopyDiagnostics.Label">
+                    <AppBarButton.Icon>
+                        <FontIcon Glyph="&#xE8C8;" />
+                    </AppBarButton.Icon>
+                </AppBarButton>
+                <AppBarButton
+                    x:Name="ClearFiltersButton"
+                    Click="OnClearFiltersClick"
+                    l:Uids.Uid="LogsPage_ResetFiltersButton.Label">
+                    <AppBarButton.Icon>
+                        <FontIcon Glyph="&#xE894;" />
+                    </AppBarButton.Icon>
+                </AppBarButton>
+                <CommandBar.SecondaryCommands>
+                    <AppBarButton
+                        x:Name="PruneOldButton"
+                        Click="OnPruneOldClick"
+                        Label="清理 7 天前日志">
+                        <AppBarButton.Icon>
+                            <FontIcon Glyph="&#xE74D;" />
+                        </AppBarButton.Icon>
+                    </AppBarButton>
+                </CommandBar.SecondaryCommands>
+            </CommandBar>
         </Grid>
 
-        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8">
-            <ComboBox Width="120" SelectedIndex="{x:Bind ViewModel.LevelIndex, Mode=TwoWay}">
-                <ComboBoxItem Content="Trace" />
-                <ComboBoxItem Content="Debug" />
-                <ComboBoxItem Content="Info" />
-                <ComboBoxItem Content="Warn" />
-                <ComboBoxItem Content="Error" />
-            </ComboBox>
-            <ComboBox Width="150" SelectedIndex="{x:Bind ViewModel.SourceIndex, Mode=TwoWay}">
-                <ComboBoxItem Content="全部来源" />
-                <ComboBoxItem Content="Core" />
-                <ComboBoxItem Content="HostILogger" />
-                <ComboBoxItem Content="OsLog" />
-                <ComboBoxItem Content="Bootstrap" />
-                <ComboBoxItem Content="LogStore" />
-            </ComboBox>
-            <TextBox
-                Width="160"
-                PlaceholderText="模块前缀"
-                Text="{x:Bind ViewModel.ModulePrefix, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-            <TextBox
-                Width="200"
-                PlaceholderText="关键字"
-                Text="{x:Bind ViewModel.Keyword, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-            <ToggleSwitch
-                OnContent="跟随最新"
-                OffContent="暂停跟随"
-                IsOn="{x:Bind ViewModel.FollowTail, Mode=TwoWay}" />
-            <TextBlock VerticalAlignment="Center" FontSize="12" Opacity="0.65" Text="筛选在点击刷新后应用" />
-        </StackPanel>
+        <!-- Horizontal filter chip strip. -->
+        <ScrollViewer
+            Grid.Row="1"
+            HorizontalScrollBarVisibility="Auto"
+            HorizontalScrollMode="Auto"
+            VerticalScrollBarVisibility="Disabled"
+            VerticalScrollMode="Disabled">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <TextBlock
+                        VerticalAlignment="Center"
+                        FontSize="12"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        l:Uids.Uid="LogsFilter_Level.Text" />
+                    <ComboBox Width="110" SelectedIndex="{x:Bind ViewModel.LevelIndex, Mode=TwoWay}">
+                        <ComboBoxItem l:Uids.Uid="LogsLevelFilter_LevelTrace" />
+                        <ComboBoxItem l:Uids.Uid="LogsLevelFilter_LevelDebug" />
+                        <ComboBoxItem l:Uids.Uid="LogsLevelFilter_LevelInfo" />
+                        <ComboBoxItem l:Uids.Uid="LogsLevelFilter_LevelWarn" />
+                        <ComboBoxItem l:Uids.Uid="LogsLevelFilter_LevelError" />
+                    </ComboBox>
+                </StackPanel>
 
-        <StackPanel Grid.Row="2" Spacing="2">
-            <TextBlock FontSize="12" Opacity="0.75" Text="{x:Bind ViewModel.StatsText, Mode=OneWay}" TextWrapping="Wrap" />
-            <TextBlock FontSize="12" Text="{x:Bind ViewModel.StatusText, Mode=OneWay}" TextWrapping="Wrap" />
-            <TextBlock
-                FontSize="12"
-                Foreground="{ThemeResource SystemFillColorCautionBrush}"
-                Text="{x:Bind ViewModel.FallbackNotice, Mode=OneWay}"
-                TextWrapping="Wrap"
-                Visibility="{x:Bind ViewModel.FallbackVisibility, Mode=OneWay}" />
-        </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <TextBlock
+                        VerticalAlignment="Center"
+                        FontSize="12"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        l:Uids.Uid="LogsFilter_Component.Text" />
+                    <ComboBox Width="150" SelectedIndex="{x:Bind ViewModel.SourceIndex, Mode=TwoWay}">
+                        <ComboBoxItem Content="全部来源" />
+                        <ComboBoxItem Content="Core" />
+                        <ComboBoxItem Content="HostILogger" />
+                        <ComboBoxItem Content="OsLog" />
+                        <ComboBoxItem Content="Bootstrap" />
+                        <ComboBoxItem Content="LogStore" />
+                    </ComboBox>
+                </StackPanel>
 
-        <Grid Grid.Row="3">
-            <Grid x:Name="EditorContainer" />
-            <ScrollViewer
-                HorizontalScrollBarVisibility="Auto"
-                VerticalScrollBarVisibility="Auto"
-                Visibility="{x:Bind ViewModel.FallbackVisibility, Mode=OneWay}">
                 <TextBox
-                    AcceptsReturn="True"
-                    FontFamily="Consolas"
-                    FontSize="13"
-                    IsReadOnly="True"
-                    Text="{x:Bind ViewModel.FallbackText, Mode=OneWay}"
-                    TextWrapping="NoWrap" />
-            </ScrollViewer>
+                    Width="170"
+                    VerticalAlignment="Center"
+                    PlaceholderText="模块前缀"
+                    Text="{x:Bind ViewModel.ModulePrefix, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+
+                <ToggleButton
+                    x:Name="FollowButton"
+                    VerticalAlignment="Center"
+                    IsChecked="{x:Bind ViewModel.FollowTail, Mode=TwoWay}"
+                    l:Uids.Uid="LogsPage_Follow.Content" />
+
+                <TextBlock
+                    VerticalAlignment="Center"
+                    FontSize="12"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Text="筛选在点击刷新后应用" />
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- Monaco document surface + compact status strip. -->
+        <Grid Grid.Row="2" RowSpacing="4">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <Border
+                Grid.Row="0"
+                Background="{ThemeResource LayerFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                CornerRadius="8">
+                <Grid>
+                    <Grid x:Name="EditorContainer" />
+                    <ScrollViewer
+                        HorizontalScrollBarVisibility="Auto"
+                        VerticalScrollBarVisibility="Auto"
+                        Visibility="{x:Bind ViewModel.FallbackVisibility, Mode=OneWay}">
+                        <TextBox
+                            AcceptsReturn="True"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            FontFamily="Consolas"
+                            FontSize="13"
+                            IsReadOnly="True"
+                            Text="{x:Bind ViewModel.FallbackText, Mode=OneWay}"
+                            TextWrapping="NoWrap" />
+                    </ScrollViewer>
+                </Grid>
+            </Border>
+
+            <Grid Grid.Row="1" ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Spacing="2">
+                    <TextBlock
+                        FontSize="12"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Text="{x:Bind ViewModel.StatsText, Mode=OneWay}"
+                        TextTrimming="CharacterEllipsis" />
+                    <TextBlock
+                        FontSize="12"
+                        Text="{x:Bind ViewModel.StatusText, Mode=OneWay}"
+                        TextWrapping="Wrap" />
+                    <TextBlock
+                        FontSize="12"
+                        Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                        Text="{x:Bind ViewModel.FallbackNotice, Mode=OneWay}"
+                        TextWrapping="Wrap"
+                        Visibility="{x:Bind ViewModel.FallbackVisibility, Mode=OneWay}" />
+                </StackPanel>
+
+                <TextBlock
+                    Grid.Column="1"
+                    VerticalAlignment="Top"
+                    FontSize="12"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Text="{x:Bind ViewModel.FollowingText, Mode=OneWay}" />
+            </Grid>
         </Grid>
+
+        <!-- Collapsed-by-default details/status section; keeps the editor area dominant. -->
+        <Expander
+            Grid.Row="3"
+            HorizontalAlignment="Stretch"
+            HorizontalContentAlignment="Stretch"
+            IsExpanded="False">
+            <Expander.Header>
+                <TextBlock
+                    FontWeight="SemiBold"
+                    l:Uids.Uid="LogsPage_Details.Text" />
+            </Expander.Header>
+            <StackPanel Spacing="4">
+                <TextBlock
+                    FontSize="12"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    TextWrapping="Wrap"
+                    l:Uids.Uid="LogsPage_DetailsEmpty.Text" />
+                <TextBlock
+                    FontSize="12"
+                    Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                    Text="{x:Bind ViewModel.FallbackNotice, Mode=OneWay}"
+                    TextWrapping="Wrap"
+                    Visibility="{x:Bind ViewModel.FallbackVisibility, Mode=OneWay}" />
+            </StackPanel>
+        </Expander>
     </Grid>
 </Page>

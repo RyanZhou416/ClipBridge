@@ -12,6 +12,10 @@ public sealed record HostPreferences
 
     public string Language { get; init; } = "System";
 
+    public string BackgroundImagePath { get; init; } = string.Empty;
+
+    public bool DisableAcrylicOnStatsCards { get; init; } = false;
+
     public string CloseBehavior { get; init; } = "MinimizeToTray";
 
     public bool ShowFirstCloseHint { get; init; } = true;
