@@ -10,6 +10,7 @@ mod runtime;
 mod session;
 mod state;
 mod sync_session;
+mod task_session;
 
 pub use manager::MeshManager;
 

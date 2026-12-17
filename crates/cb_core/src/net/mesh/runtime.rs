@@ -1,10 +1,11 @@
 //! Endpoint/Router binding, managed reconnect loop and expired pending-trust pruning.
 
+use std::net::SocketAddr;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
-use iroh::endpoint::presets;
+use iroh::endpoint::{presets, PortmapperConfig};
 use iroh::protocol::Router;
 use iroh::{Endpoint, EndpointAddr, RelayMode, SecretKey};
 use tokio_util::sync::CancellationToken;
@@ -46,9 +47,22 @@ pub(crate) async fn bind_endpoint(
 			RelayMode::Custom(map)
 		}
 	};
-	builder = builder.relay_mode(relay_mode);
-	if policy.mdns_enabled {
-		builder = builder.address_lookup(iroh_mdns_address_lookup::MdnsAddressLookup::builder());
+	if loopback_only_from_env() {
+		builder = builder
+			.clear_ip_transports()
+			.bind_addr(SocketAddr::from(([127, 0, 0, 1], 0)))
+			.map_err(|error| {
+				shared.log(LogLevel::Warn, &format!("bind loopback failed: {error}"));
+				CoreError::NetworkUnavailable
+			})?
+			.portmapper_config(PortmapperConfig::Disabled)
+			.relay_mode(RelayMode::Disabled);
+	} else {
+		builder = builder.relay_mode(relay_mode);
+		if policy.mdns_enabled {
+			builder =
+				builder.address_lookup(iroh_mdns_address_lookup::MdnsAddressLookup::builder());
+		}
 	}
 	let endpoint = match builder.bind().await {
 		Ok(endpoint) => endpoint,
@@ -235,4 +249,13 @@ pub(crate) async fn reconnect_loop(
 			_ = shared.cancel.cancelled() => break,
 		}
 	}
+}
+
+fn loopback_only_from_env() -> bool {
+	std::env::var_os("CB_TEST_LOOPBACK_ONLY")
+		.and_then(|value| value.into_string().ok())
+		.is_some_and(|value| {
+			let trimmed = value.trim();
+			trimmed == "1" || trimmed.eq_ignore_ascii_case("true")
+		})
 }

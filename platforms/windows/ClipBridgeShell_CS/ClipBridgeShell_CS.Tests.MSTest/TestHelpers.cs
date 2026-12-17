@@ -1,11 +1,24 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using ClipBridgeShell_CS.Core.Models;
 using ClipBridgeShell_CS.Core.Services;
 
 using NativeCore = global::ClipBridge.Native.Core;
 
 namespace ClipBridgeShell_CS.Tests.MSTest;
+
+internal static class TestProcessEnvironment
+{
+    [ModuleInitializer]
+    internal static void Initialize()
+    {
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CB_TEST_LOOPBACK_ONLY")))
+        {
+            Environment.SetEnvironmentVariable("CB_TEST_LOOPBACK_ONLY", "1");
+        }
+    }
+}
 
 internal static class TestData
 {

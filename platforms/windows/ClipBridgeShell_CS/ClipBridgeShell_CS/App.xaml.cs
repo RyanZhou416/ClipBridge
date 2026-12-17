@@ -121,8 +121,9 @@ public partial class App : Application
 
     private async Task ShutdownHostAsync()
     {
-        // Stop order: QuickPaste -> ClipboardAdapter -> CoreEventPump (in the runtime),
-        // then CoreLifecycleHost, then the independent log store.
+        // Stop order: QuickPaste -> ClipboardAdapter -> SystemPowerSignalBridge ->
+        // LogWebViewHost.RecycleNow() -> CoreEventPump (in the runtime), then
+        // CoreLifecycleHost, then the independent log store.
         try
         {
             await GetService<ShellClipboardRuntime>().ShutdownAsync();
@@ -172,11 +173,12 @@ public partial class App : Application
         services.AddSingleton(new LocalSettingsService(paths.AppDataDir));
         services.AddSingleton(new LogStoreBridge(paths.LogDir));
 
-        // M5.2 stores/event pipeline, M5.3 clipboard write path and M5.5 peer store.
+        // M5.2-M5.8 stores/event pipeline, clipboard, transfers, power signals, Monaco host.
         services.AddSingleton<HistoryStore>();
         services.AddSingleton<PolicyStore>();
         services.AddSingleton<ContentStore>();
         services.AddSingleton<PeerStore>();
+        services.AddSingleton<TransferStore>();
         services.AddSingleton<CoreFetchAwaiter>();
         services.AddSingleton<CoreEventPump>();
         services.AddSingleton<ClipboardEchoGuard>();
@@ -184,6 +186,8 @@ public partial class App : Application
         services.AddSingleton<ClipboardAdapter>();
         services.AddSingleton<QuickPasteViewModel>();
         services.AddSingleton<QuickPasteCoordinator>();
+        services.AddSingleton<SystemPowerSignalBridge>();
+        services.AddSingleton<LogWebViewHost>();
         services.AddSingleton<ShellClipboardRuntime>();
 
         services.AddSingleton(provider =>

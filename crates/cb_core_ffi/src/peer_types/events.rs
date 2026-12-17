@@ -9,6 +9,7 @@ use cb_core::api as core_api;
 use crate::clipboard_types::{FetchFailureReason, HistoryItem};
 use crate::peer_types::{PeerInfo, SpaceInfo, SyncPeerState};
 use crate::policy_types::ProfilePolicy;
+use crate::transfer_types::{TaskErrorCode, TransferDirection, TransferTaskState};
 use crate::types::CorePhase;
 
 macro_rules! to_ffi_arms {
@@ -19,7 +20,7 @@ macro_rules! to_ffi_arms {
 					$($field: $field.into(),)*
 				},
 			)+
-			_ => unreachable!("SpacesUpdated is converted explicitly"),
+			_ => unreachable!("explicitly converted event variants"),
 		}
 	};
 }
@@ -32,7 +33,7 @@ macro_rules! to_core_arms {
 					$($field: $field.into(),)*
 				},
 			)+
-			_ => unreachable!("SpacesUpdated is converted explicitly"),
+			_ => unreachable!("explicitly converted event variants"),
 		}
 	};
 }
@@ -74,6 +75,14 @@ pub enum CoreEvent {
 		size_bytes: u64,
 		durable: bool,
 	},
+	FetchProgress {
+		fetch_id: String,
+		item_id: String,
+		rep_index: u32,
+		blake3_hex: String,
+		bytes_done: u64,
+		total_bytes: u64,
+	},
 	FetchFailed {
 		fetch_id: String,
 		item_id: String,
@@ -104,6 +113,30 @@ pub enum CoreEvent {
 		state: SyncPeerState,
 		last_sync_ms: i64,
 	},
+	TaskUpdated {
+		task_id: String,
+		endpoint_id: String,
+		direction: TransferDirection,
+		state: TransferTaskState,
+		reason: Option<String>,
+		files_total: u32,
+		files_done: u32,
+		files_failed: u32,
+		bytes_total: u64,
+		bytes_done: u64,
+		retry_count: u32,
+		error_code: Option<TaskErrorCode>,
+		current_transfer_id: Option<String>,
+	},
+	TransferProgress {
+		transfer_id: String,
+		task_id: Option<String>,
+		direction: Option<TransferDirection>,
+		item_id: Option<String>,
+		rep_index: Option<u32>,
+		bytes_done: u64,
+		total_bytes: u64,
+	},
 	AccountPasswordRotated {
 		endpoint_id: String,
 	},
@@ -123,6 +156,52 @@ impl From<core_api::CoreEvent> for CoreEvent {
 			core_api::CoreEvent::SpacesUpdated { spaces } => Self::SpacesUpdated {
 				spaces: spaces.into_iter().map(Into::into).collect(),
 			},
+			core_api::CoreEvent::TaskUpdated {
+				task_id,
+				endpoint_id,
+				direction,
+				state,
+				reason,
+				files_total,
+				files_done,
+				files_failed,
+				bytes_total,
+				bytes_done,
+				retry_count,
+				error_code,
+				current_transfer_id,
+			} => Self::TaskUpdated {
+				task_id,
+				endpoint_id,
+				direction: direction.into(),
+				state: state.into(),
+				reason,
+				files_total,
+				files_done,
+				files_failed,
+				bytes_total,
+				bytes_done,
+				retry_count,
+				error_code: error_code.map(Into::into),
+				current_transfer_id,
+			},
+			core_api::CoreEvent::TransferProgress {
+				transfer_id,
+				task_id,
+				direction,
+				item_id,
+				rep_index,
+				bytes_done,
+				total_bytes,
+			} => Self::TransferProgress {
+				transfer_id,
+				task_id,
+				direction: direction.map(Into::into),
+				item_id,
+				rep_index,
+				bytes_done,
+				total_bytes,
+			},
 			value => to_ffi_arms!(
 				value;
 				PhaseChanged { phase, reason },
@@ -139,6 +218,14 @@ impl From<core_api::CoreEvent> for CoreEvent {
 					blake3_hex,
 					size_bytes,
 					durable,
+				},
+				FetchProgress {
+					fetch_id,
+					item_id,
+					rep_index,
+					blake3_hex,
+					bytes_done,
+					total_bytes,
 				},
 				FetchFailed { fetch_id, item_id, rep_index, reason, message },
 				PeerUpdated { peer },
@@ -157,6 +244,52 @@ impl From<CoreEvent> for core_api::CoreEvent {
 			CoreEvent::SpacesUpdated { spaces } => Self::SpacesUpdated {
 				spaces: spaces.into_iter().map(Into::into).collect(),
 			},
+			CoreEvent::TaskUpdated {
+				task_id,
+				endpoint_id,
+				direction,
+				state,
+				reason,
+				files_total,
+				files_done,
+				files_failed,
+				bytes_total,
+				bytes_done,
+				retry_count,
+				error_code,
+				current_transfer_id,
+			} => Self::TaskUpdated {
+				task_id,
+				endpoint_id,
+				direction: direction.into(),
+				state: state.into(),
+				reason,
+				files_total,
+				files_done,
+				files_failed,
+				bytes_total,
+				bytes_done,
+				retry_count,
+				error_code: error_code.map(Into::into),
+				current_transfer_id,
+			},
+			CoreEvent::TransferProgress {
+				transfer_id,
+				task_id,
+				direction,
+				item_id,
+				rep_index,
+				bytes_done,
+				total_bytes,
+			} => Self::TransferProgress {
+				transfer_id,
+				task_id,
+				direction: direction.map(Into::into),
+				item_id,
+				rep_index,
+				bytes_done,
+				total_bytes,
+			},
 			value => to_core_arms!(
 				value;
 				PhaseChanged { phase, reason },
@@ -173,6 +306,14 @@ impl From<CoreEvent> for core_api::CoreEvent {
 					blake3_hex,
 					size_bytes,
 					durable,
+				},
+				FetchProgress {
+					fetch_id,
+					item_id,
+					rep_index,
+					blake3_hex,
+					bytes_done,
+					total_bytes,
 				},
 				FetchFailed { fetch_id, item_id, rep_index, reason, message },
 				PeerUpdated { peer },

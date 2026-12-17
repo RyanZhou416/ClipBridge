@@ -64,6 +64,8 @@ pub(crate) struct MeshShared {
 	pub tasks: CoreTasks,
 	pub callbacks: Arc<dyn MeshCallbacks>,
 	pub shutdown: AtomicBool,
+	pub sleeping: AtomicBool,
+	pub foreground: AtomicBool,
 	pub cancel: CancellationToken,
 	pub generation: AtomicU64,
 	pub endpoint_slot: Mutex<Option<ActiveEndpoint>>,
@@ -75,6 +77,8 @@ pub(crate) struct MeshShared {
 	pub preauth: Mutex<HashMap<String, usize>>,
 	pub dialing: Mutex<HashSet<String>>,
 	pub dial_state: Mutex<HashMap<String, DialBackoff>>,
+	pub active_incoming_tasks: Mutex<HashMap<String, Arc<CancellationToken>>>,
+	pub net_signal_seq: AtomicU64,
 }
 
 impl MeshShared {

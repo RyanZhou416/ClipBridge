@@ -1,124 +1,380 @@
-using System.Globalization;
-
 using ClipBridgeShell_CS.Core.Models;
 using ClipBridgeShell_CS.Core.Services;
+using ClipBridgeShell_CS.Core.Stores;
 using ClipBridgeShell_CS.Models;
 using ClipBridgeShell_CS.Services;
+
+using Microsoft.UI.Xaml.Controls;
 
 using NativeCore = global::ClipBridge.Native.Core;
 
 namespace ClipBridgeShell_CS.ViewModels;
 
-public sealed class SettingsViewModel : CoreAwareViewModel
+/// <summary>
+/// Settings ViewModel. Core-owned policy is read only from <c>PolicyStore</c> and
+/// written only through <c>update_policy</c>; shell preferences go through
+/// <c>LocalSettingsService</c>. No policy value is mirrored as local truth.
+/// </summary>
+public sealed partial class SettingsViewModel : CoreAwareViewModel
 {
-    private readonly LocalSettingsService _settings;
-    private readonly ThemeSelectorService _themeSelector;
+    private readonly PolicyStore _policyStore;
     private readonly ProfileUnlockOrchestrator _orchestrator;
-    private NativeCore.ProfilePolicy? _policy;
-
+    private readonly LocalSettingsService _settings;
+    private readonly ILocalUnlockStore _unlockStore;
+    private double _softTextMiB, _softImageMiB, _softFilesMiB;
+    private double _hardTextMiB, _hardImageMiB, _hardFilesMiB;
+    private double _cacheMaxMiB, _historyMaxAgeDays;
+    private bool _mdnsEnabled;
+    private int _relayModeIndex;
+    private string _relayUrlsText = string.Empty;
+    private string _hotkeyInput = string.Empty;
+    private bool _isApplyingPolicy;
+    private bool _isBannerOpen;
+    private string _bannerTitle = string.Empty;
+    private string _bannerMessage = string.Empty;
+    private InfoBarSeverity _bannerSeverity = InfoBarSeverity.Informational;
+    private int _disposed;
     public SettingsViewModel(
         CoreLifecycleHost core,
+        PolicyStore policyStore,
         ProfileUnlockOrchestrator orchestrator,
         LocalSettingsService settings,
-        ThemeSelectorService themeSelector)
+        ILocalUnlockStore unlockStore)
         : base(core)
     {
-        _orchestrator = orchestrator;
-        _settings = settings;
-        _themeSelector = themeSelector;
+        _policyStore = policyStore ?? throw new ArgumentNullException(nameof(policyStore));
+        _orchestrator = orchestrator ?? throw new ArgumentNullException(nameof(orchestrator));
+        _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+        _unlockStore = unlockStore ?? throw new ArgumentNullException(nameof(unlockStore));
+        Core.StateChanged += OnCoreStateChanged;
+        _policyStore.Changed += OnPolicyChanged;
         _settings.Changed += OnSettingsChanged;
-        core.DiagnosticsChanged += OnCoreChanged;
-        RefreshPolicy();
+        RefreshPolicyProperties();
+        RefreshPreferenceProperties();
     }
-
     public string Title => "Settings";
-
-    public string StageText =>
-        "M5.1 lifecycle, Windows secure storage and live Core policy are active. Full settings editing arrives in M5.8.";
-
-    public string SettingsPath => $"Settings file: {_settings.SettingsPath}";
-
-    public string ThemeText => $"Theme: {_settings.Current.Theme}";
-
-    public string LanguageText => $"Language: {_settings.Current.Language}";
-
-    public string CloseBehaviorText => $"Close behavior: {_settings.Current.CloseBehavior}";
-
-    public string HotkeyText => $"Quick Paste hotkey: {_settings.Current.HotkeyToggleQuickPaste}";
-
-    public string AutoPasteText => $"Quick Paste auto paste: {(_settings.Current.QuickPasteAutoPaste ? "On" : "Off")}";
-
-    public string LogsPageText => $"Logs page: {(_settings.Current.EnableLogsPage ? "Enabled" : "Disabled")}";
-
-    public string LogRetentionText => $"Log retention: {_settings.Current.LogRetentionDays} days";
-
-    public string PolicyCaptureLine => _policy is null
-        ? "Capture enabled: (Core not ready)"
-        : $"Capture enabled: {(_policy.Capture.Enabled ? "On" : "Off")}";
-
-    public string PolicySyncLine => _policy is null
-        ? "Sync enabled: (Core not ready)"
-        : $"Sync enabled: {(_policy.Sync.Enabled ? "On" : "Off")}";
-
-    public string PolicyCacheLine => _policy is null
-        ? "Cache max bytes: (Core not ready)"
-        : $"Cache max bytes: {_policy.Cache.MaxBytes.ToString(CultureInfo.InvariantCulture)}";
-
-    public string PolicyDownloadDirLine => _policy is null
-        ? "Download dir: (Core not ready)"
-        : $"Download dir: {_policy.Transfer.DownloadDir}";
-
-    public Task SetThemeAsync(string themeName) => _themeSelector.SetThemeAsync(themeName);
-
+    public bool IsCoreReady => Core.State == CoreState.Ready;
+    public bool CanEditPolicy => IsCoreReady && !_isApplyingPolicy;
+    public string DownloadDirText => _policyStore.Current?.Transfer.DownloadDir ?? "(Core 未就绪)";
+    public bool CaptureEnabled
+    {
+        get => _policyStore.Current?.Capture.Enabled ?? false;
+        set
+        {
+            if (value == CaptureEnabled) return;
+            _ = ApplyCaptureAsync(value);
+        }
+    }
+    public bool AutoAcceptFromTrusted
+    {
+        get => _policyStore.Current?.Transfer.AcceptPolicy == NativeCore.TransferAcceptPolicy.AutoAcceptTrusted;
+        set
+        {
+            if (value == AutoAcceptFromTrusted) return;
+            _ = ApplyTransferAcceptAsync(value);
+        }
+    }
+    public double SoftTextMiB
+    {
+        get => _softTextMiB; set => SetProperty(ref _softTextMiB, value);
+    }
+    public double SoftImageMiB
+    {
+        get => _softImageMiB; set => SetProperty(ref _softImageMiB, value);
+    }
+    public double SoftFilesMiB
+    {
+        get => _softFilesMiB; set => SetProperty(ref _softFilesMiB, value);
+    }
+    public double HardTextMiB
+    {
+        get => _hardTextMiB; set => SetProperty(ref _hardTextMiB, value);
+    }
+    public double HardImageMiB
+    {
+        get => _hardImageMiB; set => SetProperty(ref _hardImageMiB, value);
+    }
+    public double HardFilesMiB
+    {
+        get => _hardFilesMiB; set => SetProperty(ref _hardFilesMiB, value);
+    }
+    public double CacheMaxMiB
+    {
+        get => _cacheMaxMiB; set => SetProperty(ref _cacheMaxMiB, value);
+    }
+    public double HistoryMaxAgeDays
+    {
+        get => _historyMaxAgeDays; set => SetProperty(ref _historyMaxAgeDays, value);
+    }
+    public bool MdnsEnabled
+    {
+        get => _mdnsEnabled; set => SetProperty(ref _mdnsEnabled, value);
+    }
+    public int RelayModeIndex
+    {
+        get => _relayModeIndex; set => SetProperty(ref _relayModeIndex, value);
+    }
+    public string RelayUrlsText
+    {
+        get => _relayUrlsText; set => SetProperty(ref _relayUrlsText, value);
+    }
+    public string HotkeyInput
+    {
+        get => _hotkeyInput; set => SetProperty(ref _hotkeyInput, value);
+    }
+    public string HotkeyCurrentText => $"当前热键: {_settings.Current.HotkeyToggleQuickPaste}";
+    public bool QuickPasteAutoPaste
+    {
+        get => _settings.Current.QuickPasteAutoPaste;
+        set
+        {
+            if (value == QuickPasteAutoPaste) return;
+            _ = SaveAutoPasteAsync(value);
+        }
+    }
+    public string LaunchOnStartupText => _settings.Current.LaunchOnStartup
+        ? "开机自启: 已开启（宿主偏好；真实系统自启由后续系统集成接管）"
+        : "开机自启: 未开启（宿主偏好）";
+    public bool IsBannerOpen
+    {
+        get => _isBannerOpen; private set => SetProperty(ref _isBannerOpen, value);
+    }
+    public string BannerTitle
+    {
+        get => _bannerTitle; private set => SetProperty(ref _bannerTitle, value);
+    }
+    public string BannerMessage
+    {
+        get => _bannerMessage; private set => SetProperty(ref _bannerMessage, value);
+    }
+    public InfoBarSeverity BannerSeverity
+    {
+        get => _bannerSeverity; private set => SetProperty(ref _bannerSeverity, value);
+    }
     public Task LockAsync() => _orchestrator.LockAsync(clearSavedCredential: true);
-
+    public async Task ApplyLimitsAsync()
+    {
+        var policy = _policyStore.Current;
+        if (!CanEditPolicy || policy is null) return;
+        var limits = new NativeCore.LimitsPolicy(
+            ToBytes(_softTextMiB), ToBytes(_softImageMiB), ToBytes(_softFilesMiB),
+            ToBytes(_hardTextMiB), ToBytes(_hardImageMiB), ToBytes(_hardFilesMiB));
+        await ApplyPatchAsync(
+            new NativeCore.PolicyPatch(null, limits, null, null, null, null, null, null, null, null, null),
+            "剪贴板大小限额已更新。");
+    }
+    public async Task SetDownloadDirAsync(string path)
+    {
+        var policy = _policyStore.Current;
+        if (!CanEditPolicy || policy is null || string.IsNullOrWhiteSpace(path)) return;
+        var transfer = policy.Transfer with { DownloadDir = path };
+        await ApplyPatchAsync(
+            new NativeCore.PolicyPatch(null, null, null, null, null, transfer, null, null, null, null, null),
+            "传输下载目录已更新。");
+    }
+    public async Task ApplyNetworkAsync()
+    {
+        var policy = _policyStore.Current;
+        if (!CanEditPolicy || policy is null) return;
+        var urls = _relayUrlsText
+            .Split('\r', '\n')
+            .Select(line => line.Trim())
+            .Where(line => line.Length > 0)
+            .ToArray();
+        NativeCore.RelayConfig relay = _relayModeIndex switch
+        {
+            0 => new NativeCore.RelayConfig.Disabled(),
+            1 => new NativeCore.RelayConfig.Custom(urls),
+            _ => new NativeCore.RelayConfig.Default(),
+        };
+        var network = new NativeCore.NetworkPolicy(_mdnsEnabled, relay);
+        await ApplyPatchAsync(
+            new NativeCore.PolicyPatch(null, null, null, null, null, null, null, null, null, network, null),
+            "网络策略已通过 Core 热生效。");
+    }
+    public async Task ApplyStorageAsync()
+    {
+        var policy = _policyStore.Current;
+        if (!CanEditPolicy || policy is null) return;
+        var cache = policy.Cache with { MaxBytes = ToBytes(_cacheMaxMiB) };
+        var history = policy.History with
+        {
+            MaxAgeDays = (uint)Math.Max(0, Math.Round(_historyMaxAgeDays)),
+        };
+        await ApplyPatchAsync(
+            new NativeCore.PolicyPatch(null, null, history, cache, null, null, null, null, null, null, null),
+            "存储缓存与历史保留策略已更新。");
+    }
+    public async Task SaveHotkeyAsync()
+    {
+        var text = _hotkeyInput.Trim();
+        if (!QuickPastePlacement.TryParseHotkey(text, out _, out _))
+        {
+            SetBanner("热键无效", "请使用带修饰键的组合，例如 Alt+V 或 Ctrl+Shift+V。", InfoBarSeverity.Warning);
+            return;
+        }
+        try
+        {
+            await _settings.SaveAsync(_settings.Current with { HotkeyToggleQuickPaste = text });
+            SetBanner("热键已保存", $"QuickPaste 全局热键已设置为 {text}。", InfoBarSeverity.Informational);
+        }
+        catch (Exception error)
+        {
+            SetBanner("保存失败", $"无法保存热键（{error.GetType().Name}）。", InfoBarSeverity.Warning);
+        }
+    }
+    public void DismissBanner() => IsBannerOpen = false;
     protected override void DisposeCore()
     {
-        Core.DiagnosticsChanged -= OnCoreChanged;
+        Interlocked.Exchange(ref _disposed, 1);
+        Core.StateChanged -= OnCoreStateChanged;
+        _policyStore.Changed -= OnPolicyChanged;
         _settings.Changed -= OnSettingsChanged;
         base.DisposeCore();
     }
-
-    private void OnSettingsChanged(object? sender, HostPreferences preferences)
+    private async Task ApplyCaptureAsync(bool enabled)
     {
-        RunOnUi(RefreshSettings);
-    }
-
-    private void OnCoreChanged(CoreDiagnostics diagnostics)
-    {
-        RunOnUi(RefreshPolicy);
-    }
-
-    private void RefreshSettings()
-    {
-        OnPropertyChanged(nameof(ThemeText));
-        OnPropertyChanged(nameof(LanguageText));
-        OnPropertyChanged(nameof(CloseBehaviorText));
-        OnPropertyChanged(nameof(HotkeyText));
-        OnPropertyChanged(nameof(AutoPasteText));
-        OnPropertyChanged(nameof(LogsPageText));
-        OnPropertyChanged(nameof(LogRetentionText));
-    }
-
-    private void RefreshPolicy()
-    {
-        NativeCore.ProfilePolicy? policy = null;
-        if (Core.State == CoreState.Ready)
+        var policy = _policyStore.Current;
+        if (!CanEditPolicy || policy is null)
         {
-            try
-            {
-                policy = Core.GetPolicy();
-            }
-            catch (Exception)
-            {
-                policy = null;
-            }
+            OnPropertyChanged(nameof(CaptureEnabled));
+            return;
         }
-
-        _policy = policy;
-        OnPropertyChanged(nameof(PolicyCaptureLine));
-        OnPropertyChanged(nameof(PolicySyncLine));
-        OnPropertyChanged(nameof(PolicyCacheLine));
-        OnPropertyChanged(nameof(PolicyDownloadDirLine));
+        var capture = new NativeCore.CapturePolicy(enabled, policy.Capture.MaxFilesPerList);
+        await ApplyPatchAsync(
+            new NativeCore.PolicyPatch(capture, null, null, null, null, null, null, null, null, null, null),
+            enabled ? "剪贴板采集已开启（Core 生效）。" : "剪贴板采集已关闭（Core 生效）。");
+        OnPropertyChanged(nameof(CaptureEnabled));
+    }
+    private async Task ApplyTransferAcceptAsync(bool autoAccept)
+    {
+        var policy = _policyStore.Current;
+        if (!CanEditPolicy || policy is null)
+        {
+            OnPropertyChanged(nameof(AutoAcceptFromTrusted));
+            return;
+        }
+        var transfer = policy.Transfer with
+        {
+            AcceptPolicy = autoAccept
+                ? NativeCore.TransferAcceptPolicy.AutoAcceptTrusted
+                : NativeCore.TransferAcceptPolicy.ManualApprove,
+        };
+        await ApplyPatchAsync(
+            new NativeCore.PolicyPatch(null, null, null, null, null, transfer, null, null, null, null, null),
+            autoAccept ? "已信任设备的传入任务将自动接受。" : "传入任务需要手动确认。");
+        OnPropertyChanged(nameof(AutoAcceptFromTrusted));
+    }
+    private async Task SaveAutoPasteAsync(bool enabled)
+    {
+        try
+        {
+            await _settings.SaveAsync(_settings.Current with { QuickPasteAutoPaste = enabled });
+        }
+        catch (Exception error)
+        {
+            SetBanner("保存失败", $"无法保存 QuickPaste 偏好（{error.GetType().Name}）。", InfoBarSeverity.Warning);
+        }
+        RefreshPreferenceProperties();
+    }
+    private async Task<bool> ApplyPatchAsync(NativeCore.PolicyPatch patch, string successMessage)
+    {
+        if (!IsCoreReady)
+        {
+            SetBanner("Core 未就绪", "Core 尚未准备好，无法更新策略。", InfoBarSeverity.Warning);
+            return false;
+        }
+        if (_isApplyingPolicy) return false;
+        _isApplyingPolicy = true;
+        OnPropertyChanged(nameof(CanEditPolicy));
+        try
+        {
+            var updated = await Core.UpdatePolicyAsync(patch).ConfigureAwait(true);
+            _policyStore.Apply(updated);
+            SetBanner("策略已更新", successMessage, InfoBarSeverity.Informational);
+            return true;
+        }
+        catch (Exception error)
+        {
+            SetBanner("策略更新失败", DevicesViewModel.DescribeCoreError(error), InfoBarSeverity.Error);
+            return false;
+        }
+        finally
+        {
+            _isApplyingPolicy = false;
+            OnPropertyChanged(nameof(CanEditPolicy));
+            RefreshPolicyProperties();
+        }
+    }
+    private void OnCoreStateChanged(CoreState state) => RunOnUi(() =>
+    {
+        OnPropertyChanged(nameof(IsCoreReady));
+        OnPropertyChanged(nameof(CanEditPolicy));
+        OnPropertyChanged(nameof(CanRunMaintenance));
+        RefreshPolicyProperties();
+    });
+    private void OnPolicyChanged(object? sender, EventArgs e) => RunOnUi(RefreshPolicyProperties);
+    private void OnSettingsChanged(object? sender, HostPreferences preferences) =>
+        RunOnUi(RefreshPreferenceProperties);
+    private void RefreshPolicyProperties()
+    {
+        var policy = _policyStore.Current;
+        if (policy is not null)
+        {
+            _softTextMiB = ToMiB(policy.Limits.SoftTextBytes);
+            _softImageMiB = ToMiB(policy.Limits.SoftImageBytes);
+            _softFilesMiB = ToMiB(policy.Limits.SoftFileTotalBytes);
+            _hardTextMiB = ToMiB(policy.Limits.HardTextBytes);
+            _hardImageMiB = ToMiB(policy.Limits.HardImageBytes);
+            _hardFilesMiB = ToMiB(policy.Limits.HardFileTotalBytes);
+            _cacheMaxMiB = ToMiB(policy.Cache.MaxBytes);
+            _historyMaxAgeDays = policy.History.MaxAgeDays;
+            _mdnsEnabled = policy.Network.MdnsEnabled;
+            _relayModeIndex = policy.Network.Relay switch
+            {
+                NativeCore.RelayConfig.Disabled => 0,
+                NativeCore.RelayConfig.Custom => 1,
+                _ => 2,
+            };
+            _relayUrlsText = policy.Network.Relay is NativeCore.RelayConfig.Custom custom
+                ? string.Join(Environment.NewLine, custom.Urls)
+                : string.Empty;
+        }
+        OnPropertyChanged(nameof(CaptureEnabled));
+        OnPropertyChanged(nameof(AutoAcceptFromTrusted));
+        OnPropertyChanged(nameof(DownloadDirText));
+        OnPropertyChanged(nameof(SoftTextMiB));
+        OnPropertyChanged(nameof(SoftImageMiB));
+        OnPropertyChanged(nameof(SoftFilesMiB));
+        OnPropertyChanged(nameof(HardTextMiB));
+        OnPropertyChanged(nameof(HardImageMiB));
+        OnPropertyChanged(nameof(HardFilesMiB));
+        OnPropertyChanged(nameof(CacheMaxMiB));
+        OnPropertyChanged(nameof(HistoryMaxAgeDays));
+        OnPropertyChanged(nameof(MdnsEnabled));
+        OnPropertyChanged(nameof(RelayModeIndex));
+        OnPropertyChanged(nameof(RelayUrlsText));
+        OnPropertyChanged(nameof(CanEditPolicy));
+    }
+    private void RefreshPreferenceProperties()
+    {
+        _hotkeyInput = _settings.Current.HotkeyToggleQuickPaste;
+        OnPropertyChanged(nameof(HotkeyInput));
+        OnPropertyChanged(nameof(HotkeyCurrentText));
+        OnPropertyChanged(nameof(QuickPasteAutoPaste));
+        OnPropertyChanged(nameof(LaunchOnStartupText));
+    }
+    private static double ToMiB(ulong bytes) => bytes / (1024.0 * 1024.0);
+    private static ulong ToBytes(double mib)
+    {
+        if (double.IsNaN(mib) || double.IsInfinity(mib) || mib <= 0) return 0;
+        return (ulong)Math.Round(mib * 1024.0 * 1024.0);
+    }
+    private void SetBanner(string title, string message, InfoBarSeverity severity)
+    {
+        BannerTitle = title;
+        BannerMessage = message;
+        BannerSeverity = severity;
+        IsBannerOpen = true;
     }
 }

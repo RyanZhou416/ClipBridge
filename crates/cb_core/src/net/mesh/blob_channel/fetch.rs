@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
-use iroh::endpoint::VarInt;
+use iroh::endpoint::{Connection, VarInt};
 use iroh::EndpointAddr;
 use parking_lot::Mutex;
 use subtle::ConstantTimeEq;
@@ -35,17 +35,17 @@ use crate::util::hash::Blake3Hash;
 use crate::util::id::new_uuid_v7;
 use crate::util::time::now_ms;
 
-const STREAM_READ_TIMEOUT_SECS: u64 = 20;
-const BLOB_CONNECT_TIMEOUT_SECS: u64 = 10;
+pub(super) const STREAM_READ_TIMEOUT_SECS: u64 = 20;
+pub(super) const BLOB_CONNECT_TIMEOUT_SECS: u64 = 10;
 
-struct ChannelReader {
+pub(super) struct ChannelReader {
 	rx: mpsc::Receiver<Result<Vec<u8>, ()>>,
 	current: Vec<u8>,
 	offset: usize,
 }
 
 impl ChannelReader {
-	fn new(rx: mpsc::Receiver<Result<Vec<u8>, ()>>) -> Self {
+	pub(super) fn new(rx: mpsc::Receiver<Result<Vec<u8>, ()>>) -> Self {
 		Self {
 			rx,
 			current: Vec::new(),
@@ -81,7 +81,7 @@ impl Read for ChannelReader {
 	}
 }
 
-fn remove_staging(path: &Path) {
+pub(super) fn remove_staging(path: &Path) {
 	let _ = std::fs::remove_file(path);
 	let mut part = path.as_os_str().to_os_string();
 	part.push(".part");
@@ -106,14 +106,17 @@ fn map_blob_error(code: u32) -> FetchFailureReason {
 	}
 }
 
-async fn drop_blob_client(session: &CtrlSession) {
+pub(super) async fn drop_blob_client(session: &CtrlSession) {
 	let client = session.blob_client.lock().await.take();
 	if let Some(client) = client {
 		client.conn.close(VarInt::from_u32(0), b"");
 	}
 }
 
-async fn dial_addr_for_peer(shared: &Arc<MeshShared>, endpoint_id: &str) -> Option<EndpointAddr> {
+pub(super) async fn dial_addr_for_peer(
+	shared: &Arc<MeshShared>,
+	endpoint_id: &str,
+) -> Option<EndpointAddr> {
 	let shared_c = Arc::clone(shared);
 	let id = endpoint_id.to_owned();
 	let row = tasks::run_blocking(move || shared_c.state_db.run_read_tx(|tx| tx_get_peer(tx, &id)))
@@ -244,15 +247,10 @@ pub(crate) async fn fetch_clipboard_blob(
 	)))
 }
 
-async fn fetch_from_session(
+pub(super) async fn ensure_blob_conn(
 	shared: &Arc<MeshShared>,
 	session: &Arc<CtrlSession>,
-	item_id: &str,
-	hash: Blake3Hash,
-	canonical_hex: &str,
-	expected_size_bytes: u64,
-	cancel_check: &Arc<dyn Fn() -> bool + Send + Sync>,
-) -> Result<(), (FetchFailureReason, String)> {
+) -> Result<Connection, (FetchFailureReason, String)> {
 	if !session.is_trusted() || session.closed.is_cancelled() {
 		return Err((
 			FetchFailureReason::Offline,
@@ -286,67 +284,74 @@ async fn fetch_from_session(
 			None => None,
 		}
 	};
-	let conn = match existing {
-		Some(conn) => conn,
-		None => {
-			let endpoint = {
-				let slot = shared.endpoint_slot.lock();
-				slot.as_ref().map(|active| active.endpoint.clone())
-			};
-			let Some(endpoint) = endpoint else {
-				return Err((
-					FetchFailureReason::Offline,
-					"endpoint is not bound".to_owned(),
-				));
-			};
-			let Some(addr) = dial_addr_for_peer(shared, &session.endpoint_id).await else {
-				return Err((
-					FetchFailureReason::Offline,
-					"peer address is unavailable".to_owned(),
-				));
-			};
-			let connected = tokio::time::timeout(
-				Duration::from_secs(BLOB_CONNECT_TIMEOUT_SECS),
-				endpoint.connect(addr, ALPN_BLOB),
+	if let Some(conn) = existing {
+		return Ok(conn);
+	}
+	let endpoint = shared
+		.endpoint_slot
+		.lock()
+		.as_ref()
+		.map(|active| active.endpoint.clone())
+		.ok_or_else(|| {
+			(
+				FetchFailureReason::Offline,
+				"endpoint is not bound".to_owned(),
 			)
-			.await;
-			let conn = match connected {
-				Ok(Ok(conn)) => conn,
-				Ok(Err(_)) => {
-					return Err((
-						FetchFailureReason::Offline,
-						"blob connection failed".to_owned(),
-					));
-				}
-				Err(_) => {
-					return Err((
-						FetchFailureReason::Timeout,
-						"blob connection timed out".to_owned(),
-					));
-				}
-			};
-			let still_current = shared
-				.sessions
-				.lock()
-				.get(&session.endpoint_id)
-				.is_some_and(|candidate| Arc::ptr_eq(candidate, session));
-			if !still_current {
-				conn.close(VarInt::from_u32(0), b"");
-				return Err((
-					FetchFailureReason::Offline,
-					"control session was replaced".to_owned(),
-				));
-			}
-			{
-				let mut guard = session.blob_client.lock().await;
-				*guard = Some(BlobClientConn {
-					conn: conn.clone(),
-					session_epoch: session.epoch(),
-				});
-			}
-			conn
-		}
-	};
+		})?;
+	let addr = dial_addr_for_peer(shared, &session.endpoint_id)
+		.await
+		.ok_or_else(|| {
+			(
+				FetchFailureReason::Offline,
+				"peer address is unavailable".to_owned(),
+			)
+		})?;
+	let conn = tokio::time::timeout(
+		Duration::from_secs(BLOB_CONNECT_TIMEOUT_SECS),
+		endpoint.connect(addr, ALPN_BLOB),
+	)
+	.await
+	.map_err(|_| {
+		(
+			FetchFailureReason::Timeout,
+			"blob connection timed out".to_owned(),
+		)
+	})?
+	.map_err(|_| {
+		(
+			FetchFailureReason::Offline,
+			"blob connection failed".to_owned(),
+		)
+	})?;
+	let still_current = shared
+		.sessions
+		.lock()
+		.get(&session.endpoint_id)
+		.is_some_and(|candidate| Arc::ptr_eq(candidate, session));
+	if !still_current {
+		conn.close(VarInt::from_u32(0), b"");
+		return Err((
+			FetchFailureReason::Offline,
+			"control session was replaced".to_owned(),
+		));
+	}
+	*session.blob_client.lock().await = Some(BlobClientConn {
+		conn: conn.clone(),
+		session_epoch: session.epoch(),
+	});
+	Ok(conn)
+}
+
+async fn fetch_from_session(
+	shared: &Arc<MeshShared>,
+	session: &Arc<CtrlSession>,
+	item_id: &str,
+	hash: Blake3Hash,
+	canonical_hex: &str,
+	expected_size_bytes: u64,
+	cancel_check: &Arc<dyn Fn() -> bool + Send + Sync>,
+) -> Result<(), (FetchFailureReason, String)> {
+	let conn = ensure_blob_conn(shared, session).await?;
 	let opened = tokio::time::timeout(
 		Duration::from_secs(BLOB_CONNECT_TIMEOUT_SECS),
 		conn.open_bi(),

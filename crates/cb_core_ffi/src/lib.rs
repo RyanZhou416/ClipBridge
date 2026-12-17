@@ -19,15 +19,19 @@ pub mod callback_gate;
 pub mod clipboard_types;
 pub mod data_plane;
 pub mod error;
+pub mod maintenance_types;
 pub mod peer_types;
 pub mod policy_types;
+pub mod transfer_types;
 pub mod types;
 
 pub use api::*;
 pub use clipboard_types::*;
 pub use error::*;
+pub use maintenance_types::*;
 pub use peer_types::*;
 pub use policy_types::*;
+pub use transfer_types::*;
 pub use types::*;
 
 uniffi::setup_scaffolding!("cb_core");

@@ -37,6 +37,12 @@ pub enum CoreErrorCode {
 	BlobNotFound,
 	BlobIncomplete,
 	IngestLeaseInvalid,
+	TaskNotFound,
+	TaskStateConflict,
+	TaskConflict,
+	BackupInvalid,
+	IdentityBundleInvalid,
+	RestoreFailed,
 	NotFound,
 	NotReady,
 	Busy,
@@ -52,7 +58,7 @@ pub enum CoreErrorCode {
 	VersionIncompatible,
 }
 
-/// `cb_core::api::CoreError` 的跨语言投影（39 个变体，字段一一对应）。
+/// `cb_core::api::CoreError` 的跨语言投影（45 个变体，字段一一对应）。
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
 pub enum CoreError {
 	#[error("invalid argument: {reason}")]
@@ -107,6 +113,21 @@ pub enum CoreError {
 	BlobIncomplete { blake3_hex: String },
 	#[error("ingest lease invalid: {lease_id} ({reason})")]
 	IngestLeaseInvalid { lease_id: u64, reason: String },
+	#[error("transfer task not found: {task_id}")]
+	TaskNotFound { task_id: String },
+	#[error("transfer task state conflict on {task_id}: {reason}")]
+	TaskStateConflict { task_id: String, reason: String },
+	#[error("transfer task conflict on {task_id}: {reason}")]
+	TaskConflict { task_id: String, reason: String },
+	#[error("backup invalid: {reason}")]
+	BackupInvalid { reason: String },
+	#[error("identity bundle invalid: {reason}")]
+	IdentityBundleInvalid { reason: String },
+	#[error("restore failed (restart_required={restart_required}): {reason}")]
+	RestoreFailed {
+		reason: String,
+		restart_required: bool,
+	},
 	#[error("not found: {reason}")]
 	NotFound { reason: String },
 	#[error("not ready: {reason}")]
@@ -165,6 +186,12 @@ pub fn core_error_code(err: CoreError) -> CoreErrorCode {
 		CoreError::BlobNotFound { .. } => CoreErrorCode::BlobNotFound,
 		CoreError::BlobIncomplete { .. } => CoreErrorCode::BlobIncomplete,
 		CoreError::IngestLeaseInvalid { .. } => CoreErrorCode::IngestLeaseInvalid,
+		CoreError::TaskNotFound { .. } => CoreErrorCode::TaskNotFound,
+		CoreError::TaskStateConflict { .. } => CoreErrorCode::TaskStateConflict,
+		CoreError::TaskConflict { .. } => CoreErrorCode::TaskConflict,
+		CoreError::BackupInvalid { .. } => CoreErrorCode::BackupInvalid,
+		CoreError::IdentityBundleInvalid { .. } => CoreErrorCode::IdentityBundleInvalid,
+		CoreError::RestoreFailed { .. } => CoreErrorCode::RestoreFailed,
 		CoreError::NotFound { .. } => CoreErrorCode::NotFound,
 		CoreError::NotReady { .. } => CoreErrorCode::NotReady,
 		CoreError::Busy { .. } => CoreErrorCode::Busy,
@@ -216,6 +243,20 @@ impl From<ApiError> for CoreError {
 			ApiError::IngestLeaseInvalid { lease_id, reason } => {
 				Self::IngestLeaseInvalid { lease_id, reason }
 			}
+			ApiError::TaskNotFound { task_id } => Self::TaskNotFound { task_id },
+			ApiError::TaskStateConflict { task_id, reason } => {
+				Self::TaskStateConflict { task_id, reason }
+			}
+			ApiError::TaskConflict { task_id, reason } => Self::TaskConflict { task_id, reason },
+			ApiError::BackupInvalid { reason } => Self::BackupInvalid { reason },
+			ApiError::IdentityBundleInvalid { reason } => Self::IdentityBundleInvalid { reason },
+			ApiError::RestoreFailed {
+				reason,
+				restart_required,
+			} => Self::RestoreFailed {
+				reason,
+				restart_required,
+			},
 			ApiError::NotFound { reason } => Self::NotFound { reason },
 			ApiError::NotReady { reason } => Self::NotReady { reason },
 			ApiError::Busy { reason } => Self::Busy { reason },
@@ -280,6 +321,20 @@ impl From<CoreError> for ApiError {
 			CoreError::IngestLeaseInvalid { lease_id, reason } => {
 				Self::IngestLeaseInvalid { lease_id, reason }
 			}
+			CoreError::TaskNotFound { task_id } => Self::TaskNotFound { task_id },
+			CoreError::TaskStateConflict { task_id, reason } => {
+				Self::TaskStateConflict { task_id, reason }
+			}
+			CoreError::TaskConflict { task_id, reason } => Self::TaskConflict { task_id, reason },
+			CoreError::BackupInvalid { reason } => Self::BackupInvalid { reason },
+			CoreError::IdentityBundleInvalid { reason } => Self::IdentityBundleInvalid { reason },
+			CoreError::RestoreFailed {
+				reason,
+				restart_required,
+			} => Self::RestoreFailed {
+				reason,
+				restart_required,
+			},
 			CoreError::NotFound { reason } => Self::NotFound { reason },
 			CoreError::NotReady { reason } => Self::NotReady { reason },
 			CoreError::Busy { reason } => Self::Busy { reason },
@@ -338,6 +393,12 @@ impl From<ApiErrorCode> for CoreErrorCode {
 			ApiErrorCode::BlobNotFound => Self::BlobNotFound,
 			ApiErrorCode::BlobIncomplete => Self::BlobIncomplete,
 			ApiErrorCode::IngestLeaseInvalid => Self::IngestLeaseInvalid,
+			ApiErrorCode::TaskNotFound => Self::TaskNotFound,
+			ApiErrorCode::TaskStateConflict => Self::TaskStateConflict,
+			ApiErrorCode::TaskConflict => Self::TaskConflict,
+			ApiErrorCode::BackupInvalid => Self::BackupInvalid,
+			ApiErrorCode::IdentityBundleInvalid => Self::IdentityBundleInvalid,
+			ApiErrorCode::RestoreFailed => Self::RestoreFailed,
 			ApiErrorCode::NotFound => Self::NotFound,
 			ApiErrorCode::NotReady => Self::NotReady,
 			ApiErrorCode::Busy => Self::Busy,
@@ -373,13 +434,19 @@ pub(crate) fn data_plane_status_from_api_error(error: &ApiError) -> i32 {
 		| ApiErrorCode::PeerRevoked
 		| ApiErrorCode::SasMismatch
 		| ApiErrorCode::PolicyDenied
-		| ApiErrorCode::InvalidPairTicket => CB_DATA_E_INVALID_ARGUMENT,
+		| ApiErrorCode::InvalidPairTicket
+		| ApiErrorCode::BackupInvalid
+		| ApiErrorCode::IdentityBundleInvalid => CB_DATA_E_INVALID_ARGUMENT,
 		ApiErrorCode::NotFound
 		| ApiErrorCode::ProfileNotFound
 		| ApiErrorCode::ItemNotFound
 		| ApiErrorCode::RepresentationNotFound
-		| ApiErrorCode::BlobNotFound => CB_DATA_E_NOT_FOUND,
-		ApiErrorCode::ProfileLocked | ApiErrorCode::Busy => CB_DATA_E_BUSY,
+		| ApiErrorCode::BlobNotFound
+		| ApiErrorCode::TaskNotFound => CB_DATA_E_NOT_FOUND,
+		ApiErrorCode::ProfileLocked
+		| ApiErrorCode::Busy
+		| ApiErrorCode::TaskStateConflict
+		| ApiErrorCode::TaskConflict => CB_DATA_E_BUSY,
 		ApiErrorCode::KeyStoreFailure
 		| ApiErrorCode::Io
 		| ApiErrorCode::FetchTimeout
@@ -392,7 +459,9 @@ pub(crate) fn data_plane_status_from_api_error(error: &ApiError) -> i32 {
 		| ApiErrorCode::NetworkUnavailable => CB_DATA_E_NOT_READY,
 		ApiErrorCode::TooLarge | ApiErrorCode::SoftLimitExceeded => CB_DATA_E_TOO_LARGE,
 		ApiErrorCode::ShuttingDown => CB_DATA_E_SHUTDOWN,
-		ApiErrorCode::CorruptData | ApiErrorCode::Internal => CB_DATA_E_INTERNAL,
+		ApiErrorCode::CorruptData | ApiErrorCode::Internal | ApiErrorCode::RestoreFailed => {
+			CB_DATA_E_INTERNAL
+		}
 		ApiErrorCode::Unsupported | ApiErrorCode::VersionIncompatible => CB_DATA_E_UNSUPPORTED,
 	}
 }

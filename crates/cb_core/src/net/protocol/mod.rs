@@ -6,6 +6,7 @@ pub mod pair_ticket;
 pub mod wire;
 pub mod wire_blob;
 pub mod wire_cbor;
+pub mod wire_task;
 
 /// `cb/ctrl/1` 控制面 ALPN。
 pub const ALPN_CTRL: &[u8] = b"cb/ctrl/1";

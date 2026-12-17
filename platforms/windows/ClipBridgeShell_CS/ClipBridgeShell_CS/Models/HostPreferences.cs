@@ -22,6 +22,12 @@ public sealed record HostPreferences
 
     public int LogRetentionDays { get; init; } = 30;
 
+    public string ShellMinLogLevel { get; init; } = "Info";
+
+    public bool LaunchOnStartup { get; init; } = false;
+
+    public bool HistorySelectWritesClipboard { get; init; } = false;
+
     /// <summary>
     /// Display-only local notes keyed by peer EndpointId. Never synced across
     /// devices and never used for trust, sharing policy, or security decisions.

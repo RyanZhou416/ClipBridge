@@ -1,5 +1,6 @@
 use super::clipboard_types::{FetchFailureReason, HistoryItem};
 use super::error::CoreError;
+use super::transfers::types::{TaskErrorCode, TransferDirection, TransferTaskState};
 use super::types::{CorePhase, PeerInfo, SpaceInfo, SyncPeerState};
 use crate::policy::ProfilePolicy;
 
@@ -69,6 +70,14 @@ pub enum CoreEvent {
 		size_bytes: u64,
 		durable: bool,
 	},
+	FetchProgress {
+		fetch_id: String,
+		item_id: String,
+		rep_index: u32,
+		blake3_hex: String,
+		bytes_done: u64,
+		total_bytes: u64,
+	},
 	FetchFailed {
 		fetch_id: String,
 		item_id: String,
@@ -98,6 +107,30 @@ pub enum CoreEvent {
 		peer_endpoint_id: String,
 		state: SyncPeerState,
 		last_sync_ms: i64,
+	},
+	TaskUpdated {
+		task_id: String,
+		endpoint_id: String,
+		direction: TransferDirection,
+		state: TransferTaskState,
+		reason: Option<String>,
+		files_total: u32,
+		files_done: u32,
+		files_failed: u32,
+		bytes_total: u64,
+		bytes_done: u64,
+		retry_count: u32,
+		error_code: Option<TaskErrorCode>,
+		current_transfer_id: Option<String>,
+	},
+	TransferProgress {
+		transfer_id: String,
+		task_id: Option<String>,
+		direction: Option<TransferDirection>,
+		item_id: Option<String>,
+		rep_index: Option<u32>,
+		bytes_done: u64,
+		total_bytes: u64,
 	},
 	AccountPasswordRotated {
 		endpoint_id: String,

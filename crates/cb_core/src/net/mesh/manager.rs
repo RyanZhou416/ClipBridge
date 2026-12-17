@@ -76,6 +76,8 @@ impl MeshManager {
 			tasks,
 			callbacks,
 			shutdown: AtomicBool::new(false),
+			sleeping: AtomicBool::new(false),
+			foreground: AtomicBool::new(true),
 			cancel: CancellationToken::new(),
 			generation: AtomicU64::new(generation),
 			endpoint_slot: Mutex::new(None),
@@ -87,6 +89,8 @@ impl MeshManager {
 			preauth: Mutex::new(HashMap::new()),
 			dialing: Mutex::new(HashSet::new()),
 			dial_state: Mutex::new(HashMap::new()),
+			active_incoming_tasks: Mutex::new(HashMap::new()),
+			net_signal_seq: AtomicU64::new(0),
 		});
 		let handle = shared.tasks.clone();
 		let active = handle.block_on_safe(bind_endpoint(
@@ -110,6 +114,9 @@ impl MeshManager {
 			return;
 		}
 		self.shared.cancel.cancel();
+		for token in self.shared.active_incoming_tasks.lock().values() {
+			token.cancel();
+		}
 		let active = self.shared.endpoint_slot.lock().take();
 		if let Some(active) = &active {
 			active.reconnect_cancel.cancel();

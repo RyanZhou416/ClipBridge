@@ -17,6 +17,7 @@ $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $out = [IO.Path]::GetFullPath($(if ([IO.Path]::IsPathRooted($OutDir)) { $OutDir } else { Join-Path $repo $OutDir }))
 $null = New-Item -ItemType Directory -Force -Path $out
 $env:CARGO_TERM_COLOR = 'never'
+$env:CB_TEST_LOOPBACK_ONLY = '1'
 $checks = [System.Collections.Generic.List[object]]::new()
 $summary = [ordered]@{ schemaVersion = 1; status = 'running'; commit = ''; checks = $checks; tests = $null }
 $exitCode = 1

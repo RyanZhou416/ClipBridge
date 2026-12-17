@@ -4,60 +4,140 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <ScrollViewer>
-        <StackPanel
-            Padding="32"
-            Spacing="8">
-            <TextBlock
-                Style="{StaticResource PageTitleStyle}"
-                Text="{x:Bind ViewModel.Title}" />
-            <TextBlock
-                Style="{StaticResource BodyTextStyle}"
-                Text="{x:Bind ViewModel.StageText}" />
+        <StackPanel Padding="32" Spacing="12">
+            <TextBlock Style="{StaticResource PageTitleStyle}" Text="{x:Bind ViewModel.Title}" />
 
-            <TextBlock
-                Margin="0,12,0,0"
-                FontWeight="SemiBold"
-                Text="Host preferences" />
-            <TextBlock Text="{x:Bind ViewModel.ThemeText, Mode=OneWay}" />
-            <TextBlock Text="{x:Bind ViewModel.LanguageText, Mode=OneWay}" />
-            <TextBlock Text="{x:Bind ViewModel.CloseBehaviorText, Mode=OneWay}" />
-            <TextBlock Text="{x:Bind ViewModel.HotkeyText, Mode=OneWay}" />
-            <TextBlock Text="{x:Bind ViewModel.AutoPasteText, Mode=OneWay}" />
-            <TextBlock Text="{x:Bind ViewModel.LogsPageText, Mode=OneWay}" />
-            <TextBlock Text="{x:Bind ViewModel.LogRetentionText, Mode=OneWay}" />
-            <TextBlock Text="{x:Bind ViewModel.SettingsPath, Mode=OneWay}" />
+            <InfoBar
+                Closed="OnBannerClosed"
+                IsClosable="True"
+                IsOpen="{x:Bind ViewModel.IsBannerOpen, Mode=OneWay}"
+                Message="{x:Bind ViewModel.BannerMessage, Mode=OneWay}"
+                Severity="{x:Bind ViewModel.BannerSeverity, Mode=OneWay}"
+                Title="{x:Bind ViewModel.BannerTitle, Mode=OneWay}" />
 
-            <TextBlock
-                Margin="0,12,0,0"
-                FontWeight="SemiBold"
-                Text="Core diagnostics" />
-            <TextBlock Text="{x:Bind ViewModel.CoreStateLine, Mode=OneWay}" />
-            <TextBlock Text="{x:Bind ViewModel.CoreVersionLine, Mode=OneWay}" />
-            <TextBlock Text="{x:Bind ViewModel.CoreProfileLine, Mode=OneWay}" />
-            <TextBlock Text="{x:Bind ViewModel.CoreEndpointLine, Mode=OneWay}" />
-            <TextBlock Text="{x:Bind ViewModel.CoreInstanceLine, Mode=OneWay}" />
-            <TextBlock Text="{x:Bind ViewModel.CoreDataRootLine, Mode=OneWay}" />
-            <TextBlock Text="{x:Bind ViewModel.CoreLogDirLine, Mode=OneWay}" />
-            <TextBlock Text="{x:Bind ViewModel.CoreLastErrorLine, Mode=OneWay}" />
-            <TextBlock Text="{x:Bind ViewModel.LogStoreLine, Mode=OneWay}" />
+            <Border Padding="16" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8">
+                <StackPanel Spacing="8">
+                    <TextBlock FontWeight="SemiBold" Text="Identity &amp; lock" />
+                    <TextBlock Text="{x:Bind ViewModel.CoreProfileLine, Mode=OneWay}" />
+                    <TextBlock Text="{x:Bind ViewModel.CoreEndpointLine, Mode=OneWay}" />
+                    <TextBlock Opacity="0.7" Text="账号口令、身份迁移包与恢复密钥只在 Core 中处理；Shell 不保存明文密钥。" TextWrapping="Wrap" />
+                    <Button Click="OnLockClick" Content="锁定当前 Profile" IsEnabled="{x:Bind ViewModel.IsCoreReady, Mode=OneWay}" />
+                </StackPanel>
+            </Border>
 
-            <TextBlock
-                Margin="0,12,0,0"
-                FontWeight="SemiBold"
-                Text="Core policy (live)" />
-            <TextBlock Text="{x:Bind ViewModel.PolicyCaptureLine, Mode=OneWay}" />
-            <TextBlock Text="{x:Bind ViewModel.PolicySyncLine, Mode=OneWay}" />
-            <TextBlock Text="{x:Bind ViewModel.PolicyCacheLine, Mode=OneWay}" />
-            <TextBlock Text="{x:Bind ViewModel.PolicyDownloadDirLine, Mode=OneWay}" />
+            <Border Padding="16" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8">
+                <StackPanel Spacing="8">
+                    <TextBlock FontWeight="SemiBold" Text="Clipboard &amp; limits (Core policy)" />
+                    <ToggleSwitch Header="剪贴板采集" IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}" IsOn="{x:Bind ViewModel.CaptureEnabled, Mode=TwoWay}" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <NumberBox Width="150" Header="软限额 Text (MiB)" Minimum="0" IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}" Value="{x:Bind ViewModel.SoftTextMiB, Mode=TwoWay}" />
+                        <NumberBox Width="150" Header="软限额 Image (MiB)" Minimum="0" IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}" Value="{x:Bind ViewModel.SoftImageMiB, Mode=TwoWay}" />
+                        <NumberBox Width="150" Header="软限额 Files (MiB)" Minimum="0" IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}" Value="{x:Bind ViewModel.SoftFilesMiB, Mode=TwoWay}" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <NumberBox Width="150" Header="硬限额 Text (MiB)" Minimum="0" IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}" Value="{x:Bind ViewModel.HardTextMiB, Mode=TwoWay}" />
+                        <NumberBox Width="150" Header="硬限额 Image (MiB)" Minimum="0" IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}" Value="{x:Bind ViewModel.HardImageMiB, Mode=TwoWay}" />
+                        <NumberBox Width="150" Header="硬限额 Files (MiB)" Minimum="0" IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}" Value="{x:Bind ViewModel.HardFilesMiB, Mode=TwoWay}" />
+                    </StackPanel>
+                    <Button Click="OnApplyLimitsClick" Content="应用限额" IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}" />
+                </StackPanel>
+            </Border>
 
-            <TextBlock
-                Margin="0,12,0,0"
-                FontWeight="SemiBold"
-                Text="Account and security" />
-            <Button
-                Margin="0,8,0,0"
-                Click="OnLockClicked"
-                Content="Lock and clear saved unlock credential" />
+            <Border Padding="16" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8">
+                <StackPanel Spacing="8">
+                    <TextBlock FontWeight="SemiBold" Text="Transfers (Core policy)" />
+                    <TextBlock Text="{x:Bind ViewModel.DownloadDirText, Mode=OneWay}" TextWrapping="Wrap" />
+                    <Button Click="OnPickDownloadDirClick" Content="选择下载目录…" IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}" />
+                    <ToggleSwitch Header="自动接受已信任设备的传入任务" IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}" IsOn="{x:Bind ViewModel.AutoAcceptFromTrusted, Mode=TwoWay}" />
+                </StackPanel>
+            </Border>
+
+            <Border Padding="16" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8">
+                <StackPanel Spacing="8">
+                    <TextBlock FontWeight="SemiBold" Text="Network policy (Core, hot-applied)" />
+                    <ToggleSwitch Header="局域网 mDNS 发现" IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}" IsOn="{x:Bind ViewModel.MdnsEnabled, Mode=TwoWay}" />
+                    <ComboBox Header="Relay 模式" IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}" SelectedIndex="{x:Bind ViewModel.RelayModeIndex, Mode=TwoWay}">
+                        <ComboBoxItem Content="Disabled" />
+                        <ComboBoxItem Content="Custom" />
+                        <ComboBoxItem Content="Default" />
+                    </ComboBox>
+                    <TextBox
+                        Height="88"
+                        AcceptsReturn="True"
+                        Header="Relay 自定义 URL（每行一个，最多 8 个 HTTPS URL）"
+                        IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}"
+                        PlaceholderText="https://relay.example.com"
+                        Text="{x:Bind ViewModel.RelayUrlsText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                        TextWrapping="Wrap" />
+                    <Button Click="OnApplyNetworkClick" Content="应用网络策略" IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}" />
+                </StackPanel>
+            </Border>
+
+            <Border Padding="16" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8">
+                <StackPanel Spacing="8">
+                    <TextBlock FontWeight="SemiBold" Text="Storage &amp; history (Core policy)" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <NumberBox Width="190" Header="缓存上限 (MiB)" Minimum="0" IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}" Value="{x:Bind ViewModel.CacheMaxMiB, Mode=TwoWay}" />
+                        <NumberBox Width="190" Header="历史保留 (天)" Minimum="0" IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}" Value="{x:Bind ViewModel.HistoryMaxAgeDays, Mode=TwoWay}" />
+                    </StackPanel>
+                    <Button Click="OnApplyStorageClick" Content="应用存储策略" IsEnabled="{x:Bind ViewModel.CanEditPolicy, Mode=OneWay}" />
+                </StackPanel>
+            </Border>
+
+            <Border Padding="16" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8">
+                <StackPanel Spacing="8">
+                    <TextBlock FontWeight="SemiBold" Text="Shell preferences (local)" />
+                    <TextBox Header="QuickPaste 全局热键" Text="{x:Bind ViewModel.HotkeyInput, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Click="OnSaveHotkeyClick" Content="保存热键" />
+                        <TextBlock VerticalAlignment="Center" Opacity="0.75" Text="{x:Bind ViewModel.HotkeyCurrentText, Mode=OneWay}" />
+                    </StackPanel>
+                    <ToggleSwitch Header="QuickPaste Enter 自动粘贴" IsOn="{x:Bind ViewModel.QuickPasteAutoPaste, Mode=TwoWay}" />
+                    <TextBlock Opacity="0.75" Text="{x:Bind ViewModel.LaunchOnStartupText, Mode=OneWay}" TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+
+            <Border Padding="16" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8">
+                <StackPanel Spacing="8">
+                    <TextBlock FontWeight="SemiBold" Text="Maintenance: garbage collection" />
+                    <TextBlock FontSize="12" Opacity="0.75" Text="GC 只清理 Core 可回收缓存，不影响传输任务暂存与历史元数据。" TextWrapping="Wrap" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <ComboBox Width="160" SelectedIndex="{x:Bind ViewModel.GcScopeIndex, Mode=TwoWay}">
+                            <ComboBoxItem Content="Cache" />
+                            <ComboBoxItem Content="History" />
+                            <ComboBoxItem Content="Tombstones" />
+                            <ComboBoxItem Content="Staging" />
+                            <ComboBoxItem Content="All" />
+                        </ComboBox>
+                        <Button Click="OnRunGcClick" Content="立即执行 GC" IsEnabled="{x:Bind ViewModel.CanRunMaintenance, Mode=OneWay}" />
+                    </StackPanel>
+
+                    <TextBlock Margin="0,8,0,0" FontWeight="SemiBold" Text="修改账号口令" />
+                    <PasswordBox x:Name="OldPasswordBox" Header="旧口令" />
+                    <PasswordBox x:Name="NewPasswordBox" Header="新口令" />
+                    <PasswordBox x:Name="ConfirmPasswordBox" Header="确认新口令" />
+                    <Button Click="OnChangePasswordClick" Content="更新账号口令" IsEnabled="{x:Bind ViewModel.CanRunMaintenance, Mode=OneWay}" />
+
+                    <TextBlock Margin="0,8,0,0" FontWeight="SemiBold" Text="数据备份（Core 读写；不含 DeviceKey / logs.db / Shell 偏好）" />
+                    <ToggleSwitch Header="包含对象缓存 (Blobs)" IsOn="{x:Bind ViewModel.IncludeBlobs, Mode=TwoWay}" />
+                    <PasswordBox x:Name="BackupPassphraseBox" Header="备份口令（可选；留空为明文备份）" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Click="OnExportBackupClick" Content="选择空目录并导出备份" IsEnabled="{x:Bind ViewModel.CanRunMaintenance, Mode=OneWay}" />
+                        <Button Click="OnRestoreBackupClick" Content="从目录恢复备份" IsEnabled="{x:Bind ViewModel.CanRunMaintenance, Mode=OneWay}" />
+                    </StackPanel>
+                    <TextBlock FontSize="12" Opacity="0.75" Text="明文备份不加密；恢复到新机/新 Profile 会成为新的设备身份，原信任关系不延续。" TextWrapping="Wrap" />
+
+                    <TextBlock Margin="0,8,0,0" FontWeight="SemiBold" Text="身份迁移包（.cbid，加密）" />
+                    <PasswordBox x:Name="IdentityPassphraseBox" Header="迁移口令（必填，独立于账号口令，不保存）" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Click="OnExportIdentityClick" Content="导出身份迁移包" IsEnabled="{x:Bind ViewModel.CanRunMaintenance, Mode=OneWay}" />
+                        <Button Click="OnImportIdentityClick" Content="导入身份迁移包" IsEnabled="{x:Bind ViewModel.CanRunMaintenance, Mode=OneWay}" />
+                    </StackPanel>
+                    <TextBlock FontSize="12" Opacity="0.75" Text="导入将覆盖当前设备身份并延续原 EndpointId 与信任关系；迁移口令不写入日志或设置。" TextWrapping="Wrap" />
+
+                    <TextBlock Text="{x:Bind ViewModel.MaintenanceStatusText, Mode=OneWay}" TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
         </StackPanel>
     </ScrollViewer>
 </Page>

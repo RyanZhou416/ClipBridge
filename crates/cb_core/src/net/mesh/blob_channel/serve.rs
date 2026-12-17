@@ -1,5 +1,6 @@
 //! Server side of `cb/blob/1`: request validation and raw bao-tree streaming.
 
+use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -10,6 +11,7 @@ use super::super::session::CtrlSession;
 use super::super::state::{read_frame, FrameError, MeshShared};
 use super::{local_proof, remote_proof};
 use crate::api::error::CoreError;
+use crate::domain::transfers::tx_get_authorized_outgoing_file;
 use crate::net::protocol::bao::encode_file_ranges_to_vec;
 use crate::net::protocol::error_code;
 use crate::net::protocol::wire::{
@@ -120,33 +122,9 @@ async fn serve_one(
 		send_blob_failure(send, proof, error_code::BLOB_NOT_FOUND).await;
 		return StreamAction::Continue;
 	}
-	let (item_id, blob_hash) = match &request.target {
-		TransferRef::ClipboardBlob { item_id, blob_hash } => (item_id.clone(), *blob_hash),
-		_ => {
-			send_blob_failure(send, proof, error_code::BLOB_NOT_FOUND).await;
-			return StreamAction::Continue;
-		}
-	};
-	let hex = bytes_to_hex(&blob_hash);
-	let authorized = {
-		let shared_c = Arc::clone(shared);
-		let item = item_id.clone();
-		let hash_hex = hex.clone();
-		tasks::run_blocking(move || {
-			shared_c
-				.state_db
-				.run_read_tx(|tx| tx_is_clipboard_blob_authorized(tx, &item, &hash_hex))
-		})
-		.await
-	};
-	let size_bytes = match authorized {
-		Ok(Some(size)) => size,
-		_ => {
-			send_blob_failure(send, proof, error_code::BLOB_NOT_FOUND).await;
-			return StreamAction::Continue;
-		}
-	};
-	let Some(path) = shared.blobs.blob_file_if_exists(&hex) else {
+	let Some((path, size_bytes)) =
+		resolve_authorized_source(shared, session, &request.target).await
+	else {
 		send_blob_failure(send, proof, error_code::BLOB_NOT_FOUND).await;
 		return StreamAction::Continue;
 	};
@@ -200,4 +178,57 @@ async fn serve_one(
 		return StreamAction::CloseConnection;
 	}
 	StreamAction::Continue
+}
+
+async fn resolve_authorized_source(
+	shared: &Arc<MeshShared>,
+	session: &Arc<CtrlSession>,
+	target: &TransferRef,
+) -> Option<(PathBuf, u64)> {
+	match target {
+		TransferRef::ClipboardBlob { item_id, blob_hash } => {
+			let hex = bytes_to_hex(blob_hash);
+			let shared_c = Arc::clone(shared);
+			let item = item_id.clone();
+			let hash_hex = hex.clone();
+			let size_bytes = tasks::run_blocking(move || {
+				shared_c
+					.state_db
+					.run_read_tx(|tx| tx_is_clipboard_blob_authorized(tx, &item, &hash_hex))
+			})
+			.await
+			.ok()??;
+			let path = shared.blobs.blob_file_if_exists(&hex)?;
+			Some((path, size_bytes))
+		}
+		TransferRef::TaskFile {
+			task_id,
+			file_index,
+			blob_hash,
+		} => {
+			let hex = bytes_to_hex(blob_hash);
+			let shared_c = Arc::clone(shared);
+			let endpoint_id = session.endpoint_id.clone();
+			let tid = task_id.clone();
+			let idx = *file_index;
+			tasks::run_blocking(move || {
+				let row = shared_c.state_db.run_read_tx(|tx| {
+					tx_get_authorized_outgoing_file(tx, &endpoint_id, &tid, idx, &hex)
+				})?;
+				let Some(row) = row else {
+					return Ok(None);
+				};
+				let Some(local_path) = row.local_path else {
+					return Ok(None);
+				};
+				let path = PathBuf::from(local_path);
+				if !path.is_file() {
+					return Ok(None);
+				}
+				Ok(Some((path, row.size_bytes)))
+			})
+			.await
+			.ok()?
+		}
+	}
 }

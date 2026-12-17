@@ -200,7 +200,7 @@ fn open_node(config: CoreConfig, keys: &Arc<MemoryKeyStore>) -> (Arc<Core>, Arc<
 	let recorder = Arc::new(Recorder::new());
 	let events: Arc<dyn EventSinkPort> = recorder.clone();
 	let logs: Arc<dyn LogSinkPort> = recorder.clone();
-	let core = Core::new(config, keys.as_ref(), events, logs).expect("create core");
+	let core = Core::new(config, keys.clone(), events, logs).expect("create core");
 	(core, recorder)
 }
 

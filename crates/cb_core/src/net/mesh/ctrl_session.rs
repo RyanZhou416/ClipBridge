@@ -18,11 +18,13 @@ use super::state::{
 	read_frame, remove_pending_if, remove_session_if_current, FrameError, MeshShared,
 };
 use super::sync_session;
+use super::task_session;
 use crate::api::events::CoreEvent;
 use crate::domain::peers::PeerAuthOutcome as DomainPeerAuthOutcome;
-use crate::net::protocol::close_code;
 use crate::net::protocol::wire::{decode_envelope, CtrlMessage, WireDecodeError};
-use crate::net::protocol::{ALPN_CTRL, CAP_OPLOG_VECTOR_SYNC};
+use crate::net::protocol::{
+	close_code, error_code, ALPN_CTRL, CAP_OPLOG_VECTOR_SYNC, CAP_TASK_TRANSFER,
+};
 use crate::runtime::budget::{
 	CTRL_POSTAUTH_MAX_FRAME_BYTES, HANDSHAKE_TIMEOUT_MS, HEARTBEAT_INTERVAL_MS,
 	HEARTBEAT_MAX_MISSED, HEARTBEAT_TIMEOUT_MS, PENDING_PEER_TRUST_TTL_MS,
@@ -243,6 +245,7 @@ async fn finish_authenticated(
 					session_epoch: epoch,
 				});
 				sync_session::on_trusted(&shared, &session).await;
+				task_session::on_peer_trusted(&shared, &session).await;
 			}
 			run_control_loop(shared, session, recv).await;
 		}
@@ -374,6 +377,7 @@ async fn run_control_loop(
 		let message_id = envelope.id;
 		let trusted = session.is_trusted();
 		let bit1 = session.capabilities & CAP_OPLOG_VECTOR_SYNC != 0;
+		let bit2 = session.capabilities & CAP_TASK_TRANSFER != 0;
 		match envelope.msg {
 			CtrlMessage::Ping(seq) => {
 				let _ = session
@@ -469,6 +473,26 @@ async fn run_control_loop(
 					)
 					.await;
 				} else if !trusted {
+					maybe_send_not_trusted(&session, message_id).await;
+				}
+			}
+			msg @ (CtrlMessage::TaskOffer { .. }
+			| CtrlMessage::TaskReply { .. }
+			| CtrlMessage::TaskFileDone { .. }
+			| CtrlMessage::TaskControl { .. }) => {
+				if trusted && bit2 {
+					task_session::handle_ctrl_message(&shared, &session, message_id, msg).await;
+				} else if trusted {
+					let _ = session
+						.send_message_with_re(
+							Some(message_id),
+							CtrlMessage::Error {
+								code: error_code::CAPABILITY_REQUIRED,
+								message: None,
+							},
+						)
+						.await;
+				} else {
 					maybe_send_not_trusted(&session, message_id).await;
 				}
 			}

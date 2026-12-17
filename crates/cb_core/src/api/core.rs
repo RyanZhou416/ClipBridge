@@ -58,14 +58,16 @@ pub fn generate_recovery_key() -> String {
 /// One running Core bound to exactly one Profile.
 pub struct Core {
 	instance_id: u64,
-	profile_id: String,
+	pub(super) profile_id: String,
 	device_name: String,
 	data_root: PathBuf,
-	canonical_account_uid: String,
+	pub(super) profile_dir: PathBuf,
+	pub(super) canonical_account_uid: String,
 	pub(super) endpoint_id: String,
+	pub(super) key_store: Arc<dyn KeyStorePort>,
 	pub(super) state_db: Arc<StateDb>,
 	pub(super) policy: RwLock<ProfilePolicy>,
-	pub(super) secrets: Mutex<Option<CoreSecrets>>,
+	pub(super) secrets: Arc<Mutex<Option<CoreSecrets>>>,
 	lifecycle: Lifecycle,
 	health: Arc<HealthCounters>,
 	pub(super) blobs: Arc<BlobStore>,
@@ -85,7 +87,7 @@ pub struct Core {
 impl Core {
 	pub fn new(
 		config: CoreConfig,
-		key_store: &dyn KeyStorePort,
+		key_store: Arc<dyn KeyStorePort>,
 		event_sink: Arc<dyn EventSinkPort>,
 		log_sink: Arc<dyn LogSinkPort>,
 	) -> Result<Arc<Self>, CoreError> {
@@ -102,8 +104,15 @@ impl Core {
 		let health = Arc::new(HealthCounters::new(now_ms()));
 		let blobs = Arc::new(BlobStore::new(&prepared.profile_dir, Arc::clone(&health))?);
 		let tasks = CoreTasks::new()?;
-		let (state_db, policy, secrets) =
-			open_profile(&prepared, &config, key_store, &canonical_uid, &auth)?;
+		let (state_db, policy, secrets) = open_profile(
+			&prepared,
+			&config,
+			key_store.as_ref(),
+			&canonical_uid,
+			&auth,
+		)?;
+		let _ = state_db
+			.run_write_tx(|tx| crate::domain::transfers::tx_reconcile_on_startup(tx, now_ms()))?;
 		let exports = Arc::new(ExportManager::new(&prepared.profile_dir)?);
 		let endpoint_id = secrets.device.endpoint_id().to_owned();
 		let device_seed = Zeroizing::new(*secrets.device.seed_bytes());
@@ -117,11 +126,13 @@ impl Core {
 			profile_id: config.profile_id,
 			device_name: config.device_name,
 			data_root: prepared.data_root,
+			profile_dir: prepared.profile_dir,
 			canonical_account_uid: canonical_uid,
 			endpoint_id,
+			key_store,
 			state_db,
 			policy: RwLock::new(policy),
-			secrets: Mutex::new(Some(secrets)),
+			secrets: Arc::new(Mutex::new(Some(secrets))),
 			lifecycle: Lifecycle::new(),
 			health,
 			blobs,
@@ -252,6 +263,30 @@ impl Core {
 		}
 
 		let started = Instant::now();
+		let released_leases = self.teardown_subsystems();
+		let lock_released = self.release_lock_and_mark_stopped();
+
+		Ok(ShutdownReport {
+			elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+			phase: CorePhase::Stopped,
+			released_leases,
+			clean: lock_released,
+		})
+	}
+
+	/// Stop every subsystem and close `state.db` while keeping `.profile.lock`
+	/// held so maintenance restore/import can atomically swap files on disk.
+	pub(super) fn stop_for_maintenance_swap(&self) {
+		let _ = self.teardown_subsystems();
+	}
+
+	/// Release `.profile.lock`, transition to `CorePhase::Stopped`, and emit
+	/// `PhaseChanged(Stopped)` after a maintenance swap completes or fails.
+	pub(super) fn finish_maintenance_shutdown(&self) {
+		let _ = self.release_lock_and_mark_stopped();
+	}
+
+	fn teardown_subsystems(&self) -> u32 {
 		self.lifecycle.begin_shutdown();
 		self.emit_phase_changed(CorePhase::Stopping, None);
 		self.emit_log(
@@ -273,11 +308,14 @@ impl Core {
 		// Close the state.db writer thread before releasing `.profile.lock`.
 		self.state_db.shutdown();
 		drop(self.secrets.lock().take());
+		released_leases
+	}
+
+	fn release_lock_and_mark_stopped(&self) -> bool {
 		let lock_released = {
 			let mut lock = self.lock.lock();
 			lock.take().is_some()
 		};
-
 		self.lifecycle.mark_stopped();
 		self.emit_phase_changed(CorePhase::Stopped, None);
 		self.emit_log(
@@ -285,13 +323,7 @@ impl Core {
 			"core stopped",
 			phase_fields(CorePhase::Stopped, self.instance_id),
 		);
-
-		Ok(ShutdownReport {
-			elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-			phase: CorePhase::Stopped,
-			released_leases,
-			clean: lock_released,
-		})
+		lock_released
 	}
 
 	pub fn ingest_bytes(&self, data: &[u8]) -> Result<BlobReceipt, CoreError> {

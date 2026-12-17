@@ -23,6 +23,7 @@ public sealed class CoreEventPump : IDisposable
     private readonly ContentStore _content;
     private readonly CoreFetchAwaiter _awaiter;
     private readonly PeerStore? _peers;
+    private readonly TransferStore? _transfers;
     private readonly object _gate = new();
     private Channel<NativeCore.CoreEventEnvelope> _channel;
     private Task? _loop;
@@ -35,13 +36,15 @@ public sealed class CoreEventPump : IDisposable
         PolicyStore policyStore,
         ContentStore contentStore,
         CoreFetchAwaiter fetchAwaiter,
-        PeerStore? peerStore = null)
+        PeerStore? peerStore = null,
+        TransferStore? transferStore = null)
     {
         _history = historyStore ?? throw new ArgumentNullException(nameof(historyStore));
         _policy = policyStore ?? throw new ArgumentNullException(nameof(policyStore));
         _content = contentStore ?? throw new ArgumentNullException(nameof(contentStore));
         _awaiter = fetchAwaiter ?? throw new ArgumentNullException(nameof(fetchAwaiter));
         _peers = peerStore;
+        _transfers = transferStore;
         _channel = CreateChannel();
     }
 
@@ -256,6 +259,16 @@ public sealed class CoreEventPump : IDisposable
                 break;
             case NativeCore.CoreEvent.AccountPasswordRotated rotated:
                 _peers?.NotifyAccountPasswordRotated(rotated.EndpointId);
+                break;
+            case NativeCore.CoreEvent.TaskUpdated taskUpdated:
+                _transfers?.ApplyTaskUpdated(taskUpdated);
+                break;
+            case NativeCore.CoreEvent.TransferProgress progress:
+                _transfers?.ApplyTransferProgress(progress);
+                break;
+            case NativeCore.CoreEvent.FetchProgress:
+                // Fetch progress is informational only; RepresentationReady and
+                // FetchFailed remain the authority for ContentStore and the awaiter.
                 break;
             case NativeCore.CoreEvent.StreamGap:
                 Interlocked.Exchange(ref _reconcilePending, 0);

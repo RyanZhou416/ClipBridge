@@ -18,11 +18,19 @@ use crate::clipboard_types::{
 };
 use crate::data_plane;
 use crate::error::CoreError;
+use crate::maintenance_types::{
+	BackupReceipt, ExportBackupRequest, ExportIdentityRequest, IdentityBundleReceipt,
+	ImportIdentityRequest, MaintenanceReceipt, RestoreBackupRequest,
+};
 use crate::peer_types::{
 	PairImportOutcome, PairTicket, PeerInfo, PeerPage, PeerPolicyPatch, PeerQuery,
 };
 use crate::policy_types::{
 	PolicyPatch, ProfilePolicy, RotatePasswordOutcome, RotatePasswordRequest,
+};
+use crate::transfer_types::{
+	CreateTransferTaskRequest, HostSignal, TransferControlAction, TransferTask, TransferTaskPage,
+	TransferTaskQuery,
 };
 use crate::types::{CoreConfig, GcReport, GcScope, HealthSnapshot, ProfileSummary, ShutdownReport};
 
@@ -84,7 +92,7 @@ impl CoreClient {
 		let api_config: cb_core::api::CoreConfig = config.into();
 		let events: Arc<dyn cb_core::api::EventSinkPort> = gate.clone();
 		let logs: Arc<dyn cb_core::api::LogSinkPort> = gate.clone();
-		let core = match Core::new(api_config, gate.as_ref(), events, logs) {
+		let core = match Core::new(api_config, gate.clone(), events, logs) {
 			Ok(core) => core,
 			Err(error) => {
 				data_plane::cancel_reservation(instance_id);
@@ -129,6 +137,11 @@ impl CoreClient {
 	/// 释放一个 `materialize_item_export` 导出的目录；幂等，Stopped 后亦放行。
 	pub fn release_export(&self, export_id: String) -> Result<(), CoreError> {
 		self.core.release_export(export_id).map_err(Into::into)
+	}
+
+	/// 向 Core 投递宿主生命周期/网络变更信号（非阻塞）。
+	pub fn on_host_signal(&self, signal: HostSignal) -> Result<(), CoreError> {
+		self.core.on_host_signal(signal.into()).map_err(Into::into)
 	}
 
 	/// 关闭实例并返回关闭报告；幂等。
@@ -324,6 +337,90 @@ impl CoreClient {
 	pub async fn import_pair_ticket(&self, uri: String) -> Result<PairImportOutcome, CoreError> {
 		self.core
 			.import_pair_ticket(uri)
+			.await
+			.map(Into::into)
+			.map_err(Into::into)
+	}
+
+	/// 创建定向文件传输任务（发送端），返回新任务 `task_id`。
+	pub async fn create_transfer_task(
+		&self,
+		req: CreateTransferTaskRequest,
+	) -> Result<String, CoreError> {
+		self.core
+			.create_transfer_task(req.into())
+			.await
+			.map_err(Into::into)
+	}
+
+	/// keyset 分页列出定向文件传输任务。
+	pub async fn list_transfer_tasks(
+		&self,
+		query: TransferTaskQuery,
+	) -> Result<TransferTaskPage, CoreError> {
+		self.core
+			.list_transfer_tasks(query.into())
+			.await
+			.map(Into::into)
+			.map_err(Into::into)
+	}
+
+	/// 对定向文件传输任务执行控制动作（接受/拒绝/暂停/恢复/取消/重试）。
+	pub async fn control_transfer_task(
+		&self,
+		task_id: String,
+		action: TransferControlAction,
+	) -> Result<TransferTask, CoreError> {
+		self.core
+			.control_transfer_task(task_id, action.into())
+			.await
+			.map(Into::into)
+			.map_err(Into::into)
+	}
+
+	/// 在线导出一致性数据备份（`state.db` + 可选引用 Blob）。
+	pub async fn export_data_backup(
+		&self,
+		req: ExportBackupRequest,
+	) -> Result<BackupReceipt, CoreError> {
+		self.core
+			.export_data_backup(req.into())
+			.await
+			.map(Into::into)
+			.map_err(Into::into)
+	}
+
+	/// 停机前全量校验备份并原子替换 Profile 数据，完成后进入 `Stopped`。
+	pub async fn restore_data_backup(
+		&self,
+		req: RestoreBackupRequest,
+	) -> Result<MaintenanceReceipt, CoreError> {
+		self.core
+			.restore_data_backup(req.into())
+			.await
+			.map(Into::into)
+			.map_err(Into::into)
+	}
+
+	/// 导出加密 `CBID` 身份迁移包（内存零落盘 `device_key.bin`）。
+	pub async fn export_identity_bundle(
+		&self,
+		req: ExportIdentityRequest,
+	) -> Result<IdentityBundleReceipt, CoreError> {
+		self.core
+			.export_identity_bundle(req.into())
+			.await
+			.map(Into::into)
+			.map_err(Into::into)
+	}
+
+	/// 停机前全量校验 `CBID` 身份迁移包，替换数据与 OS 密钥库 `DeviceKey` 后进入 `Stopped`。
+	pub async fn import_identity_bundle(
+		&self,
+		req: ImportIdentityRequest,
+	) -> Result<MaintenanceReceipt, CoreError> {
+		self.core
+			.import_identity_bundle(req.into())
 			.await
 			.map(Into::into)
 			.map_err(Into::into)

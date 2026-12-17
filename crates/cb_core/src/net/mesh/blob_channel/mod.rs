@@ -3,6 +3,7 @@
 
 mod fetch;
 mod serve;
+pub(crate) mod task_fetch;
 
 pub(crate) use fetch::fetch_clipboard_blob;
 

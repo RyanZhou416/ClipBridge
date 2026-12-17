@@ -22,6 +22,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 Set-StrictMode -Version Latest
+$env:CB_TEST_LOOPBACK_ONLY = '1'
 Import-Module (Join-Path $PSScriptRoot 'windows-report.psm1') -Force
 
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
@@ -59,7 +60,8 @@ $requiredSuites = @(
     'ClipBridgeShell_CS.Tests.MSTest.WindowsSecurityAndUnlockTests',
     'ClipBridgeShell_CS.Tests.MSTest.ClipboardFlowAndStoresTests',
     'ClipBridgeShell_CS.Tests.MSTest.WindowsClipboardAndQuickPasteTests',
-    'ClipBridgeShell_CS.Tests.MSTest.DevicesAndMeshSyncTests'
+    'ClipBridgeShell_CS.Tests.MSTest.DevicesAndMeshSyncTests',
+    'ClipBridgeShell_CS.Tests.MSTest.TransfersLogsAndMaintenanceTests'
 )
 
 $configProps = @(

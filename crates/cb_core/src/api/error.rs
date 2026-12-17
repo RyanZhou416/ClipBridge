@@ -29,6 +29,12 @@ pub enum CoreErrorCode {
 	BlobNotFound,
 	BlobIncomplete,
 	IngestLeaseInvalid,
+	TaskNotFound,
+	TaskStateConflict,
+	TaskConflict,
+	BackupInvalid,
+	IdentityBundleInvalid,
+	RestoreFailed,
 	NotFound,
 	NotReady,
 	Busy,
@@ -98,6 +104,21 @@ pub enum CoreError {
 	BlobIncomplete { blake3_hex: String },
 	#[error("ingest lease invalid: {lease_id} ({reason})")]
 	IngestLeaseInvalid { lease_id: u64, reason: String },
+	#[error("transfer task not found: {task_id}")]
+	TaskNotFound { task_id: String },
+	#[error("transfer task state conflict on {task_id}: {reason}")]
+	TaskStateConflict { task_id: String, reason: String },
+	#[error("transfer task conflict on {task_id}: {reason}")]
+	TaskConflict { task_id: String, reason: String },
+	#[error("backup invalid: {reason}")]
+	BackupInvalid { reason: String },
+	#[error("identity bundle invalid: {reason}")]
+	IdentityBundleInvalid { reason: String },
+	#[error("restore failed (restart_required={restart_required}): {reason}")]
+	RestoreFailed {
+		reason: String,
+		restart_required: bool,
+	},
 	#[error("not found: {reason}")]
 	NotFound { reason: String },
 	#[error("not ready: {reason}")]
@@ -155,6 +176,12 @@ impl CoreError {
 			Self::BlobNotFound { .. } => CoreErrorCode::BlobNotFound,
 			Self::BlobIncomplete { .. } => CoreErrorCode::BlobIncomplete,
 			Self::IngestLeaseInvalid { .. } => CoreErrorCode::IngestLeaseInvalid,
+			Self::TaskNotFound { .. } => CoreErrorCode::TaskNotFound,
+			Self::TaskStateConflict { .. } => CoreErrorCode::TaskStateConflict,
+			Self::TaskConflict { .. } => CoreErrorCode::TaskConflict,
+			Self::BackupInvalid { .. } => CoreErrorCode::BackupInvalid,
+			Self::IdentityBundleInvalid { .. } => CoreErrorCode::IdentityBundleInvalid,
+			Self::RestoreFailed { .. } => CoreErrorCode::RestoreFailed,
 			Self::NotFound { .. } => CoreErrorCode::NotFound,
 			Self::NotReady { .. } => CoreErrorCode::NotReady,
 			Self::Busy { .. } => CoreErrorCode::Busy,

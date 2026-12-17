@@ -7,10 +7,14 @@ use subtle::ConstantTimeEq;
 
 use super::state;
 use super::sync_session;
+use super::task_session;
 use super::MeshManager;
 use crate::api::clipboard_types::FetchFailureReason;
 use crate::api::error::CoreError;
 use crate::api::events::CoreEvent;
+use crate::api::transfers::types::{
+	CreateTransferTaskRequest, HostSignal, TransferControlAction, TransferTask,
+};
 use crate::api::types::{PeerInfo, PeerPolicyPatch, TrustState};
 use crate::domain::peers::{tx_approve_peer, tx_revoke_peer, tx_set_peer_policy};
 use crate::net::protocol::close_code;
@@ -91,6 +95,7 @@ impl MeshManager {
 			session_epoch: epoch,
 		});
 		sync_session::on_trusted(&self.shared, &session).await;
+		task_session::on_peer_trusted(&self.shared, &session).await;
 		Ok(info)
 	}
 
@@ -201,5 +206,24 @@ impl MeshManager {
 			cancel_check,
 		)
 		.await
+	}
+
+	pub async fn create_transfer_task(
+		&self,
+		req: CreateTransferTaskRequest,
+	) -> Result<String, CoreError> {
+		task_session::create_transfer_task(&self.shared, req).await
+	}
+
+	pub async fn control_transfer_task(
+		&self,
+		task_id: String,
+		action: TransferControlAction,
+	) -> Result<TransferTask, CoreError> {
+		task_session::control_transfer_task(&self.shared, task_id, action).await
+	}
+
+	pub fn on_host_signal(&self, signal: HostSignal) {
+		task_session::on_host_signal(&self.shared, signal);
 	}
 }

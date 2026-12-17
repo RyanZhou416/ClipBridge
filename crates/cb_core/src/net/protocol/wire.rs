@@ -10,6 +10,9 @@ use crate::net::protocol::sanitize_display_text;
 use crate::net::protocol::wire_cbor::{
 	bad, check_heads, decode_heads, decode_ops, encode_heads, encode_ops, protocol, vmap, Fields,
 };
+use crate::net::protocol::wire_task::{
+	check_task_message, decode_task_message, encode_task_message,
+};
 use crate::net::protocol::{close_code_retryable, error_code_retryable, sanitize_device_name};
 use crate::runtime::budget::{CTRL_POSTAUTH_MAX_FRAME_BYTES, MAX_SYNC_BATCH_OPS};
 
@@ -20,6 +23,7 @@ pub use crate::net::protocol::wire_cbor::{
 	decode_frame, decode_strict_cbor, encode_canonical_cbor, encode_frame, WireDecodeError,
 	WireOpEntry, WireVectorHead, MAX_VECTOR_HEADS,
 };
+pub use crate::net::protocol::wire_task::{TaskControlCode, TaskFileOffer};
 
 const MAX_DISPLAY_TEXT_BYTES: usize = 256;
 const MIN_OPLOG_CIPHERTEXT_BYTES: usize = 1 + 24 + 16;
@@ -91,6 +95,28 @@ pub enum CtrlMessage {
 		code: Option<u32>,
 	},
 	SnapshotMeta,
+	TaskOffer {
+		task_id: String,
+		files: Vec<TaskFileOffer>,
+		total_bytes: u64,
+		created_ts_ms: i64,
+	},
+	TaskReply {
+		task_id: String,
+		accepted: bool,
+		code: Option<u32>,
+		message: Option<String>,
+	},
+	TaskFileDone {
+		task_id: String,
+		file_index: u32,
+		blake3_hex: String,
+	},
+	TaskControl {
+		task_id: String,
+		action: TaskControlCode,
+		reason: Option<String>,
+	},
 	Error {
 		code: u32,
 		message: Option<String>,
@@ -105,7 +131,10 @@ pub enum CtrlMessage {
 }
 
 fn is_known_type(msg_type: u32) -> bool {
-	matches!(msg_type, 0x01..=0x08 | 0x10..=0x15 | 0x7E | 0x7F)
+	matches!(
+		msg_type,
+		0x01..=0x08 | 0x10..=0x15 | 0x20..=0x23 | 0x7E | 0x7F
+	)
 }
 
 fn check_space_id(space_id: &str) -> Result<(), &'static str> {
@@ -116,6 +145,9 @@ fn check_space_id(space_id: &str) -> Result<(), &'static str> {
 }
 
 fn check_message(message: &CtrlMessage) -> Result<(), &'static str> {
+	if let Some(result) = check_task_message(message) {
+		return result;
+	}
 	match message {
 		CtrlMessage::Hello {
 			min_protocol_version,
@@ -212,6 +244,9 @@ fn encode_message(message: &CtrlMessage) -> Result<(u32, Value), CoreError> {
 	check_message(message).map_err(|reason| CoreError::InvalidArgument {
 		reason: reason.to_owned(),
 	})?;
+	if let Some(encoded) = encode_task_message(message) {
+		return Ok(encoded);
+	}
 	let encoded = match message {
 		CtrlMessage::Hello {
 			min_protocol_version,
@@ -343,6 +378,10 @@ fn encode_message(message: &CtrlMessage) -> Result<(u32, Value), CoreError> {
 			]),
 		),
 		CtrlMessage::SnapshotMeta => (0x15, vmap(Vec::new())),
+		CtrlMessage::TaskOffer { .. }
+		| CtrlMessage::TaskReply { .. }
+		| CtrlMessage::TaskFileDone { .. }
+		| CtrlMessage::TaskControl { .. } => unreachable!("handled by encode_task_message"),
 		CtrlMessage::Error { code, message } => (
 			0x7E,
 			vmap(vec![
@@ -365,6 +404,9 @@ fn encode_message(message: &CtrlMessage) -> Result<(u32, Value), CoreError> {
 }
 
 fn decode_message(msg_type: u32, body: &Value) -> Result<CtrlMessage, WireDecodeError> {
+	if let Some(decoded) = decode_task_message(msg_type, body) {
+		return decoded;
+	}
 	let fields = Fields::new(body)?;
 	let message = match msg_type {
 		0x01 => CtrlMessage::Hello {

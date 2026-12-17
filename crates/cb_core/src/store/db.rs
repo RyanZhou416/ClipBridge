@@ -74,30 +74,56 @@ fn writer_loop(mut conn: Connection, receiver: Receiver<WriterJob>) {
 	}
 }
 
+struct ReadPoolState {
+	connections: Vec<Connection>,
+	closed: bool,
+}
+
 struct ReadPool {
-	connections: Mutex<Vec<Connection>>,
+	state: Mutex<ReadPoolState>,
 	available: Condvar,
 }
 
 impl ReadPool {
 	fn new(connections: Vec<Connection>) -> Self {
 		Self {
-			connections: Mutex::new(connections),
+			state: Mutex::new(ReadPoolState {
+				connections,
+				closed: false,
+			}),
 			available: Condvar::new(),
 		}
 	}
 
-	fn acquire(&self) -> Connection {
-		let mut guard = self.connections.lock();
-		while guard.is_empty() {
+	fn acquire(&self) -> Result<Connection, CoreError> {
+		let mut guard = self.state.lock();
+		while guard.connections.is_empty() && !guard.closed {
 			self.available.wait(&mut guard);
 		}
-		guard.pop().expect("read pool is never empty")
+		if guard.closed {
+			return Err(CoreError::ShuttingDown);
+		}
+		Ok(guard.connections.pop().expect("read pool is never empty"))
 	}
 
 	fn release(&self, conn: Connection) {
-		self.connections.lock().push(conn);
-		self.available.notify_one();
+		let mut guard = self.state.lock();
+		if guard.closed {
+			drop(conn);
+		} else {
+			guard.connections.push(conn);
+			self.available.notify_one();
+		}
+	}
+
+	fn close(&self) {
+		let dropped = {
+			let mut guard = self.state.lock();
+			guard.closed = true;
+			std::mem::take(&mut guard.connections)
+		};
+		drop(dropped);
+		self.available.notify_all();
 	}
 }
 
@@ -241,6 +267,24 @@ impl StateDb {
 		})
 	}
 
+	/// Produce a consistent online SQLite snapshot at `dest` using a read-pool
+	/// connection so foreground writers are not blocked by long file copies.
+	pub fn backup_to_file(&self, dest: &Path) -> Result<(), CoreError> {
+		let reader = self.readers.acquire()?;
+		let result = (|| -> Result<(), CoreError> {
+			let mut dst =
+				Connection::open(dest).map_err(|error| db_error("open backup dst", error))?;
+			let backup = rusqlite::backup::Backup::new(&reader, &mut dst)
+				.map_err(|error| db_error("init online backup", error))?;
+			backup
+				.run_to_completion(256, std::time::Duration::from_millis(5), None)
+				.map_err(|error| db_error("run online backup", error))?;
+			Ok(())
+		})();
+		self.readers.release(reader);
+		result
+	}
+
 	pub fn rewrap_spaces_account(
 		&self,
 		new_key_epoch: u64,
@@ -318,6 +362,7 @@ impl StateDb {
 		if let Some(thread) = thread {
 			let _ = thread.join();
 		}
+		self.readers.close();
 	}
 
 	/// Run `f` inside one `BEGIN IMMEDIATE` write transaction on the single
@@ -355,7 +400,7 @@ impl StateDb {
 		&self,
 		func: impl FnOnce(&mut Connection) -> Result<R, CoreError>,
 	) -> Result<R, CoreError> {
-		let mut conn = self.readers.acquire();
+		let mut conn = self.readers.acquire()?;
 		let result = func(&mut conn);
 		self.readers.release(conn);
 		result
