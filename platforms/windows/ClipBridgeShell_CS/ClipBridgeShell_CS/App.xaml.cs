@@ -202,10 +202,33 @@ public partial class App : Application
             await Task.Run(logStore.TryStart);
 
             var orchestrator = GetService<ProfileUnlockOrchestrator>();
-            await orchestrator.TryAutoStartAsync(Environment.MachineName);
+            await orchestrator.TryAutoStartAsync(Environment.MachineName, BuildDevAutoSetupOptions());
         }
         catch (NativeCore.CoreException) { }
         catch (Exception) { }
+    }
+
+    private static ProfileUnlockOrchestrator.DevAutoSetupOptions BuildDevAutoSetupOptions()
+    {
+        var env = Environment.GetEnvironmentVariable("CLIPBRIDGE_DEV_AUTO_SETUP");
+#if DEBUG
+        var disabledByEnv = string.Equals(env, "0", StringComparison.Ordinal)
+            || string.Equals(env, "false", StringComparison.OrdinalIgnoreCase);
+        var enabled = !disabledByEnv;
+#else
+        var enabled = HasFlag("--dev")
+            || string.Equals(env, "1", StringComparison.Ordinal)
+            || string.Equals(env, "true", StringComparison.OrdinalIgnoreCase);
+#endif
+        if (!enabled)
+        {
+            return new ProfileUnlockOrchestrator.DevAutoSetupOptions(false);
+        }
+
+        return new ProfileUnlockOrchestrator.DevAutoSetupOptions(
+            Enabled: true,
+            AccountUid: Environment.GetEnvironmentVariable("CLIPBRIDGE_DEV_ACCOUNT_UID"),
+            Password: Environment.GetEnvironmentVariable("CLIPBRIDGE_DEV_PASSWORD"));
     }
 
     private void OnCoreStateChanged(CoreState state)

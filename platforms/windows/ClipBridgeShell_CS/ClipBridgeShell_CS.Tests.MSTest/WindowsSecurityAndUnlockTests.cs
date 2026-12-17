@@ -175,6 +175,40 @@ public sealed class WindowsSecurityAndUnlockTests
         await host.ShutdownAsync();
     }
 
+    [TestMethod]
+    public async Task DevAutoSetup_CreatesProfileAndAutoUnlocksOnNextStart()
+    {
+        using var temp = new TempDirectory();
+        var secretDir = Path.Combine(temp.Root, "app_data", "secrets");
+        var backend = new DpapiFileSecretBackend(secretDir);
+        var prefix = "clipbridge/test/dev-auto-" + Guid.NewGuid().ToString("N");
+        var keyStore = new WindowsKeyStore(backend, prefix);
+        var unlockStore = new LocalUnlockStore(backend, prefix);
+        var dataRoot = Path.Combine(temp.Root, "data");
+        var logDir = Path.Combine(temp.Root, "app_data", "logs");
+        using var host = new CoreLifecycleHost(dataRoot, logDir, keyStore);
+        var orchestrator = new ProfileUnlockOrchestrator(host, unlockStore);
+
+        var first = await orchestrator.TryAutoStartAsync(
+            TestData.DeviceName,
+            new ProfileUnlockOrchestrator.DevAutoSetupOptions(Enabled: true));
+        Assert.AreEqual(CoreState.Ready, first.State, "dev auto-setup must bypass SetupRequired and reach Ready");
+        Assert.AreEqual(CoreState.Ready, host.State);
+        Assert.IsNotNull(first.ActiveProfile, "dev auto-setup must create an active profile");
+        Assert.IsFalse(
+            string.IsNullOrEmpty(unlockStore.LoadAccountPassword(first.ActiveProfile!.ProfileId)),
+            "dev auto-setup must persist its DPAPI unlock credential");
+
+        var createdEndpointId = host.EndpointId;
+        await host.ShutdownAsync();
+
+        // Subsequent launch without dev auto-setup must silently auto-unlock via DPAPI.
+        var second = await orchestrator.TryAutoStartAsync(TestData.DeviceName);
+        Assert.AreEqual(CoreState.Ready, second.State, "subsequent launch must auto-unlock via DPAPI");
+        Assert.AreEqual(createdEndpointId, host.EndpointId, "auto-unlock must preserve the same DeviceKey");
+        await host.ShutdownAsync();
+    }
+
     private static bool ContainsSequence(byte[] haystack, byte[] needle) =>
         haystack.AsSpan().IndexOf(needle) >= 0;
 }

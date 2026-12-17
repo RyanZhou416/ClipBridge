@@ -1,3 +1,4 @@
+using ClipBridgeShell_CS.Services;
 using ClipBridgeShell_CS.ViewModels;
 
 using Microsoft.UI.Xaml;
@@ -24,6 +25,17 @@ public sealed partial class AuthGateView : UserControl
         {
             SetupPasswordBox.Password = string.Empty;
         }
+    }
+
+    private async void OnCopyRecoveryKeyClicked(object sender, RoutedEventArgs e)
+    {
+        var key = ViewModel.RecoveryKey;
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            return;
+        }
+
+        await App.GetService<ClipboardAdapter>().WriteInternalTextAsync(key);
     }
 
     private async void OnUnlockClicked(object sender, RoutedEventArgs e)

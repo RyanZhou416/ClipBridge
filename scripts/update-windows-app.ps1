@@ -45,6 +45,9 @@
 .PARAMETER LaunchBackground
     更新完成后以 --background 启动（静默驻留托盘）。与 -Launch 同时传时按后台启动。
 
+.PARAMETER LaunchDev
+    更新完成后附带 --dev 启动（首次无 Profile 时自动生成本地凭据并写入 DPAPI，跳过手动创建与 Recovery Key 确认）。可与 -LaunchBackground 组合。
+
 .PARAMETER KeepStage
     保留临时 publish stage 目录以便排错（失败时同样保留）。
 
@@ -66,6 +69,7 @@ param(
     [switch]$NoShortcut,
     [switch]$Launch,
     [switch]$LaunchBackground,
+    [switch]$LaunchDev,
     [switch]$KeepStage
 )
 
@@ -578,10 +582,14 @@ try {
     }
 
     # ---------- 启动 ----------
-    if ($Launch -or $LaunchBackground) {
-        if ($LaunchBackground) {
-            Write-Host "启动（后台）: $targetExe --background"
-            Start-Process -FilePath $targetExe -ArgumentList '--background' -WorkingDirectory $installDirFull
+    if ($Launch -or $LaunchBackground -or $LaunchDev) {
+        $launchArgs = [System.Collections.Generic.List[string]]::new()
+        if ($LaunchBackground) { $launchArgs.Add('--background') }
+        if ($LaunchDev) { $launchArgs.Add('--dev') }
+        if ($launchArgs.Count -gt 0) {
+            $argText = $launchArgs -join ' '
+            Write-Host "启动: $targetExe $argText"
+            Start-Process -FilePath $targetExe -ArgumentList $launchArgs.ToArray() -WorkingDirectory $installDirFull
         }
         else {
             Write-Host "启动: $targetExe"

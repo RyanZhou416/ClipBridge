@@ -60,6 +60,10 @@
                                 IsTextSelectionEnabled="True"
                                 Text="{x:Bind ViewModel.RecoveryKey, Mode=OneWay}"
                                 TextWrapping="Wrap" />
+                            <Button
+                                HorizontalAlignment="Left"
+                                Click="OnCopyRecoveryKeyClicked"
+                                Content="Copy recovery key" />
                             <TextBlock
                                 Style="{StaticResource BodyTextStyle}"
                                 Text="This key is the only way to recover your account if you forget the password. It is not stored on this device." />

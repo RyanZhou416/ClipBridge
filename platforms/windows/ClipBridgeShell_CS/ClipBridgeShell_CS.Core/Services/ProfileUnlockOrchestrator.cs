@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using ClipBridgeShell_CS.Core.Models;
 
 using NativeCore = global::ClipBridge.Native.Core;
@@ -25,6 +26,11 @@ public sealed class ProfileUnlockOrchestrator
         NativeCore.ProfileSummary? ActiveProfile,
         string? Notice);
 
+    public sealed record DevAutoSetupOptions(
+        bool Enabled,
+        string? AccountUid = null,
+        string? Password = null);
+
     /// <summary>Result of the most recent startup/unlock operation, for the auth UI.</summary>
     public StartupCheckResult? LastStartup
     {
@@ -41,7 +47,9 @@ public sealed class ProfileUnlockOrchestrator
     /// Lists Profiles and, when a saved DPAPI credential exists, unlocks the active
     /// Profile automatically. Stale credentials are erased and fall back to Locked.
     /// </summary>
-    public async Task<StartupCheckResult> TryAutoStartAsync(string deviceName)
+    public async Task<StartupCheckResult> TryAutoStartAsync(
+        string deviceName,
+        DevAutoSetupOptions? devAutoSetup = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(deviceName);
         NativeCore.ProfileSummary[] profiles;
@@ -59,6 +67,11 @@ public sealed class ProfileUnlockOrchestrator
 
         if (profiles.Length == 0)
         {
+            if (devAutoSetup?.Enabled == true)
+            {
+                return await TryDevAutoSetupAsync(deviceName, devAutoSetup).ConfigureAwait(false);
+            }
+
             ActiveProfile = null;
             var setup = new StartupCheckResult(CoreState.SetupRequired, null, null);
             LastStartup = setup;
@@ -252,5 +265,55 @@ public sealed class ProfileUnlockOrchestrator
         {
             return null;
         }
+    }
+
+    private async Task<StartupCheckResult> TryDevAutoSetupAsync(
+        string deviceName,
+        DevAutoSetupOptions options)
+    {
+        var profileId = "profile-" + Guid.NewGuid().ToString("N");
+        var accountUid = string.IsNullOrWhiteSpace(options.AccountUid)
+            ? "dev-" + Guid.NewGuid().ToString("N") + "@local.clipbridge"
+            : options.AccountUid.Trim();
+        var password = string.IsNullOrWhiteSpace(options.Password)
+            ? GenerateDevPassword()
+            : options.Password;
+        try
+        {
+            var recoveryKey = CoreLifecycleHost.GenerateRecoveryKey();
+            await CreateProfileAsync(
+                profileId,
+                accountUid,
+                deviceName,
+                password,
+                recoveryKey,
+                rememberUnlock: true).ConfigureAwait(false);
+            var ready = new StartupCheckResult(
+                CoreState.Ready,
+                ActiveProfile,
+                "Dev auto-setup initialized a local profile with DPAPI auto-unlock.");
+            LastStartup = ready;
+            return ready;
+        }
+        catch (Exception error)
+        {
+            ActiveProfile = null;
+            var notice = $"Dev auto-setup failed ({error.GetType().Name}); create a profile manually.";
+            var fallback = new StartupCheckResult(CoreState.SetupRequired, null, notice);
+            LastStartup = fallback;
+            _host.TransitionToAuthGate(CoreState.SetupRequired, notice);
+            return fallback;
+        }
+    }
+
+    private static string GenerateDevPassword()
+    {
+        Span<byte> random = stackalloc byte[18];
+        RandomNumberGenerator.Fill(random);
+        var token = Convert.ToBase64String(random)
+            .Replace('+', 'A')
+            .Replace('/', 'z')
+            .Replace("=", string.Empty, StringComparison.Ordinal);
+        return "Cb!" + token + "9#";
     }
 }

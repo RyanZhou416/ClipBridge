@@ -21,6 +21,9 @@ pwsh scripts/update-windows-app.ps1 -SkipRust -Launch
 # 后台静默启动（--background，驻留托盘）
 pwsh scripts/update-windows-app.ps1 -SkipRust -LaunchBackground
 
+# 开发快速启动（--dev：首次无 Profile 时自动生成本地凭据并存入 DPAPI，免手填口令与 Recovery Key）
+pwsh scripts/update-windows-app.ps1 -SkipRust -LaunchDev
+
 # 指定安装目录（Program Files 下的机器级安装需要管理员终端）
 pwsh scripts/update-windows-app.ps1 -InstallDir "$env:LOCALAPPDATA\Programs\ClipBridge"
 
