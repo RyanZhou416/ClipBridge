@@ -23,7 +23,7 @@
     WiX 3.14 目录（含 candle/light/heat/WixTasks.dll）。不传则探测标准安装位置。
 
 .PARAMETER SkipRust
-    跳过 cargo 构建（要求 target\x86_64-pc-windows-msvc\release\core_ffi_windows.dll 已存在）。
+    跳过 cargo 构建（要求 target\x86_64-pc-windows-msvc\release\cb_core_ffi.dll 已存在）。
 
 .PARAMETER KeepStage
     保留 dist/stage（默认构建结束后删除）。

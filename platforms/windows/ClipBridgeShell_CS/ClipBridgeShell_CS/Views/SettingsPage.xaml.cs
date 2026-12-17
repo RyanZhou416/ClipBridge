@@ -59,6 +59,8 @@ public sealed partial class SettingsPage : Page
 
     private async void OnSaveHotkeyClick(object sender, RoutedEventArgs e) => await ViewModel.SaveHotkeyAsync();
 
+    private async void OnCopyDiagnosticsClick(object sender, RoutedEventArgs e) => await ViewModel.CopyDiagnosticsAsync();
+
     private async void OnRunGcClick(object sender, RoutedEventArgs e)
     {
         await RunSerializedDialogAsync(async () =>

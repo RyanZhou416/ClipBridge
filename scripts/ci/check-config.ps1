@@ -235,6 +235,7 @@ try {
         'scripts/build-windows-msi.ps1',
         'scripts/build-windows-user-exe.ps1',
         'scripts/build-windows-portable-zip.ps1',
+        'scripts/update-windows-app.ps1',
         'scripts/version.ps1',
         'scripts/verify-ffi-surface.ps1',
         'scripts/generate-bindings.ps1',

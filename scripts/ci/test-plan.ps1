@@ -189,6 +189,7 @@ try {
         @{ Name = 'release orchestration module'; Paths = @('scripts/release/ReleaseModel.psm1'); Tasks = $cfg; Scope = 'affected' }
         @{ Name = 'windows installer entry'; Paths = @('scripts/build-windows-installers.ps1'); Tasks = $cfg; Scope = 'affected' }
         @{ Name = 'windows all wrapper'; Paths = @('scripts/build-windows-all.ps1'); Tasks = $cfg; Scope = 'affected' }
+        @{ Name = 'windows update app script'; Paths = @('scripts/update-windows-app.ps1'); Tasks = $cfg; Scope = 'affected' }
         @{ Name = 'machine msi wrapper'; Paths = @('scripts/build-windows-machine-msi.ps1'); Tasks = $cfg; Scope = 'affected' }
         @{ Name = 'generic msi wrapper'; Paths = @('scripts/build-windows-msi.ps1'); Tasks = $cfg; Scope = 'affected' }
         @{ Name = 'user exe wrapper'; Paths = @('scripts/build-windows-user-exe.ps1'); Tasks = $cfg; Scope = 'affected' }

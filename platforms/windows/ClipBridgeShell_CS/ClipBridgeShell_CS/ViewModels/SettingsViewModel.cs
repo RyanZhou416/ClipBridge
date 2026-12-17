@@ -39,18 +39,29 @@ public sealed partial class SettingsViewModel : CoreAwareViewModel
         PolicyStore policyStore,
         ProfileUnlockOrchestrator orchestrator,
         LocalSettingsService settings,
-        ILocalUnlockStore unlockStore)
+        ILocalUnlockStore unlockStore,
+        StartupService startup,
+        ClipboardAdapter clipboard,
+        LogStoreBridge logStore,
+        AppPaths paths,
+        QuickPasteCoordinator quickPaste)
         : base(core)
     {
         _policyStore = policyStore ?? throw new ArgumentNullException(nameof(policyStore));
         _orchestrator = orchestrator ?? throw new ArgumentNullException(nameof(orchestrator));
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _unlockStore = unlockStore ?? throw new ArgumentNullException(nameof(unlockStore));
+        _startup = startup ?? throw new ArgumentNullException(nameof(startup));
+        _clipboard = clipboard ?? throw new ArgumentNullException(nameof(clipboard));
+        _logStore = logStore ?? throw new ArgumentNullException(nameof(logStore));
+        _paths = paths ?? throw new ArgumentNullException(nameof(paths));
+        _quickPaste = quickPaste ?? throw new ArgumentNullException(nameof(quickPaste));
         Core.StateChanged += OnCoreStateChanged;
         _policyStore.Changed += OnPolicyChanged;
         _settings.Changed += OnSettingsChanged;
         RefreshPolicyProperties();
         RefreshPreferenceProperties();
+        RefreshDiagnostics();
     }
     public string Title => "Settings";
     public bool IsCoreReady => Core.State == CoreState.Ready;
@@ -132,9 +143,6 @@ public sealed partial class SettingsViewModel : CoreAwareViewModel
             _ = SaveAutoPasteAsync(value);
         }
     }
-    public string LaunchOnStartupText => _settings.Current.LaunchOnStartup
-        ? "开机自启: 已开启（宿主偏好；真实系统自启由后续系统集成接管）"
-        : "开机自启: 未开启（宿主偏好）";
     public bool IsBannerOpen
     {
         get => _isBannerOpen; private set => SetProperty(ref _isBannerOpen, value);
@@ -312,6 +320,7 @@ public sealed partial class SettingsViewModel : CoreAwareViewModel
         OnPropertyChanged(nameof(CanEditPolicy));
         OnPropertyChanged(nameof(CanRunMaintenance));
         RefreshPolicyProperties();
+        RefreshDiagnostics();
     });
     private void OnPolicyChanged(object? sender, EventArgs e) => RunOnUi(RefreshPolicyProperties);
     private void OnSettingsChanged(object? sender, HostPreferences preferences) =>
@@ -362,7 +371,7 @@ public sealed partial class SettingsViewModel : CoreAwareViewModel
         OnPropertyChanged(nameof(HotkeyInput));
         OnPropertyChanged(nameof(HotkeyCurrentText));
         OnPropertyChanged(nameof(QuickPasteAutoPaste));
-        OnPropertyChanged(nameof(LaunchOnStartupText));
+        RefreshSystemProperties();
     }
     private static double ToMiB(ulong bytes) => bytes / (1024.0 * 1024.0);
     private static ulong ToBytes(double mib)

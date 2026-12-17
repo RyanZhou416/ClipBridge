@@ -93,7 +93,12 @@
                         <TextBlock VerticalAlignment="Center" Opacity="0.75" Text="{x:Bind ViewModel.HotkeyCurrentText, Mode=OneWay}" />
                     </StackPanel>
                     <ToggleSwitch Header="QuickPaste Enter 自动粘贴" IsOn="{x:Bind ViewModel.QuickPasteAutoPaste, Mode=TwoWay}" />
-                    <TextBlock Opacity="0.75" Text="{x:Bind ViewModel.LaunchOnStartupText, Mode=OneWay}" TextWrapping="Wrap" />
+                    <ComboBox Header="关闭主窗口时" SelectedIndex="{x:Bind ViewModel.CloseBehaviorIndex, Mode=TwoWay}">
+                        <ComboBoxItem Content="最小化到托盘（后台继续同步）" />
+                        <ComboBoxItem Content="直接退出 ClipBridge" />
+                    </ComboBox>
+                    <ToggleSwitch Header="开机静默自启（后台驻留托盘）" IsOn="{x:Bind ViewModel.IsStartupEnabled, Mode=TwoWay}" />
+                    <TextBlock Opacity="0.75" Text="{x:Bind ViewModel.StartupStateText, Mode=OneWay}" TextWrapping="Wrap" />
                 </StackPanel>
             </Border>
 
@@ -136,6 +141,18 @@
                     <TextBlock FontSize="12" Opacity="0.75" Text="导入将覆盖当前设备身份并延续原 EndpointId 与信任关系；迁移口令不写入日志或设置。" TextWrapping="Wrap" />
 
                     <TextBlock Text="{x:Bind ViewModel.MaintenanceStatusText, Mode=OneWay}" TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+
+            <Border Padding="16" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8">
+                <StackPanel Spacing="8">
+                    <TextBlock FontWeight="SemiBold" Text="关于与诊断" />
+                    <TextBlock IsTextSelectionEnabled="True" Text="{x:Bind ViewModel.DiagnosticsCoreState, Mode=OneWay}" TextWrapping="Wrap" />
+                    <TextBlock IsTextSelectionEnabled="True" Text="{x:Bind ViewModel.DiagnosticsPathsSummary, Mode=OneWay}" TextWrapping="Wrap" />
+                    <TextBlock IsTextSelectionEnabled="True" Text="{x:Bind ViewModel.DiagnosticsHotkeyState, Mode=OneWay}" TextWrapping="Wrap" />
+                    <TextBlock IsTextSelectionEnabled="True" Text="{x:Bind ViewModel.DiagnosticsLogStats, Mode=OneWay}" TextWrapping="Wrap" />
+                    <Button Click="OnCopyDiagnosticsClick" Content="复制诊断信息" />
+                    <TextBlock FontSize="12" Opacity="0.75" Text="诊断信息不含密钥、口令、SAS、配对票据或剪贴板正文；复制经内部写入，不产生剪贴板历史。启动状态、路径与热键为只读展示。" TextWrapping="Wrap" />
                 </StackPanel>
             </Border>
         </StackPanel>

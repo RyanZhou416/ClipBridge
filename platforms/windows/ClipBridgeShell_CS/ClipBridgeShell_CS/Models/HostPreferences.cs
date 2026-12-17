@@ -14,6 +14,8 @@ public sealed record HostPreferences
 
     public string CloseBehavior { get; init; } = "MinimizeToTray";
 
+    public bool ShowFirstCloseHint { get; init; } = true;
+
     public string HotkeyToggleQuickPaste { get; init; } = "Alt+V";
 
     public bool QuickPasteAutoPaste { get; init; } = true;

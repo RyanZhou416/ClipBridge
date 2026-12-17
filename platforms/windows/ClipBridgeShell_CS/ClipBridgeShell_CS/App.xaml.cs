@@ -8,6 +8,7 @@ using ClipBridgeShell_CS.Views;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 
 using NativeCore = global::ClipBridge.Native.Core;
@@ -19,6 +20,8 @@ public partial class App : Application
 {
     private readonly IServiceProvider _services;
     private readonly DispatcherQueue? _dispatcher;
+    private int _isExplicitExit;
+    private int _shutdownStarted;
 
     public App()
     {
@@ -53,16 +56,129 @@ public partial class App : Application
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         StartupTrace.Mark("onlaunched-enter");
+        var singleInstance = GetService<SingleInstanceService>();
+        if (!singleInstance.TryAcquirePrimary())
+        {
+            var command = HasFlag("--quickpaste")
+                ? ActivationCommand.ToggleQuickPaste
+                : ActivationCommand.ActivateMainWindow;
+            _ = singleInstance.TrySignalPrimary(command);
+            singleInstance.Dispose();
+            Exit();
+            return;
+        }
+
+        singleInstance.ActivationReceived += OnActivationReceived;
+        var tray = GetService<TrayService>();
         var window = new MainWindow();
         MainWindow = window;
+        window.AppWindow.Closing += OnAppWindowClosing;
         window.Closed += async (_, _) => await ShutdownHostAsync();
-        if (!IsBackgroundLaunch())
-        {
-            window.Activate();
-        }
+        if (!HasFlag("--background")) window.Activate();
+
+        tray.Attach(WinRT.Interop.WindowNative.GetWindowHandle(window));
+        tray.OpenMainWindowRequested += (_, _) => ShowAndActivateMainWindow();
+        tray.QuickPasteRequested += (_, _) => GetService<QuickPasteCoordinator>().Toggle();
+        tray.ToggleCaptureRequested += (_, _) => _ = ToggleCaptureAsync();
+        tray.OpenSettingsRequested += (_, _) => OpenSettingsFromTray();
+        tray.ExitRequested += (_, _) => RequestExplicitExit();
+        GetService<PolicyStore>().Changed += (_, _) => RefreshTray();
+        RefreshTray();
 
         _ = InitializeShellAsync();
         _ = StartClipboardRuntimeAsync();
+    }
+
+    private void OnActivationReceived(object? sender, ActivationCommand command)
+    {
+        if (Volatile.Read(ref _shutdownStarted) != 0) return;
+        _ = _dispatcher?.TryEnqueue(() =>
+        {
+            if (command == ActivationCommand.ToggleQuickPaste) GetService<QuickPasteCoordinator>().Toggle();
+            else ShowAndActivateMainWindow();
+        });
+    }
+
+    private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    {
+        var preferences = GetService<LocalSettingsService>().Current;
+        var action = CloseBehaviorPolicy.Decide(
+            preferences.CloseBehavior,
+            preferences.ShowFirstCloseHint,
+            Volatile.Read(ref _isExplicitExit) != 0);
+        if (action == CloseWindowAction.ExitApplication) return;
+        if (!GetService<TrayService>().IsAttached) return;
+        args.Cancel = true;
+        sender.Hide();
+        if (action == CloseWindowAction.HideToTrayWithFirstHint) _ = ShowFirstCloseHintAsync();
+    }
+
+    private static async Task ShowFirstCloseHintAsync()
+    {
+        try
+        {
+            var settings = GetService<LocalSettingsService>();
+            await settings.SaveAsync(settings.Current with { ShowFirstCloseHint = false }).ConfigureAwait(true);
+        }
+        catch (Exception) { }
+
+        GetService<TrayService>().ShowBalloonHint(
+            "ClipBridge 已最小化到托盘",
+            "ClipBridge 仍在后台同步剪贴板。点击托盘图标可重新打开，或在设置中改为关闭时直接退出。");
+    }
+
+    private void RequestExplicitExit()
+    {
+        if (Interlocked.Exchange(ref _isExplicitExit, 1) != 0) return;
+        GetService<TrayService>().DisableActions();
+        MainWindow?.Close();
+    }
+
+    private static void ShowAndActivateMainWindow()
+    {
+        if (MainWindow is not { } window) return;
+        window.AppWindow.Show();
+        if (window.AppWindow.Presenter is OverlappedPresenter presenter
+            && presenter.State == OverlappedPresenterState.Minimized) presenter.Restore();
+        window.Activate();
+    }
+
+    private static void OpenSettingsFromTray()
+    {
+        ShowAndActivateMainWindow();
+        if (MainWindow is not { } window) return;
+        _ = window.DispatcherQueue.TryEnqueue(
+            () => GetService<NavigationService>().NavigateTo(ShellPageKeys.Settings));
+    }
+
+    private static async Task ToggleCaptureAsync()
+    {
+        try
+        {
+            var host = GetService<CoreLifecycleHost>();
+            if (host.State != CoreState.Ready) return;
+            var store = GetService<PolicyStore>();
+            var policy = store.Current;
+            if (policy is null) { store.RefreshFromHost(host); policy = store.Current; }
+            if (policy is null) return;
+            var capture = policy.Capture with { Enabled = !policy.Capture.Enabled };
+            var patch = new NativeCore.PolicyPatch(capture, null, null, null, null, null, null, null, null, null, null);
+            store.Apply(await host.UpdatePolicyAsync(patch));
+        }
+        catch (Exception) { }
+    }
+
+    private void RefreshTray()
+    {
+        var tray = GetService<TrayService>();
+        if (!tray.IsAttached) return;
+        void Update()
+        {
+            var state = GetService<CoreLifecycleHost>().State;
+            tray.UpdateTooltipAndState($"Core {state}", GetService<PolicyStore>().CaptureEnabled);
+        }
+        if (_dispatcher is null || _dispatcher.HasThreadAccess) Update();
+        else _ = _dispatcher.TryEnqueue(Update);
     }
 
     private async Task InitializeShellAsync()
@@ -88,18 +204,13 @@ public partial class App : Application
             var orchestrator = GetService<ProfileUnlockOrchestrator>();
             await orchestrator.TryAutoStartAsync(Environment.MachineName);
         }
-        catch (NativeCore.CoreException)
-        {
-            // CoreLifecycleHost records the typed error and exposes Degraded diagnostics.
-        }
-        catch (Exception)
-        {
-            // Startup faults must never crash the shell window.
-        }
+        catch (NativeCore.CoreException) { }
+        catch (Exception) { }
     }
 
     private void OnCoreStateChanged(CoreState state)
     {
+        RefreshTray();
         if (state != CoreState.Ready) return;
         _ = _dispatcher?.TryEnqueue(() => _ = StartClipboardRuntimeAsync());
     }
@@ -113,48 +224,35 @@ public partial class App : Application
             var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
             await GetService<ShellClipboardRuntime>().StartAsync(hwnd);
         }
-        catch (Exception)
-        {
-            // Core readiness can race with an auth-gate transition or shutdown.
-        }
+        catch (Exception) { }
     }
 
     private async Task ShutdownHostAsync()
     {
+        if (Interlocked.Exchange(ref _shutdownStarted, 1) != 0) return;
+        GetService<TrayService>().DisableActions();
+
         // Stop order: QuickPaste -> ClipboardAdapter -> SystemPowerSignalBridge ->
         // LogWebViewHost.RecycleNow() -> CoreEventPump (in the runtime), then
         // CoreLifecycleHost, then the independent log store.
-        try
-        {
-            await GetService<ShellClipboardRuntime>().ShutdownAsync();
-        }
-        catch (Exception)
-        {
-            // Exit path must not surface an exception after the window closed.
-        }
+        try { await GetService<ShellClipboardRuntime>().ShutdownAsync(); }
+        catch (Exception) { }
 
-        try
-        {
-            await GetService<CoreLifecycleHost>().ShutdownAsync();
-        }
-        catch (Exception)
-        {
-            // Exit path must not surface an exception after the window closed.
-        }
+        try { await GetService<CoreLifecycleHost>().ShutdownAsync(); }
+        catch (Exception) { }
 
-        try
-        {
-            GetService<LogStoreBridge>().FlushAndShutdown();
-        }
-        catch (Exception)
-        {
-            // Log flushing on exit remains best effort.
-        }
+        try { GetService<LogStoreBridge>().FlushAndShutdown(); }
+        catch (Exception) { }
+
+        GetService<TrayService>().Dispose();
+        var singleInstance = GetService<SingleInstanceService>();
+        singleInstance.ActivationReceived -= OnActivationReceived;
+        singleInstance.Dispose();
     }
 
-    private static bool IsBackgroundLaunch() =>
+    private static bool HasFlag(string flag) =>
         Environment.GetCommandLineArgs().Any(argument =>
-            string.Equals(argument, "--background", StringComparison.OrdinalIgnoreCase));
+            string.Equals(argument, flag, StringComparison.OrdinalIgnoreCase));
 
     private static IServiceProvider ConfigureServices()
     {
@@ -189,6 +287,9 @@ public partial class App : Application
         services.AddSingleton<SystemPowerSignalBridge>();
         services.AddSingleton<LogWebViewHost>();
         services.AddSingleton<ShellClipboardRuntime>();
+        services.AddSingleton(_ => new SingleInstanceService());
+        services.AddSingleton<TrayService>();
+        services.AddSingleton(_ => new StartupService());
 
         services.AddSingleton(provider =>
         {

@@ -9,7 +9,7 @@
       - 打包 dist/ClipBridge-<ver>-win-<arch>-portable.zip：
         stage 全部内容 + 空标记 ClipBridge.portable + version.txt，zip 内顶层目录
         与产物同名，解压即用。
-      - 断言 marker、core_ffi_windows.dll、无 pdb、zip 顶层目录正确。
+      - 断言 marker、cb_core_ffi.dll、无 pdb、zip 顶层目录正确。
     不构建 MSI 或 Burn bundle。便携渠道不需要 WiX；-WixInstallPath 会被忽略。
 
 .PARAMETER Platform
@@ -22,7 +22,7 @@
     便携渠道不使用 WiX。为与其他渠道脚本保持相同参数而保留，传入会被忽略。
 
 .PARAMETER SkipRust
-    跳过 cargo 构建（要求 target\x86_64-pc-windows-msvc\release\core_ffi_windows.dll 已存在）。
+    跳过 cargo 构建（要求 target\x86_64-pc-windows-msvc\release\cb_core_ffi.dll 已存在）。
 
 .PARAMETER KeepStage
     保留 dist/stage（默认构建结束后删除）。
