@@ -1,3 +1,4 @@
+use super::clipboard_types::{FetchFailureReason, HistoryItem};
 use super::error::CoreError;
 use super::types::CorePhase;
 use crate::policy::ProfilePolicy;
@@ -48,6 +49,32 @@ pub enum CoreEvent {
 	},
 	AccountKeyRotated {
 		account_key_epoch: u64,
+	},
+	ItemAdded {
+		item: HistoryItem,
+	},
+	ItemUpdated {
+		item: HistoryItem,
+	},
+	ItemDeleted {
+		item_id: String,
+		tombstone_hlc_ts_ms: i64,
+		tombstone_hlc_counter: u32,
+	},
+	RepresentationReady {
+		fetch_id: String,
+		item_id: String,
+		rep_index: u32,
+		blake3_hex: String,
+		size_bytes: u64,
+		durable: bool,
+	},
+	FetchFailed {
+		fetch_id: String,
+		item_id: String,
+		rep_index: u32,
+		reason: FetchFailureReason,
+		message: Option<String>,
 	},
 }
 

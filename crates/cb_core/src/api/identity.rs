@@ -34,6 +34,20 @@ pub(super) struct CoreSecrets {
 	pub(super) spaces: BTreeMap<String, SpaceKey>,
 }
 
+impl CoreSecrets {
+	/// Clone the 32-byte default `SpaceKey` for one write transaction; the copy
+	/// zeroizes on drop and never leaves the Core boundary.
+	pub(super) fn default_space_key(&self) -> Result<SpaceKey, CoreError> {
+		let key = self
+			.spaces
+			.get(DEFAULT_SPACE_ID)
+			.ok_or_else(|| CoreError::CorruptData {
+				reason: "default space key is missing from the runtime key bag".to_owned(),
+			})?;
+		Ok(SpaceKey::from_bytes(*key.as_bytes()))
+	}
+}
+
 /// Pre-validated `CoreAuthMode`, computed before any disk I/O.
 pub(super) enum PreparedAuth {
 	CreateProfile {

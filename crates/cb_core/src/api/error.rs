@@ -14,6 +14,11 @@ pub enum CoreErrorCode {
 	KeyStoreFailure,
 	DeviceKeyMissing,
 	DeviceKeyInvalid,
+	ItemNotFound,
+	RepresentationNotFound,
+	BlobNotFound,
+	BlobIncomplete,
+	IngestLeaseInvalid,
 	NotFound,
 	NotReady,
 	Busy,
@@ -53,6 +58,16 @@ pub enum CoreError {
 	DeviceKeyMissing { profile_id: String },
 	#[error("device key invalid: {reason}")]
 	DeviceKeyInvalid { reason: String },
+	#[error("item not found: {item_id}")]
+	ItemNotFound { item_id: String },
+	#[error("representation not found: {item_id}#{rep_index}")]
+	RepresentationNotFound { item_id: String, rep_index: u32 },
+	#[error("blob not found: {blake3_hex}")]
+	BlobNotFound { blake3_hex: String },
+	#[error("blob incomplete: {blake3_hex}")]
+	BlobIncomplete { blake3_hex: String },
+	#[error("ingest lease invalid: {lease_id} ({reason})")]
+	IngestLeaseInvalid { lease_id: u64, reason: String },
 	#[error("not found: {reason}")]
 	NotFound { reason: String },
 	#[error("not ready: {reason}")]
@@ -95,6 +110,11 @@ impl CoreError {
 			Self::KeyStoreFailure { .. } => CoreErrorCode::KeyStoreFailure,
 			Self::DeviceKeyMissing { .. } => CoreErrorCode::DeviceKeyMissing,
 			Self::DeviceKeyInvalid { .. } => CoreErrorCode::DeviceKeyInvalid,
+			Self::ItemNotFound { .. } => CoreErrorCode::ItemNotFound,
+			Self::RepresentationNotFound { .. } => CoreErrorCode::RepresentationNotFound,
+			Self::BlobNotFound { .. } => CoreErrorCode::BlobNotFound,
+			Self::BlobIncomplete { .. } => CoreErrorCode::BlobIncomplete,
+			Self::IngestLeaseInvalid { .. } => CoreErrorCode::IngestLeaseInvalid,
 			Self::NotFound { .. } => CoreErrorCode::NotFound,
 			Self::NotReady { .. } => CoreErrorCode::NotReady,
 			Self::Busy { .. } => CoreErrorCode::Busy,

@@ -1,10 +1,13 @@
+using ClipBridgeShell_CS.Core.Models;
 using ClipBridgeShell_CS.Core.Services;
+using ClipBridgeShell_CS.Core.Stores;
 using ClipBridgeShell_CS.Helpers;
 using ClipBridgeShell_CS.Services;
 using ClipBridgeShell_CS.ViewModels;
 using ClipBridgeShell_CS.Views;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 
 using NativeCore = global::ClipBridge.Native.Core;
@@ -15,12 +18,15 @@ namespace ClipBridgeShell_CS;
 public partial class App : Application
 {
     private readonly IServiceProvider _services;
+    private readonly DispatcherQueue? _dispatcher;
 
     public App()
     {
         StartupTrace.Mark("app-ctor-enter");
         InitializeComponent();
         _services = ConfigureServices();
+        _dispatcher = DispatcherQueue.GetForCurrentThread();
+        _services.GetRequiredService<CoreLifecycleHost>().StateChanged += OnCoreStateChanged;
         StartupTrace.Mark("app-ctor-exit");
     }
 
@@ -56,6 +62,7 @@ public partial class App : Application
         }
 
         _ = InitializeShellAsync();
+        _ = StartClipboardRuntimeAsync();
     }
 
     private async Task InitializeShellAsync()
@@ -91,8 +98,40 @@ public partial class App : Application
         }
     }
 
+    private void OnCoreStateChanged(CoreState state)
+    {
+        if (state != CoreState.Ready) return;
+        _ = _dispatcher?.TryEnqueue(() => _ = StartClipboardRuntimeAsync());
+    }
+
+    private async Task StartClipboardRuntimeAsync()
+    {
+        var window = MainWindow;
+        if (window is null) return;
+        try
+        {
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
+            await GetService<ShellClipboardRuntime>().StartAsync(hwnd);
+        }
+        catch (Exception)
+        {
+            // Core readiness can race with an auth-gate transition or shutdown.
+        }
+    }
+
     private async Task ShutdownHostAsync()
     {
+        // Stop order: QuickPaste -> ClipboardAdapter -> CoreEventPump (in the runtime),
+        // then CoreLifecycleHost, then the independent log store.
+        try
+        {
+            await GetService<ShellClipboardRuntime>().ShutdownAsync();
+        }
+        catch (Exception)
+        {
+            // Exit path must not surface an exception after the window closed.
+        }
+
         try
         {
             await GetService<CoreLifecycleHost>().ShutdownAsync();
@@ -132,10 +171,24 @@ public partial class App : Application
         services.AddSingleton<ProfileUnlockOrchestrator>();
         services.AddSingleton(new LocalSettingsService(paths.AppDataDir));
         services.AddSingleton(new LogStoreBridge(paths.LogDir));
+
+        // M5.2 stores/event pipeline and the M5.3 clipboard write path.
+        services.AddSingleton<HistoryStore>();
+        services.AddSingleton<PolicyStore>();
+        services.AddSingleton<ContentStore>();
+        services.AddSingleton<CoreFetchAwaiter>();
+        services.AddSingleton<CoreEventPump>();
+        services.AddSingleton<ClipboardEchoGuard>();
+        services.AddSingleton<ClipboardIngestionService>();
+        services.AddSingleton<ClipboardAdapter>();
+        services.AddSingleton<QuickPasteViewModel>();
+        services.AddSingleton<QuickPasteCoordinator>();
+        services.AddSingleton<ShellClipboardRuntime>();
+
         services.AddSingleton(provider =>
         {
             var logStore = provider.GetRequiredService<LogStoreBridge>();
-            return new CoreLifecycleHost(
+            var host = new CoreLifecycleHost(
                 paths.DataRoot,
                 paths.LogDir,
                 provider.GetRequiredService<NativeCore.KeyStoreProvider>(),
@@ -144,6 +197,8 @@ public partial class App : Application
                     _ = logStore.PushBatch(records);
                 },
                 logStoreAvailable: () => logStore.IsAvailable);
+            host.CoreEventReceived += provider.GetRequiredService<CoreEventPump>().Enqueue;
+            return host;
         });
 
         services.AddSingleton<ThemeSelectorService>();

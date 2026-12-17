@@ -6,7 +6,7 @@
 
 use cb_core::api as core_api;
 
-use crate::policy_types::ProfilePolicy;
+use crate::clipboard_types::CoreEvent;
 
 /// 生命周期阶段。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -142,26 +142,6 @@ pub struct LogRecord {
 	pub profile_id: Option<String>,
 	pub message: String,
 	pub fields_json: Option<String>,
-}
-
-/// 强类型事件载荷。
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
-// PolicyUpdated carries the typed snapshot required by the event contract.
-#[allow(clippy::large_enum_variant)]
-pub enum CoreEvent {
-	PhaseChanged {
-		phase: CorePhase,
-		reason: Option<String>,
-	},
-	StreamGap {
-		dropped_count: u64,
-	},
-	PolicyUpdated {
-		policy: ProfilePolicy,
-	},
-	AccountKeyRotated {
-		account_key_epoch: u64,
-	},
 }
 
 /// 事件信封：`seq` 在单实例内单调递增。
@@ -498,42 +478,6 @@ impl From<LogRecord> for core_api::LogRecord {
 			profile_id: value.profile_id,
 			message: value.message,
 			fields_json: value.fields_json,
-		}
-	}
-}
-
-impl From<core_api::CoreEvent> for CoreEvent {
-	fn from(value: core_api::CoreEvent) -> Self {
-		match value {
-			core_api::CoreEvent::PhaseChanged { phase, reason } => Self::PhaseChanged {
-				phase: phase.into(),
-				reason,
-			},
-			core_api::CoreEvent::StreamGap { dropped_count } => Self::StreamGap { dropped_count },
-			core_api::CoreEvent::PolicyUpdated { policy } => Self::PolicyUpdated {
-				policy: policy.into(),
-			},
-			core_api::CoreEvent::AccountKeyRotated { account_key_epoch } => {
-				Self::AccountKeyRotated { account_key_epoch }
-			}
-		}
-	}
-}
-
-impl From<CoreEvent> for core_api::CoreEvent {
-	fn from(value: CoreEvent) -> Self {
-		match value {
-			CoreEvent::PhaseChanged { phase, reason } => Self::PhaseChanged {
-				phase: phase.into(),
-				reason,
-			},
-			CoreEvent::StreamGap { dropped_count } => Self::StreamGap { dropped_count },
-			CoreEvent::PolicyUpdated { policy } => Self::PolicyUpdated {
-				policy: policy.into(),
-			},
-			CoreEvent::AccountKeyRotated { account_key_epoch } => {
-				Self::AccountKeyRotated { account_key_epoch }
-			}
 		}
 	}
 }

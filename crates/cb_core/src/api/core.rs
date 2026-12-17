@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -13,18 +14,21 @@ use crate::api::events::{
 };
 use crate::api::identity::{open_profile, prepare_auth, rotate_blocking, CoreSecrets};
 use crate::api::types::{
-	BlobLeaseInfo, BlobOpenKind, BlobReceipt, CoreConfig, CorePhase, GcReport, GcScope,
-	GcScopeReport, HealthSnapshot, ProfileSummary, RotatePasswordOutcome, RotatePasswordRequest,
-	ShutdownReport,
+	BlobLeaseInfo, BlobOpenKind, BlobReceipt, CoreConfig, CorePhase, HealthSnapshot,
+	ProfileSummary, RotatePasswordOutcome, RotatePasswordRequest, ShutdownReport,
 };
 use crate::identity::account::canonicalize_account_uid;
+use crate::identity::space::{SpaceKey, DEFAULT_SPACE_ID};
 use crate::policy::{self, PolicyPatch, ProfilePolicy};
 use crate::runtime::health::HealthCounters;
 use crate::runtime::lifecycle::{Lifecycle, ProfileLock};
-use crate::runtime::tasks;
+use crate::runtime::tasks::{self, CoreTasks};
 use crate::store::blobs::BlobStore;
+use crate::store::clipboard_read::tx_load_initial_hlc_and_seq;
 use crate::store::db::StateDb;
+use crate::store::exports::ExportManager;
 use crate::store::profiles;
+use crate::util::hlc::HlcClock;
 use crate::util::path;
 use crate::util::time::now_ms;
 
@@ -53,13 +57,17 @@ pub struct Core {
 	profile_id: String,
 	data_root: PathBuf,
 	canonical_account_uid: String,
-	endpoint_id: String,
-	state_db: Arc<StateDb>,
-	policy: RwLock<ProfilePolicy>,
-	secrets: Mutex<Option<CoreSecrets>>,
+	pub(super) endpoint_id: String,
+	pub(super) state_db: Arc<StateDb>,
+	pub(super) policy: RwLock<ProfilePolicy>,
+	pub(super) secrets: Mutex<Option<CoreSecrets>>,
 	lifecycle: Lifecycle,
 	health: Arc<HealthCounters>,
-	blobs: BlobStore,
+	pub(super) blobs: Arc<BlobStore>,
+	pub(super) exports: Arc<ExportManager>,
+	pub(super) hlc: Arc<HlcClock>,
+	pub(super) active_fetches: Arc<Mutex<HashSet<String>>>,
+	pub(super) tasks: CoreTasks,
 	event_sink: Arc<dyn EventSinkPort>,
 	log_sink: Arc<dyn LogSinkPort>,
 	event_seq: AtomicU64,
@@ -84,10 +92,15 @@ impl Core {
 			now_ms(),
 		)?;
 		let health = Arc::new(HealthCounters::new(now_ms()));
-		let blobs = BlobStore::new(&prepared.profile_dir, Arc::clone(&health))?;
+		let blobs = Arc::new(BlobStore::new(&prepared.profile_dir, Arc::clone(&health))?);
 		let (state_db, policy, secrets) =
 			open_profile(&prepared, &config, key_store, &canonical_uid, &auth)?;
+		let exports = Arc::new(ExportManager::new(&prepared.profile_dir)?);
 		let endpoint_id = secrets.device.endpoint_id().to_owned();
+		let (initial_hlc, _initial_seq) = state_db
+			.run_read_tx(|tx| tx_load_initial_hlc_and_seq(tx, DEFAULT_SPACE_ID, &endpoint_id))?;
+		let hlc = Arc::new(HlcClock::new(initial_hlc));
+		hlc.seed(initial_hlc);
 		let core = Arc::new(Self {
 			instance_id: config.instance_id,
 			profile_id: config.profile_id,
@@ -100,6 +113,10 @@ impl Core {
 			lifecycle: Lifecycle::new(),
 			health,
 			blobs,
+			exports,
+			hlc,
+			active_fetches: Arc::new(Mutex::new(HashSet::new())),
+			tasks: CoreTasks::new(),
 			event_sink,
 			log_sink,
 			event_seq: AtomicU64::new(0),
@@ -208,6 +225,10 @@ impl Core {
 			phase_fields(CorePhase::Stopping, self.instance_id),
 		);
 
+		// Cancel in-flight lightweight fetches before any subsystem teardown.
+		self.active_fetches.lock().clear();
+		self.wait_for_tasks();
+		self.exports.release_all();
 		let released_leases = self.blobs.release_all();
 		// Close the state.db writer thread before releasing `.profile.lock`.
 		self.state_db.shutdown();
@@ -230,59 +251,6 @@ impl Core {
 			phase: CorePhase::Stopped,
 			released_leases,
 			clean: lock_released,
-		})
-	}
-
-	/// Run the maintenance pass selected by `scope` and report per-scope work.
-	///
-	/// `GcScope::All` expands to cache, history, tombstones and staging in that
-	/// order. The pass yields once before doing any work so this is a real
-	/// async state machine, and each scope is timed with `util::time::now_ms`.
-	pub async fn trigger_gc(&self, scope: GcScope) -> Result<GcReport, CoreError> {
-		self.ensure_running()?;
-		tokio::task::yield_now().await;
-		self.ensure_running()?;
-
-		let started = now_ms();
-		let scopes: Vec<GcScope> = match scope {
-			GcScope::All => vec![
-				GcScope::Cache,
-				GcScope::History,
-				GcScope::Tombstones,
-				GcScope::Staging,
-			],
-			single => vec![single],
-		};
-		let mut reports = Vec::with_capacity(scopes.len());
-		let mut total_bytes_freed: u64 = 0;
-		for scope in scopes {
-			let scope_started = now_ms();
-			let mut report = GcScopeReport {
-				scope,
-				elapsed_ms: 0,
-				bytes_freed: 0,
-				blobs_evicted: 0,
-				blobs_deleted: 0,
-				items_tombstoned: 0,
-				tombstones_purged: 0,
-				staging_files_removed: 0,
-			};
-			if scope == GcScope::Staging {
-				let (files_removed, bytes_freed) = self.blobs.purge_expired_staging_temp_files()?;
-				report.staging_files_removed = files_removed;
-				report.bytes_freed = bytes_freed;
-			}
-			let elapsed_ms = i64::saturating_sub(now_ms(), scope_started);
-			report.elapsed_ms = u64::try_from(elapsed_ms).unwrap_or(0);
-			total_bytes_freed = total_bytes_freed.saturating_add(report.bytes_freed);
-			reports.push(report);
-		}
-
-		let elapsed_ms = i64::saturating_sub(now_ms(), started);
-		Ok(GcReport {
-			scopes: reports,
-			elapsed_ms: u64::try_from(elapsed_ms).unwrap_or(0),
-			total_bytes_freed,
 		})
 	}
 
@@ -326,12 +294,41 @@ impl Core {
 		self.blobs.release_lease(lease_id)
 	}
 
-	fn ensure_running(&self) -> Result<(), CoreError> {
+	pub(super) fn ensure_running(&self) -> Result<(), CoreError> {
 		if self.lifecycle.is_shutting_down() {
 			Err(CoreError::ShuttingDown)
 		} else {
 			Ok(())
 		}
+	}
+
+	pub(super) fn is_shutting_down(&self) -> bool {
+		self.lifecycle.is_shutting_down()
+	}
+
+	/// Clone the default `SpaceKey` for one write transaction.
+	pub(super) fn default_space_key(&self) -> Result<SpaceKey, CoreError> {
+		let guard = self.secrets.lock();
+		let Some(secrets) = guard.as_ref() else {
+			return Err(CoreError::ShuttingDown);
+		};
+		secrets.default_space_key()
+	}
+
+	/// Close the lightweight task tracker and wait for its tasks when the
+	/// current runtime can be blocked safely. A current-thread runtime cannot
+	/// be blocked from inside its own context; those tasks observe the cleared
+	/// fetch set and the shutdown token and exit without emitting events.
+	fn wait_for_tasks(&self) {
+		let Ok(handle) = tokio::runtime::Handle::try_current() else {
+			return;
+		};
+		if handle.runtime_flavor() != tokio::runtime::RuntimeFlavor::MultiThread {
+			return;
+		}
+		tokio::task::block_in_place(|| {
+			handle.block_on(self.tasks.close_and_wait());
+		});
 	}
 
 	/// If shutdown started while a lease was being created, drop that lease
@@ -349,7 +346,7 @@ impl Core {
 		self.emit_event(CoreEvent::PhaseChanged { phase, reason });
 	}
 
-	fn emit_event(&self, event: CoreEvent) {
+	pub(super) fn emit_event(&self, event: CoreEvent) {
 		let seq = self.event_seq.fetch_add(1, Ordering::Relaxed) + 1;
 		let envelope = CoreEventEnvelope {
 			seq,

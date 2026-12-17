@@ -14,13 +14,15 @@ use crate::runtime::budget::{
 	READ_LEASE_TTL_MS,
 };
 use crate::runtime::health::HealthCounters;
+use crate::store::{
+	is_blob_file_name, is_staging_temp_file_name, mtime_ms, scan_cached_bytes, TempFileGuard,
+};
 use crate::util::hash::{Blake3Hash, Blake3Hasher};
 use crate::util::id::new_uuid_v7;
 use crate::util::time::now_ms;
 
 const STREAM_CHUNK_BYTES: usize = 64 * 1024;
 const STAGING_SUBDIR: &str = "staging";
-const BLOB_HEX_LEN: usize = 64;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LeaseKind {
@@ -32,13 +34,10 @@ struct LeaseRecord {
 	kind: LeaseKind,
 	path: PathBuf,
 	size_bytes: u64,
+	blake3_hex: String,
 	expires_ms: i64,
 }
 
-/// Content-addressed blob storage plus its in-process lease table.
-///
-/// Blobs live at `<profile_dir>/blobs/<xx>/<blake3_hex>` and previews at
-/// `<profile_dir>/previews/<xx>/<blake3_hex>.webp`.
 pub struct BlobStore {
 	blobs_dir: PathBuf,
 	previews_dir: PathBuf,
@@ -72,7 +71,6 @@ impl BlobStore {
 		})
 	}
 
-	/// Hash and durably store an in-memory buffer, then open an ingest lease.
 	pub fn ingest_bytes(&self, data: &[u8]) -> Result<BlobReceipt, CoreError> {
 		let size_bytes = data.len() as u64;
 		if size_bytes > CB_DATA_MAX_INGEST_BYTES {
@@ -92,7 +90,6 @@ impl BlobStore {
 		self.record_ingest_lease(target, hash, size_bytes)
 	}
 
-	/// Stream a regular file into the blob store in 64 KiB chunks.
 	pub fn ingest_file(&self, path: &Path) -> Result<BlobReceipt, CoreError> {
 		let metadata = fs::metadata(path).map_err(|error| {
 			CoreError::io(format!("stat ingestion source {}", path.display()), error)
@@ -183,7 +180,6 @@ impl BlobStore {
 		self.record_ingest_lease(target, hash, size_bytes)
 	}
 
-	/// Locate a stored blob (or preview) and open a read lease.
 	pub fn open_blob_path(
 		&self,
 		blake3: [u8; 32],
@@ -234,6 +230,7 @@ impl BlobStore {
 				kind: LeaseKind::Read,
 				path: path.clone(),
 				size_bytes,
+				blake3_hex: hex,
 				expires_ms: now.saturating_add(READ_LEASE_TTL_MS),
 			},
 		);
@@ -246,7 +243,6 @@ impl BlobStore {
 		})
 	}
 
-	/// Resolve a live read lease to its path and size.
 	pub fn read_lease_path(&self, lease_id: u64) -> Result<(PathBuf, u64), CoreError> {
 		let now = now_ms();
 		let mut leases = self.leases.write();
@@ -261,7 +257,6 @@ impl BlobStore {
 		}
 	}
 
-	/// Release one lease. Returns `false` for an unknown or already released id.
 	pub fn release_lease(&self, lease_id: u64) -> bool {
 		let now = now_ms();
 		let mut leases = self.leases.write();
@@ -275,7 +270,6 @@ impl BlobStore {
 		}
 	}
 
-	/// Release every outstanding lease and return how many were released.
 	pub fn release_all(&self) -> u32 {
 		let mut leases = self.leases.write();
 		let mut released = 0u32;
@@ -286,11 +280,79 @@ impl BlobStore {
 		released
 	}
 
-	/// Remove expired temporary files under `<profile>/staging` that no lease
-	/// references. Only direct children whose name marks a temp file are
-	/// considered, so `staging/tasks/` is never touched. Returns
-	/// `(files_removed, bytes_freed)`; files that vanish or cannot be removed
-	/// (for example an in-flight temp on Windows) are skipped.
+	pub fn verify_ingest_lease(
+		&self,
+		lease_id: u64,
+		expected_blake3_hex: &str,
+		expected_size: u64,
+	) -> Result<(), CoreError> {
+		let now = now_ms();
+		let mut leases = self.leases.write();
+		self.purge_expired(&mut leases, now);
+		let reason = match leases.get(&lease_id) {
+			None => "lease not found or expired",
+			Some(lease) if lease.kind != LeaseKind::Ingest => "lease is not an ingest lease",
+			Some(lease) if lease.blake3_hex != expected_blake3_hex => "lease blake3 hex mismatch",
+			Some(lease) if lease.size_bytes != expected_size => "lease size mismatch",
+			Some(lease) if !lease.path.is_file() => "leased blob file is missing",
+			Some(_) => return Ok(()),
+		};
+		Err(CoreError::IngestLeaseInvalid {
+			lease_id,
+			reason: reason.to_owned(),
+		})
+	}
+
+	pub fn consume_ingest_leases(&self, lease_ids: &[u64]) {
+		let now = now_ms();
+		let mut leases = self.leases.write();
+		self.purge_expired(&mut leases, now);
+		for &lease_id in lease_ids {
+			let is_ingest = leases
+				.get(&lease_id)
+				.is_some_and(|lease| lease.kind == LeaseKind::Ingest);
+			if is_ingest && leases.remove(&lease_id).is_some() {
+				self.health.dec_active_ingest_leases();
+			}
+		}
+	}
+
+	pub fn is_blob_leased(&self, blake3_hex: &str) -> bool {
+		let now = now_ms();
+		let mut leases = self.leases.write();
+		self.purge_expired(&mut leases, now);
+		leases.values().any(|lease| lease.blake3_hex == blake3_hex)
+	}
+
+	pub fn blob_file_if_exists(&self, blake3_hex: &str) -> Option<PathBuf> {
+		let valid = is_blob_file_name(blake3_hex);
+		let path = valid.then(|| self.blob_path(blake3_hex))?;
+		path.is_file().then_some(path)
+	}
+
+	pub fn delete_blob_file(&self, blake3_hex: &str) -> Result<u64, CoreError> {
+		if !is_blob_file_name(blake3_hex) || self.is_blob_leased(blake3_hex) {
+			return Ok(0);
+		}
+		let path = self.blob_path(blake3_hex);
+		let size = match fs::metadata(&path) {
+			Ok(metadata) if metadata.is_file() => metadata.len(),
+			Ok(_) => return Ok(0),
+			Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
+			Err(error) => {
+				return Err(CoreError::io(
+					format!("stat blob {}", path.display()),
+					error,
+				));
+			}
+		};
+		fs::remove_file(&path)
+			.map_err(|error| CoreError::io(format!("delete blob {}", path.display()), error))?;
+		let _ = fs::remove_file(self.outboard_path(blake3_hex));
+		self.health.sub_blob_cache_bytes(size);
+		Ok(size)
+	}
+
 	pub fn purge_expired_staging_temp_files(&self) -> Result<(u32, u64), CoreError> {
 		let now = now_ms();
 		let leased: HashSet<PathBuf> = {
@@ -353,6 +415,13 @@ impl BlobStore {
 		self.previews_dir
 			.join(&hex[..2])
 			.join(format!("{hex}.webp"))
+	}
+
+	fn outboard_path(&self, hex: &str) -> PathBuf {
+		let root = self.blobs_dir.parent().unwrap_or(self.blobs_dir.as_path());
+		root.join("outboard")
+			.join(&hex[..2])
+			.join(format!("{hex}.obao"))
 	}
 
 	fn persist_bytes(&self, target: &Path, hex: &str, data: &[u8]) -> Result<bool, CoreError> {
@@ -436,6 +505,7 @@ impl BlobStore {
 				kind: LeaseKind::Ingest,
 				path,
 				size_bytes,
+				blake3_hex: hash.to_hex(),
 				expires_ms: now.saturating_add(INGEST_LEASE_TTL_MS),
 			},
 		);
@@ -475,95 +545,4 @@ impl BlobStore {
 			LeaseKind::Read => self.health.dec_active_read_leases(),
 		}
 	}
-}
-
-struct TempFileGuard {
-	path: PathBuf,
-	armed: bool,
-}
-
-impl TempFileGuard {
-	fn new(path: PathBuf) -> Self {
-		Self { path, armed: true }
-	}
-
-	fn disarm(&mut self) {
-		self.armed = false;
-	}
-}
-
-impl Drop for TempFileGuard {
-	fn drop(&mut self) {
-		if self.armed {
-			let _ = fs::remove_file(&self.path);
-		}
-	}
-}
-
-fn scan_cached_bytes(blobs_dir: &Path) -> Result<u64, CoreError> {
-	let mut total = 0u64;
-	let shards = fs::read_dir(blobs_dir).map_err(|error| {
-		CoreError::io(format!("scan blob cache {}", blobs_dir.display()), error)
-	})?;
-	for shard in shards {
-		let shard = shard.map_err(|error| {
-			CoreError::io(format!("scan blob cache {}", blobs_dir.display()), error)
-		})?;
-		if !shard
-			.file_type()
-			.map_err(|error| {
-				CoreError::io(format!("scan blob shard {}", shard.path().display()), error)
-			})?
-			.is_dir()
-		{
-			continue;
-		}
-		let shard_path = shard.path();
-		let files = fs::read_dir(&shard_path).map_err(|error| {
-			CoreError::io(format!("scan blob shard {}", shard_path.display()), error)
-		})?;
-		for file in files {
-			let file = file.map_err(|error| {
-				CoreError::io(format!("scan blob shard {}", shard_path.display()), error)
-			})?;
-			let is_regular = file
-				.file_type()
-				.map_err(|error| {
-					CoreError::io(format!("scan blob entry {}", file.path().display()), error)
-				})?
-				.is_file();
-			if !is_regular {
-				continue;
-			}
-			let name = file.file_name();
-			let Some(name) = name.to_str() else {
-				continue;
-			};
-			if !is_blob_file_name(name) {
-				continue;
-			}
-			let metadata = file.metadata().map_err(|error| {
-				CoreError::io(format!("scan blob entry {}", file.path().display()), error)
-			})?;
-			total = total.saturating_add(metadata.len());
-		}
-	}
-	Ok(total)
-}
-
-fn is_blob_file_name(name: &str) -> bool {
-	name.len() == BLOB_HEX_LEN
-		&& name
-			.bytes()
-			.all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
-fn is_staging_temp_file_name(name: &str) -> bool {
-	name.ends_with(".tmp") || name.contains(".tmp.")
-}
-
-fn mtime_ms(metadata: &fs::Metadata) -> Option<i64> {
-	let modified = metadata.modified().ok()?;
-	let elapsed = modified.duration_since(std::time::UNIX_EPOCH).ok()?;
-	i64::try_from(elapsed.as_millis()).ok()
 }

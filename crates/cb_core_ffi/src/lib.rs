@@ -16,12 +16,14 @@ pub use cb_log_store as _cb_log_store_link;
 
 pub mod api;
 pub mod callback_gate;
+pub mod clipboard_types;
 pub mod data_plane;
 pub mod error;
 pub mod policy_types;
 pub mod types;
 
 pub use api::*;
+pub use clipboard_types::*;
 pub use error::*;
 pub use policy_types::*;
 pub use types::*;

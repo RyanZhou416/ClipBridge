@@ -22,6 +22,11 @@ pub enum CoreErrorCode {
 	KeyStoreFailure,
 	DeviceKeyMissing,
 	DeviceKeyInvalid,
+	ItemNotFound,
+	RepresentationNotFound,
+	BlobNotFound,
+	BlobIncomplete,
+	IngestLeaseInvalid,
 	NotFound,
 	NotReady,
 	Busy,
@@ -37,7 +42,7 @@ pub enum CoreErrorCode {
 	VersionIncompatible,
 }
 
-/// `cb_core::api::CoreError` 的跨语言投影（24 个变体，字段一一对应）。
+/// `cb_core::api::CoreError` 的跨语言投影（29 个变体，字段一一对应）。
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
 pub enum CoreError {
 	#[error("invalid argument: {reason}")]
@@ -62,6 +67,16 @@ pub enum CoreError {
 	DeviceKeyMissing { profile_id: String },
 	#[error("device key invalid: {reason}")]
 	DeviceKeyInvalid { reason: String },
+	#[error("item not found: {item_id}")]
+	ItemNotFound { item_id: String },
+	#[error("representation not found: {item_id}#{rep_index}")]
+	RepresentationNotFound { item_id: String, rep_index: u32 },
+	#[error("blob not found: {blake3_hex}")]
+	BlobNotFound { blake3_hex: String },
+	#[error("blob incomplete: {blake3_hex}")]
+	BlobIncomplete { blake3_hex: String },
+	#[error("ingest lease invalid: {lease_id} ({reason})")]
+	IngestLeaseInvalid { lease_id: u64, reason: String },
 	#[error("not found: {reason}")]
 	NotFound { reason: String },
 	#[error("not ready: {reason}")]
@@ -105,6 +120,11 @@ pub fn core_error_code(err: CoreError) -> CoreErrorCode {
 		CoreError::KeyStoreFailure { .. } => CoreErrorCode::KeyStoreFailure,
 		CoreError::DeviceKeyMissing { .. } => CoreErrorCode::DeviceKeyMissing,
 		CoreError::DeviceKeyInvalid { .. } => CoreErrorCode::DeviceKeyInvalid,
+		CoreError::ItemNotFound { .. } => CoreErrorCode::ItemNotFound,
+		CoreError::RepresentationNotFound { .. } => CoreErrorCode::RepresentationNotFound,
+		CoreError::BlobNotFound { .. } => CoreErrorCode::BlobNotFound,
+		CoreError::BlobIncomplete { .. } => CoreErrorCode::BlobIncomplete,
+		CoreError::IngestLeaseInvalid { .. } => CoreErrorCode::IngestLeaseInvalid,
 		CoreError::NotFound { .. } => CoreErrorCode::NotFound,
 		CoreError::NotReady { .. } => CoreErrorCode::NotReady,
 		CoreError::Busy { .. } => CoreErrorCode::Busy,
@@ -137,6 +157,15 @@ impl From<ApiError> for CoreError {
 			ApiError::KeyStoreFailure { reason } => Self::KeyStoreFailure { reason },
 			ApiError::DeviceKeyMissing { profile_id } => Self::DeviceKeyMissing { profile_id },
 			ApiError::DeviceKeyInvalid { reason } => Self::DeviceKeyInvalid { reason },
+			ApiError::ItemNotFound { item_id } => Self::ItemNotFound { item_id },
+			ApiError::RepresentationNotFound { item_id, rep_index } => {
+				Self::RepresentationNotFound { item_id, rep_index }
+			}
+			ApiError::BlobNotFound { blake3_hex } => Self::BlobNotFound { blake3_hex },
+			ApiError::BlobIncomplete { blake3_hex } => Self::BlobIncomplete { blake3_hex },
+			ApiError::IngestLeaseInvalid { lease_id, reason } => {
+				Self::IngestLeaseInvalid { lease_id, reason }
+			}
 			ApiError::NotFound { reason } => Self::NotFound { reason },
 			ApiError::NotReady { reason } => Self::NotReady { reason },
 			ApiError::Busy { reason } => Self::Busy { reason },
@@ -182,6 +211,15 @@ impl From<CoreError> for ApiError {
 			CoreError::KeyStoreFailure { reason } => Self::KeyStoreFailure { reason },
 			CoreError::DeviceKeyMissing { profile_id } => Self::DeviceKeyMissing { profile_id },
 			CoreError::DeviceKeyInvalid { reason } => Self::DeviceKeyInvalid { reason },
+			CoreError::ItemNotFound { item_id } => Self::ItemNotFound { item_id },
+			CoreError::RepresentationNotFound { item_id, rep_index } => {
+				Self::RepresentationNotFound { item_id, rep_index }
+			}
+			CoreError::BlobNotFound { blake3_hex } => Self::BlobNotFound { blake3_hex },
+			CoreError::BlobIncomplete { blake3_hex } => Self::BlobIncomplete { blake3_hex },
+			CoreError::IngestLeaseInvalid { lease_id, reason } => {
+				Self::IngestLeaseInvalid { lease_id, reason }
+			}
 			CoreError::NotFound { reason } => Self::NotFound { reason },
 			CoreError::NotReady { reason } => Self::NotReady { reason },
 			CoreError::Busy { reason } => Self::Busy { reason },
@@ -225,6 +263,11 @@ impl From<ApiErrorCode> for CoreErrorCode {
 			ApiErrorCode::KeyStoreFailure => Self::KeyStoreFailure,
 			ApiErrorCode::DeviceKeyMissing => Self::DeviceKeyMissing,
 			ApiErrorCode::DeviceKeyInvalid => Self::DeviceKeyInvalid,
+			ApiErrorCode::ItemNotFound => Self::ItemNotFound,
+			ApiErrorCode::RepresentationNotFound => Self::RepresentationNotFound,
+			ApiErrorCode::BlobNotFound => Self::BlobNotFound,
+			ApiErrorCode::BlobIncomplete => Self::BlobIncomplete,
+			ApiErrorCode::IngestLeaseInvalid => Self::IngestLeaseInvalid,
 			ApiErrorCode::NotFound => Self::NotFound,
 			ApiErrorCode::NotReady => Self::NotReady,
 			ApiErrorCode::Busy => Self::Busy,

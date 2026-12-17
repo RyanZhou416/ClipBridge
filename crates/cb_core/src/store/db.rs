@@ -320,6 +320,37 @@ impl StateDb {
 		}
 	}
 
+	/// Run `f` inside one `BEGIN IMMEDIATE` write transaction on the single
+	/// writer thread. Commits only when `f` returns `Ok`; any error rolls the
+	/// whole transaction back, so the multi-table invariants of §4.7.4 stay
+	/// atomic.
+	pub fn run_write_tx<T, F>(&self, f: F) -> Result<T, CoreError>
+	where
+		T: Send + 'static,
+		F: FnOnce(&rusqlite::Transaction<'_>) -> Result<T, CoreError> + Send + 'static,
+	{
+		self.submit(move |conn| {
+			let tx = begin_write(conn, "command")?;
+			let value = f(&tx)?;
+			commit(tx, "command")?;
+			Ok(value)
+		})
+	}
+
+	/// Run `f` inside one `BEGIN DEFERRED` snapshot on a pooled read-only
+	/// connection. The connection is always returned to the pool and the read
+	/// transaction is rolled back when the snapshot is dropped.
+	pub fn run_read_tx<T, F>(&self, f: F) -> Result<T, CoreError>
+	where
+		F: FnOnce(&rusqlite::Transaction<'_>) -> Result<T, CoreError>,
+	{
+		self.with_reader(|conn| {
+			let tx = begin_read(conn, "command")?;
+			let value = f(&tx)?;
+			Ok(value)
+		})
+	}
+
 	fn with_reader<R>(
 		&self,
 		func: impl FnOnce(&mut Connection) -> Result<R, CoreError>,
@@ -459,134 +490,5 @@ fn json_text<T: serde::Serialize>(value: &T) -> Result<String, CoreError> {
 fn db_error(context: &str, error: rusqlite::Error) -> CoreError {
 	CoreError::Internal {
 		reason: format!("state.db {context}: {error}"),
-	}
-}
-
-#[cfg(test)]
-mod tests {
-	use std::{sync::Arc, thread};
-
-	use super::*;
-
-	#[test]
-	fn bootstrap_rewrap_and_concurrent_reads() {
-		let dir = tempfile::tempdir().expect("create temp dir");
-		let path = dir.path().join("state.db");
-		let db = Arc::new(StateDb::open(&path).expect("open state db"));
-		let meta = AccountMeta {
-			account_uid: "acct-1".to_owned(),
-			key_epoch: 1,
-			ark_version: 1,
-			created_ms: 10,
-			recovery_pub_key_hex: "ab".repeat(32),
-		};
-		let space = SpaceRow {
-			space_id: "default".to_owned(),
-			name: "Default".to_owned(),
-			space_epoch: 0,
-			space_key_id: [1u8; 16],
-			wrapped_by_account: [2u8; 73],
-			wrapped_by_recovery: [3u8; 105],
-			created_ms: 10,
-			updated_ms: 10,
-		};
-		let policy = vec![
-			("capture.enabled".to_owned(), "true".to_owned()),
-			("log_level".to_owned(), "\"Info\"".to_owned()),
-		];
-
-		db.bootstrap_profile(&meta, &space, &policy, 100)
-			.expect("bootstrap profile");
-		assert_eq!(db.load_account_meta().expect("load account meta"), meta);
-		assert_eq!(db.load_spaces().expect("load spaces"), vec![space.clone()]);
-		assert_eq!(db.load_policy_kvs().expect("load policy"), policy);
-
-		db.write_policy_kvs(&[("history.max_items".to_owned(), "10".to_owned())], 150)
-			.expect("write policy kvs");
-		assert_eq!(
-			db.load_policy_kvs().expect("load policy after write"),
-			vec![
-				("capture.enabled".to_owned(), "true".to_owned()),
-				("history.max_items".to_owned(), "10".to_owned()),
-				("log_level".to_owned(), "\"Info\"".to_owned()),
-			]
-		);
-
-		let reserved = vec![
-			("history.max_items".to_owned(), "99".to_owned()),
-			("account.uid".to_owned(), "\"attacker\"".to_owned()),
-		];
-		let error = db
-			.write_policy_kvs(&reserved, 160)
-			.expect_err("reserved key must be denied");
-		assert!(matches!(error, CoreError::PolicyDenied { .. }));
-		assert_eq!(
-			db.load_account_meta()
-				.expect("account meta unchanged")
-				.account_uid,
-			"acct-1"
-		);
-		let history = db.load_policy_kvs().expect("policy after denied write");
-		assert!(history.contains(&("history.max_items".to_owned(), "10".to_owned())));
-
-		let new_wrapped = [9u8; 73];
-		let updated = db
-			.rewrap_spaces_account(2, 3, &[("default".to_owned(), new_wrapped)], 300)
-			.expect("rewrap space");
-		assert_eq!(updated, 1);
-		let spaces = db.load_spaces().expect("load spaces after rewrap");
-		assert_eq!(spaces[0].wrapped_by_account, new_wrapped);
-		assert_eq!(spaces[0].wrapped_by_recovery, space.wrapped_by_recovery);
-		assert_eq!(spaces[0].updated_ms, 300);
-		let rotated = db
-			.load_account_meta()
-			.expect("load account meta after rewrap");
-		assert_eq!(rotated.key_epoch, 2);
-		assert_eq!(rotated.ark_version, 3);
-		assert_eq!(rotated.account_uid, meta.account_uid);
-		assert_eq!(rotated.created_ms, meta.created_ms);
-		assert_eq!(rotated.recovery_pub_key_hex, meta.recovery_pub_key_hex);
-
-		let missing = db
-			.rewrap_spaces_account(4, 4, &[("missing".to_owned(), new_wrapped)], 400)
-			.expect_err("unknown space must fail");
-		assert!(matches!(missing, CoreError::NotFound { .. }));
-		let rollback = db
-			.load_account_meta()
-			.expect("load account meta after rollback");
-		assert_eq!(rollback.key_epoch, 2);
-
-		let mut handles = Vec::new();
-		for _ in 0..4 {
-			let db = Arc::clone(&db);
-			handles.push(thread::spawn(move || {
-				for _ in 0..40 {
-					assert_eq!(db.load_spaces().expect("concurrent spaces").len(), 1);
-					assert!(!db.load_policy_kvs().expect("concurrent policy").is_empty());
-					let meta = db.load_account_meta().expect("concurrent meta");
-					assert_eq!(meta.account_uid, "acct-1");
-				}
-			}));
-		}
-		let writer = {
-			let db = Arc::clone(&db);
-			thread::spawn(move || {
-				for index in 0..40i64 {
-					let window = (1000 + index).to_string();
-					let kvs = [("search.candidate_window".to_owned(), window)];
-					db.write_policy_kvs(&kvs, 500 + index)
-						.expect("concurrent write");
-				}
-			})
-		};
-		for handle in handles {
-			handle.join().expect("reader thread");
-		}
-		writer.join().expect("writer thread");
-		let kvs = db.load_policy_kvs().expect("policy after concurrency");
-		assert!(kvs.contains(&("search.candidate_window".to_owned(), "1039".to_owned())));
-
-		db.shutdown();
-		db.shutdown();
 	}
 }

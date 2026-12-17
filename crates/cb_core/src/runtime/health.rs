@@ -54,6 +54,14 @@ impl HealthCounters {
 		self.blob_cache_bytes.store(bytes, Ordering::Relaxed);
 	}
 
+	pub fn sub_blob_cache_bytes(&self, bytes: u64) {
+		let _ = self
+			.blob_cache_bytes
+			.try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+				value.checked_sub(bytes)
+			});
+	}
+
 	pub fn inc_active_ingest_leases(&self) {
 		self.active_ingest_leases.fetch_add(1, Ordering::Relaxed);
 	}

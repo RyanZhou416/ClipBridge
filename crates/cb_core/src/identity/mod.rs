@@ -19,3 +19,8 @@ pub mod account;
 pub mod device;
 pub mod recovery;
 pub mod space;
+
+pub use self::account::AccountRootKey;
+pub use self::device::DeviceIdentity;
+pub use self::recovery::RecoveryKeypair;
+pub use self::space::SpaceKey;

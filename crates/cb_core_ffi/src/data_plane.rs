@@ -254,31 +254,30 @@ fn enter(instance_id: u64) -> Result<InFlightEntry, i32> {
 	Ok(InFlightEntry { entry })
 }
 
-/// `CoreError` → C 状态码的唯一投影（经 `CoreError::code()` 的 24 个稳定错误码）。
+/// `CoreError` → C 状态码的唯一投影（经 `CoreError::code()` 的 29 个稳定错误码）。
 fn status_from_api_error(error: &ApiError) -> i32 {
 	use cb_core::api::CoreErrorCode as ApiCode;
 	match error.code() {
 		ApiCode::InvalidArgument => CB_DATA_E_INVALID_ARGUMENT,
-		ApiCode::ProfileNotFound => CB_DATA_E_NOT_FOUND,
+		ApiCode::NotFound | ApiCode::ProfileNotFound => CB_DATA_E_NOT_FOUND,
 		ApiCode::ProfileAlreadyExists => CB_DATA_E_INVALID_ARGUMENT,
-		ApiCode::ProfileLocked => CB_DATA_E_BUSY,
+		ApiCode::ProfileLocked | ApiCode::Busy => CB_DATA_E_BUSY,
 		ApiCode::InvalidCredentials | ApiCode::WeakPassword => CB_DATA_E_INVALID_ARGUMENT,
 		ApiCode::RecoveryKeyRequired | ApiCode::RecoveryKeyInvalid => CB_DATA_E_INVALID_ARGUMENT,
 		ApiCode::KeyStoreFailure => CB_DATA_E_IO,
 		ApiCode::DeviceKeyInvalid | ApiCode::DeviceKeyMissing => CB_DATA_E_INVALID_ARGUMENT,
-		ApiCode::NotFound => CB_DATA_E_NOT_FOUND,
-		ApiCode::NotReady => CB_DATA_E_NOT_READY,
-		ApiCode::Busy => CB_DATA_E_BUSY,
-		ApiCode::TooLarge => CB_DATA_E_TOO_LARGE,
+		ApiCode::ItemNotFound | ApiCode::RepresentationNotFound => CB_DATA_E_NOT_FOUND,
+		ApiCode::BlobNotFound => CB_DATA_E_NOT_FOUND,
+		ApiCode::IngestLeaseInvalid => CB_DATA_E_INVALID_LEASE,
+		ApiCode::NotReady | ApiCode::BlobIncomplete => CB_DATA_E_NOT_READY,
+		ApiCode::TooLarge | ApiCode::SoftLimitExceeded => CB_DATA_E_TOO_LARGE,
 		ApiCode::PolicyDenied => CB_DATA_E_INVALID_ARGUMENT,
-		ApiCode::SoftLimitExceeded => CB_DATA_E_TOO_LARGE,
 		ApiCode::ShuttingDown => CB_DATA_E_SHUTDOWN,
 		ApiCode::CorruptData => CB_DATA_E_INTERNAL,
 		ApiCode::Io => CB_DATA_E_IO,
 		ApiCode::Internal => CB_DATA_E_INTERNAL,
-		ApiCode::Unsupported => CB_DATA_E_UNSUPPORTED,
+		ApiCode::Unsupported | ApiCode::VersionIncompatible => CB_DATA_E_UNSUPPORTED,
 		ApiCode::InvalidPairTicket => CB_DATA_E_INVALID_ARGUMENT,
-		ApiCode::VersionIncompatible => CB_DATA_E_UNSUPPORTED,
 	}
 }
 

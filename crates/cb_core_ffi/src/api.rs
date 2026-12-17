@@ -12,6 +12,10 @@ use cb_core::api::Core;
 use crate::callback_gate::{
 	CallbackGate, CoreEventSink, KeyStoreDirectAdapter, KeyStoreProvider, LogSinkCallback,
 };
+use crate::clipboard_types::{
+	ClipboardMeta, DeleteOutcome, EvictOutcome, ExportLease, FetchHandle, FetchRequest,
+	HistoryPage, HistoryQuery, IngestOutcome, ItemPinOutcome, SearchPage, SearchQuery,
+};
 use crate::data_plane;
 use crate::error::CoreError;
 use crate::policy_types::{
@@ -114,6 +118,16 @@ impl CoreClient {
 		self.core.get_policy().map(Into::into).map_err(Into::into)
 	}
 
+	/// 取消一次剪贴板 Lazy Fetch；幂等，返回是否确有该在途 fetch_id。
+	pub fn cancel_fetch(&self, fetch_id: String) -> Result<bool, CoreError> {
+		self.core.cancel_fetch(fetch_id).map_err(Into::into)
+	}
+
+	/// 释放一个 `materialize_item_export` 导出的目录；幂等，Stopped 后亦放行。
+	pub fn release_export(&self, export_id: String) -> Result<(), CoreError> {
+		self.core.release_export(export_id).map_err(Into::into)
+	}
+
 	/// 关闭实例并返回关闭报告；幂等。
 	///
 	/// 顺序：`core.shutdown()` → `gate.seal_and_drain()`（返回后零回调）→
@@ -160,6 +174,88 @@ impl CoreClient {
 	) -> Result<RotatePasswordOutcome, CoreError> {
 		self.core
 			.rotate_account_password(req.into())
+			.await
+			.map(Into::into)
+			.map_err(Into::into)
+	}
+
+	/// 把数据面已摄入并持租约的表示组装成本地剪贴板条目。
+	pub async fn ingest_clipboard_meta(
+		&self,
+		meta: ClipboardMeta,
+	) -> Result<IngestOutcome, CoreError> {
+		self.core
+			.ingest_clipboard_meta(meta.into())
+			.await
+			.map(Into::into)
+			.map_err(Into::into)
+	}
+
+	/// keyset 分页读取历史条目。
+	pub async fn list_history(&self, query: HistoryQuery) -> Result<HistoryPage, CoreError> {
+		self.core
+			.list_history(query.into())
+			.await
+			.map(Into::into)
+			.map_err(Into::into)
+	}
+
+	/// 历史全文搜索（FTS5 trigram + 短查询回退）。
+	pub async fn search_history(&self, query: SearchQuery) -> Result<SearchPage, CoreError> {
+		self.core
+			.search_history(query.into())
+			.await
+			.map(Into::into)
+			.map_err(Into::into)
+	}
+
+	/// 确保某条表示本地就绪；否则返回 fetch_id 并在返回后交付终态事件。
+	pub async fn ensure_representation_ready(
+		&self,
+		req: FetchRequest,
+	) -> Result<FetchHandle, CoreError> {
+		self.core
+			.ensure_representation_ready(req.into())
+			.await
+			.map(Into::into)
+			.map_err(Into::into)
+	}
+
+	/// 置顶/取消置顶一个历史条目。
+	pub async fn set_item_pinned(
+		&self,
+		item_id: String,
+		pinned: bool,
+	) -> Result<ItemPinOutcome, CoreError> {
+		self.core
+			.set_item_pinned(item_id, pinned)
+			.await
+			.map(Into::into)
+			.map_err(Into::into)
+	}
+
+	/// 删除条目（生成同步 tombstone）。
+	pub async fn delete_item(&self, item_id: String) -> Result<DeleteOutcome, CoreError> {
+		self.core
+			.delete_item(item_id)
+			.await
+			.map(Into::into)
+			.map_err(Into::into)
+	}
+
+	/// 清理单个条目的远端缓存 Blob（不影响 `local_source` 与租约）。
+	pub async fn evict_item_local_cache(&self, item_id: String) -> Result<EvictOutcome, CoreError> {
+		self.core
+			.evict_item_local_cache(item_id)
+			.await
+			.map(Into::into)
+			.map_err(Into::into)
+	}
+
+	/// 为 `file_list` 条目物化导出目录并返回租约。
+	pub async fn materialize_item_export(&self, item_id: String) -> Result<ExportLease, CoreError> {
+		self.core
+			.materialize_item_export(item_id)
 			.await
 			.map(Into::into)
 			.map_err(Into::into)

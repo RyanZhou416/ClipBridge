@@ -137,7 +137,7 @@ public sealed partial class CoreLifecycleHost : IDisposable
 
             SetState(CoreState.Loading);
             var instanceId = NextInstanceId();
-            var bridge = new CoreCallbackBridge(_keyStore, _onEvent, _onLogBatch);
+            var bridge = new CoreCallbackBridge(_keyStore, DispatchCoreEvent, _onLogBatch);
             try
             {
                 var config = new NativeCore.CoreConfig(
