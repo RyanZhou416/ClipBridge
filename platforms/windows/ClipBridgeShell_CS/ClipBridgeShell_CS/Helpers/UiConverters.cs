@@ -26,7 +26,7 @@ public sealed class AcrylicBrushConverter : IValueConverter
 
     public object Convert(object value, Type targetType, object parameter, string language)
     {
-        var theme = Application.Current?.RequestedTheme ?? ApplicationTheme.Dark;
+        var theme = ResolveEffectiveTheme();
 
         if (value is not bool disableAcrylic)
         {
@@ -75,6 +75,18 @@ public sealed class AcrylicBrushConverter : IValueConverter
         }
 
         return result;
+    }
+
+    private static ApplicationTheme ResolveEffectiveTheme()
+    {
+        if (App.MainWindow?.Content is FrameworkElement root)
+        {
+            return root.ActualTheme == ElementTheme.Light
+                ? ApplicationTheme.Light
+                : ApplicationTheme.Dark;
+        }
+
+        return Application.Current?.RequestedTheme ?? ApplicationTheme.Dark;
     }
 
     public object ConvertBack(object value, Type targetType, object parameter, string language)
