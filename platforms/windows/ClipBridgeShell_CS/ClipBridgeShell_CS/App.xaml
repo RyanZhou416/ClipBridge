@@ -64,6 +64,11 @@
             <!-- Solid card background used when acrylic is disabled, plus seamless
                  native Windows 11 Settings Mica content surface. -->
             <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Default">
+                    <SolidColorBrush x:Key="CardSolidBackgroundBrush" Color="#2A2A2A" />
+                    <SolidColorBrush x:Key="NavigationViewContentBackground" Color="Transparent" />
+                    <SolidColorBrush x:Key="NavigationViewContentGridBorderBrush" Color="Transparent" />
+                </ResourceDictionary>
                 <ResourceDictionary x:Key="Light">
                     <SolidColorBrush x:Key="CardSolidBackgroundBrush" Color="#F6F1F6" />
                     <SolidColorBrush x:Key="NavigationViewContentBackground" Color="Transparent" />
