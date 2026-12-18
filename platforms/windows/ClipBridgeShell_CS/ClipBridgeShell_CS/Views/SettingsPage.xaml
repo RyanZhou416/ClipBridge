@@ -28,7 +28,9 @@
         <StackPanel
             Grid.Row="0"
             Padding="36,24,36,4">
-            <StackPanel MaxWidth="1064">
+            <StackPanel
+                MaxWidth="1064"
+                HorizontalAlignment="Stretch">
                 <TextBlock
                     l:Uids.Uid="Shell_Settings.Text"
                     Style="{StaticResource TitleTextBlockStyle}" />
@@ -51,10 +53,11 @@
             HorizontalScrollMode="Disabled"
             VerticalScrollBarVisibility="Auto"
             VerticalScrollMode="Auto">
-            <StackPanel
-                MaxWidth="1064"
-                HorizontalAlignment="Stretch"
-                Spacing="{StaticResource SettingsGroupSpacing}">
+            <Border HorizontalAlignment="Stretch">
+                <StackPanel
+                    MaxWidth="1064"
+                    HorizontalAlignment="Stretch"
+                    Spacing="{StaticResource SettingsGroupSpacing}">
 
                 <!-- 个性化 -->
                 <StackPanel Spacing="{StaticResource SettingsItemSpacing}">
@@ -455,7 +458,8 @@
                         </ctk:SettingsExpander.ItemsFooter>
                     </ctk:SettingsExpander>
                 </StackPanel>
-            </StackPanel>
+                </StackPanel>
+            </Border>
         </ScrollViewer>
     </Grid>
 </Page>
