@@ -1,0 +1,66 @@
+name: Nightly Windows Install & UI Smoke
+
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  nightly-windows:
+    name: Disposable Install, Upgrade, Uninstall & UI Smoke (x64)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET SDK (from global.json)
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          global-json-file: global.json
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: false
+
+      - name: Setup WiX 3.14.1 (pinned SHA256)
+        run: pwsh -NoProfile -File scripts/ci/setup-wix.ps1 -DestDir "$env:RUNNER_TEMP/wix314" -ExportToGithubPath
+
+      - name: Build unsigned nightly packages (MSI + User EXE + Portable ZIP)
+        run: |
+          pwsh -NoProfile -File scripts/build-windows-installers.ps1 `
+            -OutDir dist/nightly-packages `
+            -MachineMsi -UserExe -PortableZip
+
+      - name: Run real install, UI smoke, reinstall, and zero-residue uninstall checks
+        run: |
+          pwsh -NoProfile -File scripts/nightly-install-smoke.ps1 `
+            -ArtifactsDir dist/nightly-packages `
+            -OutDir dist/nightly-smoke `
+            -SkipCapture
+
+      - name: Upload nightly smoke diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: nightly-windows-smoke-${{ github.run_id }}
+          path: |
+            dist/nightly-smoke
+            dist/ui-verify
+          if-no-files-found: ignore
+          retention-days: 7

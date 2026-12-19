@@ -762,9 +762,9 @@ try {
         Assert-Equal $expectedJobs $actualJobs 'workflow job set'
     }
 
-    Test-Case 'workflow inventory: only ci.yml and release-windows.yml exist' {
+    Test-Case 'workflow inventory: only ci.yml, nightly-windows.yml and release-windows.yml exist' {
         $files = @(Get-ChildItem -LiteralPath (Join-Path $repoRoot '.github/workflows') -File | ForEach-Object { $_.Name } | Sort-Object)
-        Assert-Equal @('ci.yml', 'release-windows.yml') $files 'unexpected workflow file; classification falls back to full and the inventory test rejects extras'
+        Assert-Equal @('ci.yml', 'nightly-windows.yml', 'release-windows.yml') $files 'unexpected workflow file; classification falls back to full and the inventory test rejects extras'
     }
 
     Test-Case 'workflow contract: daily ci.yml contains no installer or release path' {
@@ -967,6 +967,7 @@ try {
         $root = Join-Path $script:tempRoot ('cfg-root-' + [guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Force -Path (Join-Path $root '.github/workflows') | Out-Null
         Copy-Item -LiteralPath (Join-Path $repoRoot '.github/workflows/ci.yml') -Destination (Join-Path $root '.github/workflows/ci.yml')
+        Copy-Item -LiteralPath (Join-Path $repoRoot '.github/workflows/nightly-windows.yml') -Destination (Join-Path $root '.github/workflows/nightly-windows.yml')
         Copy-Item -LiteralPath (Join-Path $repoRoot '.github/workflows/release-windows.yml') -Destination (Join-Path $root '.github/workflows/release-windows.yml')
         $pins = Get-CiToolPins
         $globalJson = [ordered]@{ sdk = [ordered]@{ version = $pins.DotnetSdkVersion; rollForward = 'disable' } } | ConvertTo-Json -Depth 5
@@ -1016,6 +1017,7 @@ exit 0
         Assert-True (Test-Path -LiteralPath $log -PathType Leaf) 'fake actionlint was not invoked'
         $argsText = [System.IO.File]::ReadAllText($log)
         Assert-Match $argsText '\.github/workflows/ci\.yml' 'actionlint must lint ci.yml'
+        Assert-Match $argsText '\.github/workflows/nightly-windows\.yml' 'actionlint must lint nightly-windows.yml'
         Assert-Match $argsText '\.github/workflows/release-windows\.yml' 'actionlint must lint release-windows.yml'
     }
 

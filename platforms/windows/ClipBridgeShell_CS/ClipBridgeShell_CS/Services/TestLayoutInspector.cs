@@ -238,15 +238,19 @@ internal static partial class TestLayoutInspector
             }
 
             var bounds = TryGetBoundsRelativeTo(tb, root);
-            if (bounds.Width > 0 && bounds.Height > 0 && bounds.X + bounds.Width > rootWidth + 4.0)
+            if (bounds.Width > 0 && bounds.Height > 0)
             {
-                if (overflowItems.Count < 20)
+                var inHorizontalScroller = IsInsideHorizontalScrollViewer(tb);
+                var limitRight = inHorizontalScroller
+                    ? TryGetAncestorCardRight(tb, root) ?? double.PositiveInfinity
+                    : rootWidth;
+                if (bounds.X + bounds.Width > limitRight + 4.0 && overflowItems.Count < 20)
                 {
                     overflowItems.Add(new JsonObject
                     {
                         ["text"] = trimmed.Length > 60 ? trimmed[..60] : trimmed,
                         ["right"] = Math.Round(bounds.X + bounds.Width, 1),
-                        ["rootWidth"] = Math.Round(rootWidth, 1),
+                        ["limitRight"] = Math.Round(limitRight, 1),
                     });
                 }
             }
@@ -347,6 +351,41 @@ internal static partial class TestLayoutInspector
         }
 
         return true;
+    }
+
+    private static bool IsInsideHorizontalScrollViewer(DependencyObject node)
+    {
+        var current = VisualTreeHelper.GetParent(node);
+        while (current is not null)
+        {
+            if (current is ScrollViewer sv
+                && sv.HorizontalScrollMode != ScrollMode.Disabled
+                && sv.HorizontalScrollBarVisibility != ScrollBarVisibility.Disabled)
+            {
+                return true;
+            }
+
+            current = VisualTreeHelper.GetParent(current);
+        }
+
+        return false;
+    }
+
+    private static double? TryGetAncestorCardRight(DependencyObject node, UIElement root)
+    {
+        var current = VisualTreeHelper.GetParent(node);
+        while (current is not null)
+        {
+            if (current is Border border && border.ActualWidth > 0 && border.ActualWidth <= 420)
+            {
+                var b = TryGetBoundsRelativeTo(border, root);
+                return b.X + b.Width;
+            }
+
+            current = VisualTreeHelper.GetParent(current);
+        }
+
+        return null;
     }
 
     private static IEnumerable<T> FindDescendants<T>(DependencyObject root)

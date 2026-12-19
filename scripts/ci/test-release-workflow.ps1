@@ -86,9 +86,9 @@ $ciDoc = Get-YamlDocument -Path $ciWorkflow
 $releaseText = Get-Content -Raw $releaseWorkflow
 $ciText = Get-Content -Raw $ciWorkflow
 
-Test-Case 'workflow inventory is exactly ci.yml and release-windows.yml' {
+Test-Case 'workflow inventory is exactly ci.yml, nightly-windows.yml and release-windows.yml' {
     $names = @($workflowFiles | ForEach-Object { $_.Name })
-    Assert-Equal 'ci.yml,release-windows.yml' ($names -join ',')
+    Assert-Equal 'ci.yml,nightly-windows.yml,release-windows.yml' ($names -join ',')
     foreach ($legacy in @('publish.yml', 'publish.yaml', 'release-please.yml', 'release-please.yaml', 'release.yml')) {
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $workflowDir $legacy))) "obsolete workflow still present: $legacy"
     }
@@ -167,13 +167,18 @@ Test-Case 'manual dispatch is the only publishing path' {
         $doc = Get-YamlDocument -Path (Join-Path $workflowDir $entry.Key)
         if ($null -eq $doc) { continue }
         $triggers = @($doc.on.PSObject.Properties.Name)
-        foreach ($prohibited in @('release', 'workflow_run', 'schedule')) {
+        $prohibitedList = if ($entry.Key -eq 'nightly-windows.yml') { @('release', 'workflow_run') } else { @('release', 'workflow_run', 'schedule') }
+        foreach ($prohibited in $prohibitedList) {
             Assert-True ($triggers -cnotcontains $prohibited) "$($entry.Key) must not trigger on $prohibited"
         }
         if ($triggers -ccontains 'push' -and $null -ne $doc.on.push) {
             Assert-True (-not ($doc.on.push.PSObject.Properties.Name -contains 'tags')) "$($entry.Key) must not trigger on tags"
         }
     }
+    $nightlyPath = Join-Path $workflowDir 'nightly-windows.yml'
+    $nightlyText = Get-Content -Raw $nightlyPath
+    Assert-True ($nightlyText -notmatch '(?im)^\s*contents\s*:\s*write') 'nightly-windows.yml must stay contents: read'
+    Assert-True ($nightlyText -notmatch '(?i)secrets\.') 'nightly-windows.yml must not consume release secrets'
 }
 Test-Case 'release workflow is workflow_dispatch only' {
     if ($null -ne $releaseDoc) {

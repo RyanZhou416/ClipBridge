@@ -84,8 +84,9 @@ $script:CiDocOnlyPatterns = @(
 $script:CiRules = @(
     # ---- CI 自身与公共契约 ----
     @{ Name = 'ci-workflow'; Pattern = '^\.github/workflows/ci\.yml$'; Full = $true; Reason = 'daily CI workflow changed; validate the whole workflow' }
+    @{ Name = 'nightly-workflow'; Pattern = '^\.github/workflows/nightly-windows\.yml$'; Tasks = @(); Reason = 'nightly disposable install/UI smoke workflow only'; Context = 'nightly workflow change is syntax/contract checked by ci-config; no daily platform rebuild is required' }
     @{ Name = 'release-workflow'; Pattern = '^\.github/workflows/release-windows\.yml$'; Tasks = @(); Reason = 'release orchestration only'; Context = 'release-orchestration change; static release fixtures run in ci-config and package builds belong to the explicit release workflow' }
-    @{ Name = 'unknown-workflow'; Pattern = '^\.github/workflows/'; Full = $true; Reason = 'unknown workflow file; the CI inventory allows only ci.yml and release-windows.yml' }
+    @{ Name = 'unknown-workflow'; Pattern = '^\.github/workflows/'; Full = $true; Reason = 'unknown workflow file; the CI inventory allows only ci.yml, nightly-windows.yml and release-windows.yml' }
     @{ Name = 'github-metadata'; Pattern = '^\.github/'; Full = $true; Reason = 'GitHub configuration changed; validate the whole workflow' }
     @{ Name = 'public-ci-contract'; Pattern = '^scripts/ci/(?:plan\.psm1|get-plan\.ps1|assert-result\.ps1|check-config\.ps1|test-plan\.ps1)$'; Full = $true; Reason = 'public CI classifier/plan/result/config contract changed; validate the whole workflow' }
     # ---- 平台 CI 入口与轻量契约夹具（夹具由恒跑的 ci-config 执行，不需要平台重建）----

@@ -214,18 +214,20 @@
                                                                 Style="{ThemeResource CaptionTextBlockStyle}"
                                                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                                 Text="{x:Bind TimeText, Mode=OneTime}" />
-                                                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="4">
                                                                 <TextBlock
+                                                                    Grid.Column="0"
                                                                     Style="{ThemeResource CaptionTextBlockStyle}"
                                                                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                                     l:Uids.Uid="MainPage_From" />
                                                                 <TextBlock
+                                                                    Grid.Column="1"
                                                                     MaxLines="1"
                                                                     Style="{ThemeResource CaptionTextBlockStyle}"
                                                                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                                     Text="{x:Bind Item.OriginDeviceId, Mode=OneTime}"
                                                                     TextTrimming="CharacterEllipsis" />
-                                                            </StackPanel>
+                                                            </Grid>
                                                         </StackPanel>
                                                     </Grid>
                                                 </Grid>

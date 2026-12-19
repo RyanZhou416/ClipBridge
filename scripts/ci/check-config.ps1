@@ -127,6 +127,7 @@ try {
 
     # ---- 工作流结构契约（ci.yml）与 actionlint 目标（ci.yml + release-windows.yml）----
     $workflowRel = '.github/workflows/ci.yml'
+    $nightlyWorkflowRel = '.github/workflows/nightly-windows.yml'
     $releaseWorkflowRel = '.github/workflows/release-windows.yml'
     $workflowFull = Join-Path $root $workflowRel
     $workflowContent = ''
@@ -139,7 +140,7 @@ try {
         Write-Host "workflow contract: $($contract.Jobs.Count) jobs checked"
     }
     $workflowLintFiles = [System.Collections.Generic.List[string]]::new()
-    foreach ($rel in @($workflowRel, $releaseWorkflowRel)) {
+    foreach ($rel in @($workflowRel, $nightlyWorkflowRel, $releaseWorkflowRel)) {
         $full = Join-Path $root $rel
         if (Test-Path -LiteralPath $full -PathType Leaf) {
             # actionlint 按进程 cwd 解析相对路径；显式传入 root 下的绝对路径，
@@ -239,6 +240,7 @@ try {
         'scripts/update-windows-app.ps1',
         'scripts/ui-verify.ps1',
         'scripts/compare-shots.ps1',
+        'scripts/nightly-install-smoke.ps1',
         'scripts/version.ps1',
         'scripts/verify-ffi-surface.ps1',
         'scripts/generate-bindings.ps1',

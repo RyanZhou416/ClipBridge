@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 
 using ClipBridgeShell_CS.Core.Stores;
+using ClipBridgeShell_CS.Core.ViewLogic;
 using ClipBridgeShell_CS.ViewModels;
 
 using Microsoft.UI.Text;
@@ -43,10 +44,14 @@ public sealed partial class DevicesPage : Page, INotifyPropertyChanged
         PendingPeers.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
     public int OutboundAllowedCount =>
-        ViewModel.Peers.Count(peer => peer.IsTrusted && peer.ShareTo);
+        DisplayFormatters.SummarizePeers(
+            ViewModel.Peers.Select(p => (p.IsTrusted, p.ShareTo, p.AcceptFrom, p.Peer.Online)))
+            .OutboundAllowedCount;
 
     public int InboundAllowedCount =>
-        ViewModel.Peers.Count(peer => peer.IsTrusted && peer.AcceptFrom);
+        DisplayFormatters.SummarizePeers(
+            ViewModel.Peers.Select(p => (p.IsTrusted, p.ShareTo, p.AcceptFrom, p.Peer.Online)))
+            .InboundAllowedCount;
 
     public bool IsActionBannerOpen
     {
@@ -417,9 +422,5 @@ public sealed partial class DevicesPage : Page, INotifyPropertyChanged
             ? element.Tag as PeerItemView ?? element.DataContext as PeerItemView
             : null;
 
-    private static string FormatSasForDisplay(string sas)
-    {
-        var trimmed = sas.Trim();
-        return trimmed.Length == 6 ? $"{trimmed[..3]} {trimmed[3..]}" : trimmed;
-    }
+    private static string FormatSasForDisplay(string sas) => DisplayFormatters.FormatSas(sas);
 }
