@@ -400,6 +400,13 @@ try {
         Write-Host '[bindings-check] SKIP: uniffi-bindgen-cs not found on PATH (pass -CheckBindings to require it).'
     }
 
+    # 1d) Windows i18n static gate (resw symmetry, zero duplicates, XAML/C# key resolution).
+    $currentStep = 'i18n'
+    $i18n = Invoke-Native -Name 'i18n-check' -FilePath 'pwsh' -Arguments @(
+        '-NoProfile', '-File', (Join-Path $repo 'scripts/ci/check-i18n.ps1')
+    )
+    Assert-NativeSuccess $i18n
+
     # 2) Restore with the exact same configuration/platform/RID/R2R properties used by build/test.
     $currentStep = 'restore'
     foreach ($entry in $projects.GetEnumerator()) {

@@ -136,7 +136,7 @@ public sealed class LocalizationService
         if (App.AppTitlebar is TextBlock titleText) { titleText.Text = appName; }
         if (App.SettingsNavItem is { } settings)
         {
-            var label = GetString("Shell_Settings", "Settings");
+            var label = GetString("Shell_Settings.Text", "Settings");
             settings.Content = label;
             AutomationProperties.SetName(settings, label);
         }

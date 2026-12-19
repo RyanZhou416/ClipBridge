@@ -147,7 +147,7 @@ public sealed partial class ShellPage : Page
 
     private static void ApplySettingsItemText(NavigationViewItem settings)
     {
-        var label = LocalizationService.GetString("Shell_Settings", "Settings");
+        var label = LocalizationService.GetString("Shell_Settings.Text", "Settings");
         settings.Content = label;
         AutomationProperties.SetName(settings, label);
     }

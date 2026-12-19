@@ -54,7 +54,7 @@ public sealed class ShellClipboardRuntime
     }
 
     /// <summary>Runs on the UI thread; the window handle is used for clipboard/hotkey wiring.</summary>
-    public async Task StartAsync(IntPtr mainWindowHwnd)
+    public async Task StartAsync(IntPtr mainWindowHwnd, bool isolatedTestMode = false)
     {
         if (mainWindowHwnd == IntPtr.Zero || _host.State != CoreState.Ready) return;
         if (Interlocked.Exchange(ref _started, 1) != 0) return;
@@ -76,31 +76,34 @@ public sealed class ShellClipboardRuntime
             Log("policy", error);
         }
 
-        try
+        if (!isolatedTestMode)
         {
-            _adapter.Start(mainWindowHwnd);
-        }
-        catch (Exception error)
-        {
-            Log("adapter", error);
-        }
+            try
+            {
+                _adapter.Start(mainWindowHwnd);
+            }
+            catch (Exception error)
+            {
+                Log("adapter", error);
+            }
 
-        try
-        {
-            _powerSignals.Attach(mainWindowHwnd);
-        }
-        catch (Exception error)
-        {
-            Log("power-signals", error);
-        }
+            try
+            {
+                _powerSignals.Attach(mainWindowHwnd);
+            }
+            catch (Exception error)
+            {
+                Log("power-signals", error);
+            }
 
-        try
-        {
-            _coordinator.Initialize();
-        }
-        catch (Exception error)
-        {
-            Log("quickpaste", error);
+            try
+            {
+                _coordinator.Initialize();
+            }
+            catch (Exception error)
+            {
+                Log("quickpaste", error);
+            }
         }
 
         try

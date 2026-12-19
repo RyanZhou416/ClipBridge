@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 
+using ClipBridgeShell_CS.Core.Models;
 using ClipBridgeShell_CS.Services;
 
 using Microsoft.Win32;
@@ -151,6 +152,40 @@ public sealed class WindowsSystemIntegrationTests
         Assert.AreEqual(
             CloseWindowAction.HideToTrayWithFirstHint,
             CloseBehaviorPolicy.Decide("minimizetotray", showFirstCloseHint: true, isExplicitExit: false));
+    }
+
+    [TestMethod]
+    public void LaunchOptions_TestModeIsolatesDataAndOverrides()
+    {
+        var prod = LaunchOptions.Parse(new[] { "ClipBridgeShell_CS.exe", "--background", "--dev" });
+        Assert.IsFalse(prod.TestMode);
+        Assert.IsTrue(prod.Background);
+        Assert.IsTrue(prod.DevMode);
+        Assert.IsNull(prod.DataRoot);
+        Assert.IsNull(prod.TestPipe);
+
+        var isolated = LaunchOptions.Parse(new[]
+        {
+            "ClipBridgeShell_CS.exe",
+            "--test-mode",
+            "--test-id", "ui smoke/1",
+            "--data-root", Path.Combine(Path.GetTempPath(), "cb-unit-test-root"),
+            "--test-pipe=ClipBridge.Pipe.Test",
+            "--theme=Light",
+            "--lang=en-US",
+            "--width=760",
+            "--height=700",
+            "--auth-gate",
+        });
+        Assert.IsTrue(isolated.TestMode);
+        Assert.IsTrue(isolated.AuthGate);
+        Assert.AreEqual("ui-smoke-1", isolated.TestId);
+        Assert.AreEqual("ClipBridge.Pipe.Test", isolated.TestPipe);
+        Assert.AreEqual("Light", isolated.ThemeOverride);
+        Assert.AreEqual("en-US", isolated.LanguageOverride);
+        Assert.AreEqual(760, isolated.WidthLogical);
+        Assert.AreEqual(700, isolated.HeightLogical);
+        Assert.IsNotNull(isolated.DataRoot);
     }
 
     private static bool SignalWithRetry(SingleInstanceService service, ActivationCommand command)

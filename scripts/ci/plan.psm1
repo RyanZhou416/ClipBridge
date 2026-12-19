@@ -93,7 +93,11 @@ $script:CiRules = @(
     @{ Name = 'report-contract-fixture'; Pattern = '^scripts/ci/(?:test-rust-report|test-windows-report)\.ps1$'; Tasks = @(); Reason = 'report contract fixture only'; Context = 'report contract fixture is executed by the always-on ci-config job; no platform rebuild is required' }
     @{ Name = 'rust-ci-entry'; Pattern = '^scripts/ci/(?:rust\.ps1|rust-report\.psm1)$'; Tasks = @('rust'); Reason = 'Rust CI entry/report producer is validated by the rust job' }
     @{ Name = 'windows-ci-entry'; Pattern = '^scripts/ci/(?:windows\.ps1|windows-report\.psm1)$'; Tasks = @('windows'); Reason = 'Windows CI entry/report producer is validated by the windows job' }
+    @{ Name = 'windows-i18n-gate'; Pattern = '^scripts/ci/check-i18n\.ps1$'; Tasks = @('windows'); Reason = 'Windows localization gate is executed by the windows job' }
     @{ Name = 'windows-bindings-script'; Pattern = '^scripts/generate-bindings\.ps1$'; Tasks = @('windows'); Reason = 'UniFFI C# binding generator/zero-diff gate is executed by the windows job' }
+    @{ Name = 'windows-window-probe'; Pattern = '^tools/window-probe/'; Tasks = @('windows'); Reason = 'Windows UI window-probe helper targets Windows UI verification' }
+    @{ Name = 'windows-verify-scripts'; Pattern = '^scripts/(?:ui-verify|compare-shots|perf-ab|leak-soak|nightly-install-smoke)\.ps1$'; Tasks = @(); Reason = 'Windows verification/soak/nightly helper script only'; Context = 'Windows verification/soak/nightly helper script syntax is checked by ci-config; no daily platform rebuild is required' }
+    @{ Name = 'domain-agents-doc'; Pattern = '^(?:crates|platforms/windows|scripts|tools/window-probe)/AGENTS\.md$'; Tasks = @(); Reason = 'domain AGENTS.md documentation only'; Context = 'documentation-only change; no build is required' }
     @{ Name = 'android-ci-entry'; Pattern = '^scripts/ci/android\.sh$'; Tasks = @('android'); Reason = 'Android CI entry is executed by the android job' }
     @{ Name = 'android-production-python'; Pattern = '^scripts/ci/android/(?:verify_apk|osv_policy)\.py$'; Tasks = @('android'); Reason = 'Android APK/policy verifier is executed by the android job' }
     @{ Name = 'macos-ci-entry'; Pattern = '^scripts/ci/macos\.sh$'; Tasks = @('macos'); Reason = 'macOS CI entry is executed by the macos job' }

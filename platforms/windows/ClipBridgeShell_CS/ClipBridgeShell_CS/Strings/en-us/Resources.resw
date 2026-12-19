@@ -404,15 +404,6 @@
   <data name="LogsPage_ColumnMessage" xml:space="preserve">
     <value>Message</value>
   </data>
-  <data name="LogsPage_Pause" xml:space="preserve">
-    <value>Pause</value>
-  </data>
-  <data name="LogsPage_Resume" xml:space="preserve">
-    <value>Resume</value>
-  </data>
-  <data name="LogsPage_Follow" xml:space="preserve">
-    <value>Follow latest</value>
-  </data>
   <data name="LogsPage_Refresh" xml:space="preserve">
     <value>Refresh</value>
   </data>
@@ -455,12 +446,6 @@
   <data name="LogsPage_DeleteAll" xml:space="preserve">
     <value>Delete stored logs</value>
   </data>
-  <data name="LogsPage_Details" xml:space="preserve">
-    <value>Log details</value>
-  </data>
-  <data name="LogsPage_DetailsEmpty" xml:space="preserve">
-    <value>Select a log entry to inspect its full message, exception and properties.</value>
-  </data>
   <data name="LogsPage_DetailMessage" xml:space="preserve">
     <value>Message</value>
   </data>
@@ -490,9 +475,6 @@
   </data>
   <data name="LogsPage_DeleteConfirm" xml:space="preserve">
     <value>Delete</value>
-  </data>
-  <data name="LogsPage_Cancel" xml:space="preserve">
-    <value>Cancel</value>
   </data>
   <data name="LogsPage_ErrorLoadFailed" xml:space="preserve">
     <value>Unable to load logs. Try refreshing the view.</value>
@@ -1252,5 +1234,47 @@
   </data>
   <data name="AuthGate_UnlockTitle.Text" xml:space="preserve">
     <value>Unlock your profile</value>
+  </data>
+  <data name="DevicesPage_CopyTicketButton.Text" xml:space="preserve">
+    <value>Copy pairing ticket</value>
+  </data>
+  <data name="DevicesPage_RefreshButton.Text" xml:space="preserve">
+    <value>Refresh</value>
+  </data>
+  <data name="LogsPage_Cancel.Text" xml:space="preserve">
+    <value>Cancel</value>
+  </data>
+  <data name="LogsPage_Details.Text" xml:space="preserve">
+    <value>Log details</value>
+  </data>
+  <data name="LogsPage_DetailsEmpty.Text" xml:space="preserve">
+    <value>Select a log entry to inspect its full message, exception and properties.</value>
+  </data>
+  <data name="LogsPage_ExportCsvButton.Label" xml:space="preserve">
+    <value>Export CSV</value>
+  </data>
+  <data name="LogsPage_Follow.Content" xml:space="preserve">
+    <value>Follow latest</value>
+  </data>
+  <data name="LogsPage_Pause.Text" xml:space="preserve">
+    <value>Pause</value>
+  </data>
+  <data name="LogsPage_RefreshButton.Label" xml:space="preserve">
+    <value>Refresh</value>
+  </data>
+  <data name="LogsPage_ResetFiltersButton.Label" xml:space="preserve">
+    <value>Reset Filters</value>
+  </data>
+  <data name="LogsPage_Resume.Text" xml:space="preserve">
+    <value>Resume</value>
+  </data>
+  <data name="ShellPage_Menu_CopyDiagnostics.Label" xml:space="preserve">
+    <value>Copy diagnostics</value>
+  </data>
+  <data name="TransfersPage_PickFilesButton.Text" xml:space="preserve">
+    <value>Choose files and send</value>
+  </data>
+  <data name="TransfersPage_RefreshButton.Text" xml:space="preserve">
+    <value>Refresh tasks</value>
   </data>
 </root>

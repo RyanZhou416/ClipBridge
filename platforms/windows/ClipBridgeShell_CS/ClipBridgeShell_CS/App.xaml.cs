@@ -82,23 +82,39 @@ public partial class App : Application
     {
         try
         {
-            var singleInstance = GetService<SingleInstanceService>();
-            if (!singleInstance.TryAcquirePrimary())
+            var launchOptions = GetService<LaunchOptions>();
+            if (!launchOptions.TestMode)
             {
-                var command = HasFlag("--quickpaste")
-                    ? ActivationCommand.ToggleQuickPaste
-                    : ActivationCommand.ActivateMainWindow;
-                _ = singleInstance.TrySignalPrimary(command);
-                singleInstance.Dispose();
-                Exit();
-                return;
-            }
+                var singleInstance = GetService<SingleInstanceService>();
+                if (!singleInstance.TryAcquirePrimary())
+                {
+                    var command = launchOptions.QuickPaste
+                        ? ActivationCommand.ToggleQuickPaste
+                        : ActivationCommand.ActivateMainWindow;
+                    _ = singleInstance.TrySignalPrimary(command);
+                    singleInstance.Dispose();
+                    Exit();
+                    return;
+                }
 
-            singleInstance.ActivationReceived += OnActivationReceived;
+                singleInstance.ActivationReceived += OnActivationReceived;
+            }
 
             // Load preferences and build the localizer before the first window so the
             // very first frame already uses the persisted language and theme (no flash).
             await GetService<LocalSettingsService>().LoadAsync();
+            if (launchOptions.TestMode && !string.IsNullOrWhiteSpace(launchOptions.LanguageOverride))
+            {
+                var settings = GetService<LocalSettingsService>();
+                await settings.SaveAsync(settings.Current with { Language = launchOptions.LanguageOverride! });
+            }
+
+            if (launchOptions.TestMode && !string.IsNullOrWhiteSpace(launchOptions.ThemeOverride))
+            {
+                var settings = GetService<LocalSettingsService>();
+                await settings.SaveAsync(settings.Current with { Theme = launchOptions.ThemeOverride! });
+            }
+
             await GetService<LocalizationService>().InitializeAsync();
 
             var themeSelector = GetService<ThemeSelectorService>();
@@ -120,16 +136,34 @@ public partial class App : Application
             themeSelector.ApplyToMainWindow();
             window.AppWindow.Closing += OnAppWindowClosing;
             window.Closed += async (_, _) => await ShutdownHostAsync();
-            if (!HasFlag("--background")) window.Activate();
+            if (launchOptions.TestMode)
+            {
+                var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
+                TestWindowInterop.ShowBottomNoActivate(
+                    hwnd,
+                    launchOptions.WidthLogical ?? 1280,
+                    launchOptions.HeightLogical ?? 760);
+                if (_dispatcher is not null)
+                {
+                    GetService<TestControlService>().Start(_dispatcher, RequestExplicitExit);
+                }
+            }
+            else if (!launchOptions.Background)
+            {
+                window.Activate();
+            }
 
-            tray.Attach(WinRT.Interop.WindowNative.GetWindowHandle(window));
-            tray.OpenMainWindowRequested += (_, _) => ShowAndActivateMainWindow();
-            tray.QuickPasteRequested += (_, _) => GetService<QuickPasteCoordinator>().Toggle();
-            tray.ToggleCaptureRequested += (_, _) => _ = ToggleCaptureAsync();
-            tray.OpenSettingsRequested += (_, _) => OpenSettingsFromTray();
-            tray.ExitRequested += (_, _) => RequestExplicitExit();
-            GetService<PolicyStore>().Changed += (_, _) => RefreshTray();
-            RefreshTray();
+            if (!launchOptions.TestMode)
+            {
+                tray.Attach(WinRT.Interop.WindowNative.GetWindowHandle(window));
+                tray.OpenMainWindowRequested += (_, _) => ShowAndActivateMainWindow();
+                tray.QuickPasteRequested += (_, _) => GetService<QuickPasteCoordinator>().Toggle();
+                tray.ToggleCaptureRequested += (_, _) => _ = ToggleCaptureAsync();
+                tray.OpenSettingsRequested += (_, _) => OpenSettingsFromTray();
+                tray.ExitRequested += (_, _) => RequestExplicitExit();
+                GetService<PolicyStore>().Changed += (_, _) => RefreshTray();
+                RefreshTray();
+            }
 
             _ = InitializeShellAsync();
             _ = StartClipboardRuntimeAsync();
@@ -261,6 +295,20 @@ public partial class App : Application
 
     private static ProfileUnlockOrchestrator.DevAutoSetupOptions BuildDevAutoSetupOptions()
     {
+        var launchOptions = GetService<LaunchOptions>();
+        if (launchOptions.TestMode)
+        {
+            if (launchOptions.AuthGate)
+            {
+                return new ProfileUnlockOrchestrator.DevAutoSetupOptions(false);
+            }
+
+            return new ProfileUnlockOrchestrator.DevAutoSetupOptions(
+                Enabled: true,
+                AccountUid: $"test-{launchOptions.TestId ?? "local"}",
+                Password: "ClipBridge-Test-Passphrase-2026!");
+        }
+
         var env = Environment.GetEnvironmentVariable("CLIPBRIDGE_DEV_AUTO_SETUP");
 #if DEBUG
         var disabledByEnv = string.Equals(env, "0", StringComparison.Ordinal)
@@ -296,7 +344,8 @@ public partial class App : Application
         try
         {
             var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
-            await GetService<ShellClipboardRuntime>().StartAsync(hwnd);
+            var isolated = GetService<LaunchOptions>().TestMode;
+            await GetService<ShellClipboardRuntime>().StartAsync(hwnd, isolated);
         }
         catch (Exception) { }
     }
@@ -304,6 +353,7 @@ public partial class App : Application
     private async Task ShutdownHostAsync()
     {
         if (Interlocked.Exchange(ref _shutdownStarted, 1) != 0) return;
+        GetService<TestControlService>().Dispose();
         GetService<TrayService>().DisableActions();
 
         // Stop order: QuickPaste -> ClipboardAdapter -> SystemPowerSignalBridge ->
@@ -330,9 +380,11 @@ public partial class App : Application
 
     private static IServiceProvider ConfigureServices()
     {
-        var paths = AppPaths.ResolveDefault();
+        var launchOptions = LaunchOptions.Parse(Environment.GetCommandLineArgs());
+        var paths = AppPaths.Resolve(launchOptions);
         var services = new ServiceCollection();
 
+        services.AddSingleton(launchOptions);
         services.AddSingleton(paths);
         services.AddSingleton<ISecretBackend>(_ => paths.IsPortable
             ? new DpapiFileSecretBackend(paths.SecretDir)
@@ -362,6 +414,7 @@ public partial class App : Application
         services.AddSingleton<SystemPowerSignalBridge>();
         services.AddSingleton<LogWebViewHost>();
         services.AddSingleton<ShellClipboardRuntime>();
+        services.AddSingleton<TestControlService>();
         services.AddSingleton(_ => new SingleInstanceService());
         services.AddSingleton<TrayService>();
         services.AddSingleton(_ => new StartupService());

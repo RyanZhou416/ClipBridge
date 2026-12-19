@@ -1,3 +1,5 @@
+using ClipBridgeShell_CS.Core.Models;
+
 namespace ClipBridgeShell_CS.Services;
 
 /// <summary>
@@ -17,6 +19,23 @@ public sealed record AppPaths(
     /// builds keep DeviceKeys and unlock credentials in Credential Manager.
     /// </summary>
     public string SecretDir => Path.Combine(AppDataDir, "secrets");
+
+    public static AppPaths Resolve(LaunchOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        if (options.TestMode && !string.IsNullOrWhiteSpace(options.DataRoot))
+        {
+            var testRoot = options.DataRoot!;
+            var testAppData = Path.Combine(testRoot, "app_data");
+            return new AppPaths(
+                testRoot,
+                testAppData,
+                Path.Combine(testAppData, "logs"),
+                IsPortable: true);
+        }
+
+        return ResolveDefault();
+    }
 
     public static AppPaths ResolveDefault()
     {
