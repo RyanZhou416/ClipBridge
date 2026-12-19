@@ -5,6 +5,7 @@ using System.Globalization;
 using ClipBridgeShell_CS.Core.Models;
 using ClipBridgeShell_CS.Core.Services;
 using ClipBridgeShell_CS.Core.Stores;
+using ClipBridgeShell_CS.Core.ViewLogic;
 using ClipBridgeShell_CS.Models;
 using ClipBridgeShell_CS.Services;
 
@@ -35,6 +36,7 @@ public sealed class HomeViewModel : CoreAwareViewModel
     private int _inboundPeerCount;
     private int _onlinePeerCount;
     private int _activeTransfersCount;
+    private DashboardChartsSnapshot _chartsSnapshot;
 
     public HomeViewModel(
         CoreLifecycleHost core,
@@ -68,12 +70,18 @@ public sealed class HomeViewModel : CoreAwareViewModel
         RefreshCache();
         RefreshPreferences();
         RefreshAccountSummary();
+        _chartsSnapshot = BuildCharts();
     }
 
     public string Title => "Home";
     public ObservableCollection<ClipboardItemView> RecentItems { get; } = new();
     public ObservableCollection<PeerItemView> Peers { get; } = new();
     public event EventHandler<bool>? CopyToastRequested;
+    public event EventHandler? ChartsUpdated;
+    public DashboardChartsSnapshot ChartsSnapshot => _chartsSnapshot;
+    public string CacheChartPeakText => _chartsSnapshot.CacheBytesSeries.PeakLabel;
+    public string ActivityChartPeakText => _chartsSnapshot.ActivitySeries.PeakLabel;
+    public string TransferChartPeakText => _chartsSnapshot.TransferSeries.PeakLabel;
     public int OutboundPeerCount
     {
         get => _outboundPeerCount; private set => SetProperty(ref _outboundPeerCount, value);
@@ -176,6 +184,7 @@ public sealed class HomeViewModel : CoreAwareViewModel
         RefreshCache();
         RefreshAccountSummary();
         RefreshPreferences();
+        RefreshCharts();
         return Task.CompletedTask;
     }
 
@@ -276,29 +285,28 @@ public sealed class HomeViewModel : CoreAwareViewModel
         {
             RecentItems.Add(ClipboardItemView.Create(snapshot[index], _content));
         }
+
+        RefreshCharts();
     }
 
     private void RefreshPeers()
     {
         var snapshot = _peers.GetSnapshot();
         Peers.Clear();
-        var outbound = 0;
-        var inbound = 0;
-        var online = 0;
         foreach (var peer in snapshot)
         {
             var sync = string.IsNullOrEmpty(peer.EndpointId) ? null : _peers.GetSyncStatus(peer.EndpointId);
             Peers.Add(PeerItemView.Create(peer, null, sync));
-            if (peer.TrustState == NativeCore.TrustState.Trusted)
-            {
-                if (peer.ShareTo) outbound++;
-                if (peer.AcceptFrom) inbound++;
-            }
-            if (peer.Online) online++;
         }
-        OutboundPeerCount = outbound;
-        InboundPeerCount = inbound;
-        OnlinePeerCount = online;
+
+        var summary = DisplayFormatters.SummarizePeers(snapshot.Select(peer => (
+            peer.TrustState == NativeCore.TrustState.Trusted,
+            peer.ShareTo,
+            peer.AcceptFrom,
+            peer.Online)));
+        OutboundPeerCount = summary.OutboundAllowedCount;
+        InboundPeerCount = summary.InboundAllowedCount;
+        OnlinePeerCount = summary.OnlineCount;
     }
 
     private void RefreshTransfers()
@@ -311,6 +319,7 @@ public sealed class HomeViewModel : CoreAwareViewModel
                 or NativeCore.TransferTaskState.Paused) active++;
         }
         ActiveTransfersCount = active;
+        RefreshCharts();
     }
 
     private void RefreshCache()
@@ -363,11 +372,21 @@ public sealed class HomeViewModel : CoreAwareViewModel
         RefreshAccountSummary();
     });
 
-    private static string FormatBytes(ulong bytes)
+    private DashboardChartsSnapshot BuildCharts() =>
+        DashboardChartSeries.Build(
+            _history.GetSnapshot(),
+            _transfers.GetSnapshot(),
+            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+
+    private void RefreshCharts()
     {
-        if (bytes < 1024) return $"{bytes} B";
-        if (bytes < 1024UL * 1024) return (bytes / 1024.0).ToString("F2", CultureInfo.InvariantCulture) + " KB";
-        if (bytes < 1024UL * 1024 * 1024) return (bytes / (1024.0 * 1024)).ToString("F2", CultureInfo.InvariantCulture) + " MB";
-        return (bytes / (1024.0 * 1024 * 1024)).ToString("F2", CultureInfo.InvariantCulture) + " GB";
+        _chartsSnapshot = BuildCharts();
+        OnPropertyChanged(nameof(ChartsSnapshot));
+        OnPropertyChanged(nameof(CacheChartPeakText));
+        OnPropertyChanged(nameof(ActivityChartPeakText));
+        OnPropertyChanged(nameof(TransferChartPeakText));
+        ChartsUpdated?.Invoke(this, EventArgs.Empty);
     }
+
+    private static string FormatBytes(ulong bytes) => DisplayFormatters.FormatBytes(bytes);
 }

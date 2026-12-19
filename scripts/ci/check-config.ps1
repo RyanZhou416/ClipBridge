@@ -241,6 +241,8 @@ try {
         'scripts/ui-verify.ps1',
         'scripts/compare-shots.ps1',
         'scripts/nightly-install-smoke.ps1',
+        'scripts/perf-ab.ps1',
+        'scripts/leak-soak.ps1',
         'scripts/version.ps1',
         'scripts/verify-ffi-surface.ps1',
         'scripts/generate-bindings.ps1',

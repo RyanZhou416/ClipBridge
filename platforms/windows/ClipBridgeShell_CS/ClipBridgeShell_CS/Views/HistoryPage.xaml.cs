@@ -1,11 +1,18 @@
+using System.ComponentModel;
 using System.Numerics;
+using System.Runtime.InteropServices.WindowsRuntime;
 
+using ClipBridgeShell_CS.Core.ViewLogic;
 using ClipBridgeShell_CS.ViewModels;
 
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+
+using Windows.Storage.Pickers;
+using Windows.Storage.Streams;
 
 namespace ClipBridgeShell_CS.Views;
 
@@ -13,6 +20,11 @@ public sealed partial class HistoryPage : Page
 {
     private DispatcherTimer? _toastTimer;
     private bool _detached;
+    private bool _subscribed;
+    private int _imageLoadGeneration;
+    private CancellationTokenSource? _imageLoadCts;
+    private byte[]? _loadedImageBytes;
+    private string? _loadedImageMime;
 
     public HistoryPage()
     {
@@ -27,12 +39,29 @@ public sealed partial class HistoryPage : Page
         get;
     }
 
-    private async void OnLoaded(object sender, RoutedEventArgs e) => await ViewModel.InitializeAsync();
+    private async void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        if (!_subscribed)
+        {
+            _subscribed = true;
+            ViewModel.PropertyChanged += OnViewModelPropertyChanged;
+        }
+
+        await ViewModel.InitializeAsync();
+        _ = LoadSelectedImagePreviewAsync();
+    }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         if (_detached) return;
         _detached = true;
+        if (_subscribed)
+        {
+            _subscribed = false;
+            ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        }
+
+        CancelPendingImageLoad();
         _toastTimer?.Stop();
         _toastTimer = null;
         ViewModel.Dispose();
@@ -73,6 +102,121 @@ public sealed partial class HistoryPage : Page
     private async void OnDeleteClick(object sender, RoutedEventArgs e) =>
         await ConfirmDeleteAsync(ViewModel.SelectedItem);
 
+    private async void OnSaveImageClick(object sender, RoutedEventArgs e)
+    {
+        if (App.MainWindow is not { } window || !ViewModel.IsSelectedImage) return;
+        try
+        {
+            var bytes = _loadedImageBytes;
+            var mime = _loadedImageMime;
+            if (bytes is null || bytes.Length == 0)
+            {
+                var loaded = await ViewModel.LoadSelectedImageBytesAsync();
+                if (loaded is null)
+                {
+                    ViewModel.ReportStatus("Image data is not available locally.");
+                    ShowToast(false);
+                    return;
+                }
+
+                bytes = loaded.Value.Bytes;
+                mime = loaded.Value.Mime;
+            }
+
+            var ext = DisplayFormatters.ResolveImageExtension(mime);
+            var picker = new FileSavePicker
+            {
+                SuggestedStartLocation = PickerLocationId.PicturesLibrary,
+                SuggestedFileName = $"ClipBridge-{DateTime.Now:yyyyMMdd-HHmmss}",
+            };
+            picker.FileTypeChoices.Add("Image", new List<string> { ext });
+            WinRT.Interop.InitializeWithWindow.Initialize(
+                picker,
+                WinRT.Interop.WindowNative.GetWindowHandle(window));
+
+            var target = await picker.PickSaveFileAsync();
+            if (target is null) return;
+            await File.WriteAllBytesAsync(target.Path, bytes);
+            ViewModel.ReportStatus($"Saved image to {target.Name}");
+            ShowToast(true);
+        }
+        catch (Exception ex)
+        {
+            ViewModel.ReportStatus($"Save image failed: {ex.Message}");
+            ShowToast(false);
+        }
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(HistoryViewModel.SelectedItem) or nameof(HistoryViewModel.IsSelectedImage))
+        {
+            _ = LoadSelectedImagePreviewAsync();
+        }
+    }
+
+    private async Task LoadSelectedImagePreviewAsync()
+    {
+        CancelPendingImageLoad();
+        _loadedImageBytes = null;
+        _loadedImageMime = null;
+        if (ImagePreviewContainer is null || SelectedImagePreview is null) return;
+
+        if (!ViewModel.IsSelectedImage)
+        {
+            SelectedImagePreview.Source = null;
+            ImagePreviewContainer.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var generation = ++_imageLoadGeneration;
+        var cts = new CancellationTokenSource();
+        _imageLoadCts = cts;
+        try
+        {
+            var payload = await ViewModel.LoadSelectedImageBytesAsync(cts.Token);
+            if (_detached || generation != _imageLoadGeneration || payload is null)
+            {
+                if (!_detached && generation == _imageLoadGeneration)
+                {
+                    SelectedImagePreview.Source = null;
+                    ImagePreviewContainer.Visibility = Visibility.Collapsed;
+                }
+
+                return;
+            }
+
+            using var stream = new InMemoryRandomAccessStream();
+            await stream.WriteAsync(payload.Value.Bytes.AsBuffer());
+            stream.Seek(0);
+            var bitmap = new BitmapImage();
+            await bitmap.SetSourceAsync(stream);
+            if (_detached || generation != _imageLoadGeneration) return;
+
+            _loadedImageBytes = payload.Value.Bytes;
+            _loadedImageMime = payload.Value.Mime;
+            SelectedImagePreview.Source = bitmap;
+            ImagePreviewContainer.Visibility = Visibility.Visible;
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception)
+        {
+            if (!_detached && generation == _imageLoadGeneration)
+            {
+                SelectedImagePreview.Source = null;
+                ImagePreviewContainer.Visibility = Visibility.Collapsed;
+            }
+        }
+    }
+
+    private void CancelPendingImageLoad()
+    {
+        try { _imageLoadCts?.Cancel(); } catch (Exception) { }
+        _imageLoadCts?.Dispose();
+        _imageLoadCts = null;
+    }
     private async void OnRowCopyClick(object sender, RoutedEventArgs e)
     {
         if (ItemFor(sender) is not { } item) return;

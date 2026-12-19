@@ -332,7 +332,7 @@ try {
 
     # 3. HomePage
     $homeLayout = Send-Control -PipeName $mainPipe -Payload @{ cmd = 'navigate'; page = 'Home' }
-    Audit-Step -Name 'home-dark-zh' -Layout $homeLayout -Proc $mainProc -CheckNavigationMica -ExpectedPage 'HomePage' -ExpectedTheme 'Dark'
+    Audit-Step -Name 'home-dark-zh' -Layout $homeLayout -Proc $mainProc -CheckNavigationMica -ExpectedPage 'HomePage' -ExpectedTheme 'Dark' -MinCanvases 3
 
     # 4. HistoryPage (select text & image)
     $histLayout = Send-Control -PipeName $mainPipe -Payload @{ cmd = 'navigate'; page = 'History' }
@@ -341,8 +341,9 @@ try {
     Audit-Step -Name 'history-text-dark-zh' -Layout $histLayout -Proc $mainProc -CheckNavigationMica -ExpectedPage 'HistoryPage'
 
     $null = Send-Control -PipeName $mainPipe -Payload @{ cmd = 'selectHistory'; kind = 'Image' }
+    Start-Sleep -Milliseconds 350
     $histImgLayout = Send-Control -PipeName $mainPipe -Payload @{ cmd = 'inspectLayout' }
-    Audit-Step -Name 'history-image-dark-zh' -Layout $histImgLayout -Proc $mainProc -CheckNavigationMica -ExpectedPage 'HistoryPage'
+    Audit-Step -Name 'history-image-dark-zh' -Layout $histImgLayout -Proc $mainProc -CheckNavigationMica -ExpectedPage 'HistoryPage' -MinImages 1
 
     # 5. TransfersPage
     $txLayout = Send-Control -PipeName $mainPipe -Payload @{ cmd = 'navigate'; page = 'Transfers' }

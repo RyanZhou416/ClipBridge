@@ -223,10 +223,26 @@
                         Grid.Row="1"
                         Margin="0,12,0,0"
                         VerticalScrollBarVisibility="Auto">
-                        <TextBlock
-                            IsTextSelectionEnabled="True"
-                            Text="{x:Bind ViewModel.SelectedItem.Item.PreviewText, Mode=OneWay, TargetNullValue='(No preview)', FallbackValue='(No preview)'}"
-                            TextWrapping="Wrap" />
+                        <StackPanel Spacing="12">
+                            <Border
+                                x:Name="ImagePreviewContainer"
+                                Padding="8"
+                                Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Visibility="Collapsed">
+                                <Image
+                                    x:Name="SelectedImagePreview"
+                                    MaxHeight="320"
+                                    HorizontalAlignment="Center"
+                                    Stretch="Uniform" />
+                            </Border>
+                            <TextBlock
+                                IsTextSelectionEnabled="True"
+                                Text="{x:Bind ViewModel.SelectedItem.Item.PreviewText, Mode=OneWay, TargetNullValue='(No preview)', FallbackValue='(No preview)'}"
+                                TextWrapping="Wrap" />
+                        </StackPanel>
                     </ScrollViewer>
                     <StackPanel
                         Grid.Row="2"
@@ -239,6 +255,17 @@
                             IsEnabled="{x:Bind ViewModel.HasSelection, Mode=OneWay}"
                             ToolTipService.ToolTip="Copy to clipboard">
                             <FontIcon FontSize="14" Glyph="&#xE8C8;" />
+                        </Button>
+                        <Button
+                            x:Name="SaveImageButton"
+                            Padding="10,6"
+                            Click="OnSaveImageClick"
+                            Visibility="{x:Bind ViewModel.IsSelectedImage, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
+                            ToolTipService.ToolTip="Save image as...">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon FontSize="14" Glyph="&#xE74E;" />
+                                <TextBlock l:Uids.Uid="HistoryPage_SaveImageButton.Text" />
+                            </StackPanel>
                         </Button>
                         <Button
                             Padding="10,6"

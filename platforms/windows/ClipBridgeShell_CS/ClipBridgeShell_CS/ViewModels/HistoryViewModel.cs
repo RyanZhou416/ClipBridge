@@ -23,6 +23,7 @@ public sealed partial class HistoryViewModel : CoreAwareViewModel
     private readonly HistoryStore _history;
     private readonly ContentStore _content;
     private readonly ClipboardAdapter _adapter;
+    private readonly ClipboardIngestionService _ingestion;
 
     private ClipboardItemView? _selectedItem;
     private NativeCore.HistoryCursor? _nextCursor;
@@ -37,12 +38,14 @@ public sealed partial class HistoryViewModel : CoreAwareViewModel
         CoreLifecycleHost core,
         HistoryStore history,
         ContentStore content,
-        ClipboardAdapter adapter)
+        ClipboardAdapter adapter,
+        ClipboardIngestionService ingestion)
         : base(core)
     {
         _history = history ?? throw new ArgumentNullException(nameof(history));
         _content = content ?? throw new ArgumentNullException(nameof(content));
         _adapter = adapter ?? throw new ArgumentNullException(nameof(adapter));
+        _ingestion = ingestion ?? throw new ArgumentNullException(nameof(ingestion));
         SeedFromStore();
     }
 
@@ -57,6 +60,7 @@ public sealed partial class HistoryViewModel : CoreAwareViewModel
         {
             if (!SetProperty(ref _selectedItem, value)) return;
             OnPropertyChanged(nameof(HasSelection));
+            OnPropertyChanged(nameof(IsSelectedImage));
             OnPropertyChanged(nameof(SelectedPreview));
             OnPropertyChanged(nameof(SelectedMeta));
             OnPropertyChanged(nameof(SelectedState));
@@ -65,6 +69,28 @@ public sealed partial class HistoryViewModel : CoreAwareViewModel
 
     public bool HasSelection => _selectedItem is not null;
 
+    public bool IsSelectedImage => _selectedItem?.Item.Kind == NativeCore.ItemKind.Image;
+
+    public async Task<(byte[] Bytes, string Mime)?> LoadSelectedImageBytesAsync(CancellationToken ct = default)
+    {
+        var selected = _selectedItem;
+        if (selected is null || selected.Item.Kind != NativeCore.ItemKind.Image)
+        {
+            return null;
+        }
+
+        var payload = await _ingestion
+            .PrepareClipboardWriteAsync(selected.Item, TimeSpan.FromSeconds(15), ct)
+            .ConfigureAwait(false);
+        if (payload.ImageBytes is { Length: > 0 } bytes)
+        {
+            return (bytes, payload.ImageMime ?? "image/png");
+        }
+
+        return null;
+    }
+
+    public void ReportStatus(string message) => StatusText = message ?? string.Empty;
     public string SelectedPreview => _selectedItem?.Preview ?? "Select an item to preview it.";
 
     public string SelectedMeta => _selectedItem?.MetaLine ?? string.Empty;

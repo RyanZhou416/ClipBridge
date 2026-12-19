@@ -1277,4 +1277,16 @@
   <data name="TransfersPage_RefreshButton.Text" xml:space="preserve">
     <value>刷新任务</value>
   </data>
+  <data name="HomePage_ChartCacheTitle.Text" xml:space="preserve">
+    <value>缓存容量趋势</value>
+  </data>
+  <data name="HomePage_ChartActivityTitle.Text" xml:space="preserve">
+    <value>同步活动频率</value>
+  </data>
+  <data name="HomePage_ChartTransferTitle.Text" xml:space="preserve">
+    <value>文件传输流量</value>
+  </data>
+  <data name="HistoryPage_SaveImageButton.Text" xml:space="preserve">
+    <value>另存为</value>
+  </data>
 </root>

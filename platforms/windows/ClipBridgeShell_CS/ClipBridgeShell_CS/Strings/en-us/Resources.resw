@@ -1277,4 +1277,16 @@
   <data name="TransfersPage_RefreshButton.Text" xml:space="preserve">
     <value>Refresh tasks</value>
   </data>
+  <data name="HomePage_ChartCacheTitle.Text" xml:space="preserve">
+    <value>Cache footprint</value>
+  </data>
+  <data name="HomePage_ChartActivityTitle.Text" xml:space="preserve">
+    <value>Sync activity</value>
+  </data>
+  <data name="HomePage_ChartTransferTitle.Text" xml:space="preserve">
+    <value>Transfer volume</value>
+  </data>
+  <data name="HistoryPage_SaveImageButton.Text" xml:space="preserve">
+    <value>Save as</value>
+  </data>
 </root>
