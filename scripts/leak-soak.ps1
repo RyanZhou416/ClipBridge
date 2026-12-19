@@ -76,10 +76,14 @@ $pipe = "ClipBridge.LeakSoak.$runId"
 $dataRoot = Join-Path ([IO.Path]::GetTempPath()) "ClipBridge-LeakSoak-$runId"
 $null = New-Item -ItemType Directory -Force -Path $dataRoot
 
-$psi = [System.Diagnostics.ProcessStartInfo]::new($Exe)
-$psi.WorkingDirectory = Split-Path -Parent $Exe
+# Run 100% offscreen inside a hidden desktop via ClipBridge.WindowProbe host.
+$psi = [System.Diagnostics.ProcessStartInfo]::new($probeExe)
+$psi.WorkingDirectory = Split-Path -Parent $probeExe
 $psi.UseShellExecute = $false
-foreach ($a in @('--test-mode', "--test-id=soak-$runId", "--data-root=$dataRoot", "--test-pipe=$pipe", '--theme=Dark', '--lang=zh-CN', '--width=1280', '--height=760')) {
+$psi.RedirectStandardInput = $true
+$psi.RedirectStandardOutput = $true
+$psi.RedirectStandardError = $true
+foreach ($a in @('host', '--exe', $Exe, '--hidden-desktop', '--', '--test-mode', "--test-id=soak-$runId", "--data-root=$dataRoot", "--test-pipe=$pipe", '--theme=Dark', '--lang=zh-CN', '--width=1280', '--height=760')) {
     $psi.ArgumentList.Add($a)
 }
 $psi.Environment['CB_TEST_LOOPBACK_ONLY'] = '1'
@@ -89,8 +93,10 @@ $samples = [System.Collections.Generic.List[object]]::new()
 $failures = [System.Collections.Generic.List[string]]::new()
 
 try {
-    Write-Host "==> Starting leak soak '$Label' ($Rounds post-warmup rounds)..." -ForegroundColor Cyan
+    Write-Host "==> Starting offscreen hidden-desktop leak soak '$Label' ($Rounds post-warmup rounds)..." -ForegroundColor Cyan
     $proc = [System.Diagnostics.Process]::Start($psi)
+    $startedLine = $proc.StandardOutput.ReadLine()
+    if ([string]::IsNullOrWhiteSpace($startedLine)) { throw 'WindowProbe host failed to start.' }
     $deadline = [DateTime]::UtcNow.AddSeconds(30)
     $ready = $false
     while ([DateTime]::UtcNow -lt $deadline) {
@@ -182,6 +188,7 @@ try {
 } finally {
     if ($null -ne $proc -and -not $proc.HasExited) {
         try { $null = Send-Pipe -PipeName $pipe -Payload @{ cmd = 'shutdown' } -TimeoutMs 2500 } catch { }
+        try { $proc.StandardInput.WriteLine('{"cmd":"stop","waitMs":4000}'); $proc.StandardInput.Flush() } catch { }
         if (-not $proc.WaitForExit(4000)) { try { $proc.Kill($true) } catch { } }
     }
     if ($null -ne $proc) { $proc.Dispose() }

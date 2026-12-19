@@ -123,6 +123,7 @@ internal static class WgcCapture
             return new JsonObject
             {
                 ["ok"] = true,
+                ["method"] = "wgc",
                 ["path"] = fullOut,
                 ["width"] = width,
                 ["height"] = height,
@@ -158,7 +159,7 @@ internal static class WgcCapture
         return pixels;
     }
 
-    private static int ComputePercentileContrast(byte[] bgra)
+    internal static int ComputePercentileContrast(byte[] bgra)
     {
         var histogram = new int[256];
         var count = bgra.Length / 4;
@@ -195,7 +196,32 @@ internal static class WgcCapture
         return RankLevel(count - 1 - tail) - RankLevel(tail);
     }
 
-    private static JsonObject SampleKeyRegions(byte[] bgra, int width, int height)
+    internal static async Task SaveBgraPngAsync(byte[] pixels, int width, int height, string outputPath)
+    {
+        var fullOut = Path.GetFullPath(outputPath);
+        var dir = Path.GetDirectoryName(fullOut);
+        if (!string.IsNullOrEmpty(dir))
+        {
+            Directory.CreateDirectory(dir);
+        }
+
+        using var stream = new InMemoryRandomAccessStream();
+        var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, stream);
+        encoder.SetPixelData(
+            BitmapPixelFormat.Bgra8,
+            BitmapAlphaMode.Ignore,
+            (uint)width,
+            (uint)height,
+            96.0,
+            96.0,
+            pixels);
+        await encoder.FlushAsync();
+        stream.Seek(0);
+        using var fileStream = File.Create(fullOut);
+        await stream.AsStreamForRead().CopyToAsync(fileStream);
+    }
+
+    internal static JsonObject SampleKeyRegions(byte[] bgra, int width, int height)
     {
         JsonObject Sample(double nx, double ny)
         {

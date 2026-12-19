@@ -58,10 +58,19 @@ function Measure-SingleRun([string]$Side, [int]$PairIndex, [string]$ExePath, [ha
     $dataRoot = Join-Path ([IO.Path]::GetTempPath()) "ClipBridge-PerfAb-$id"
     $null = New-Item -ItemType Directory -Force -Path $dataRoot
 
-    $psi = [System.Diagnostics.ProcessStartInfo]::new($ExePath)
-    $psi.WorkingDirectory = Split-Path -Parent $ExePath
+    # Run 100% offscreen inside a hidden desktop via ClipBridge.WindowProbe host
+    # so A/B benchmarking never touches the user's screen, taskbar, or focus.
+    $psi = [System.Diagnostics.ProcessStartInfo]::new($probeExe)
+    $psi.WorkingDirectory = Split-Path -Parent $probeExe
     $psi.UseShellExecute = $false
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
     foreach ($a in @(
+            'host',
+            '--exe', $ExePath,
+            '--hidden-desktop',
+            '--',
             '--test-mode',
             "--test-id=$id",
             "--data-root=$dataRoot",
@@ -80,6 +89,8 @@ function Measure-SingleRun([string]$Side, [int]$PairIndex, [string]$ExePath, [ha
     try {
         $swStart = [System.Diagnostics.Stopwatch]::StartNew()
         $proc = [System.Diagnostics.Process]::Start($psi)
+        $startedLine = $proc.StandardOutput.ReadLine()
+        if ([string]::IsNullOrWhiteSpace($startedLine)) { throw "$Side p$PairIndex host failed to start." }
         $deadline = [DateTime]::UtcNow.AddSeconds(30)
         $readyResp = $null
         while ([DateTime]::UtcNow -lt $deadline) {
@@ -122,6 +133,7 @@ function Measure-SingleRun([string]$Side, [int]$PairIndex, [string]$ExePath, [ha
     } finally {
         if ($null -ne $proc -and -not $proc.HasExited) {
             try { $null = Send-Pipe -PipeName $pipe -Payload @{ cmd = 'shutdown' } -TimeoutMs 2500 } catch { }
+            try { $proc.StandardInput.WriteLine('{"cmd":"stop","waitMs":4000}'); $proc.StandardInput.Flush() } catch { }
             if (-not $proc.WaitForExit(4000)) { try { $proc.Kill($true) } catch { } }
         }
         if ($null -ne $proc) { $proc.Dispose() }

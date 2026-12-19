@@ -284,6 +284,58 @@ public sealed class TestControlService : IDisposable
                     };
                 }
 
+            case "historySearch":
+                {
+                    var query = req["query"]?.GetValue<string>() ?? string.Empty;
+                    await _historyViewModel.SetQueryAsync(query).ConfigureAwait(true);
+                    await SettleLayoutAsync(window, 150).ConfigureAwait(true);
+                    var layout = TestLayoutInspector.InspectMainWindow(
+                        window, _coreHost, _localization, _themeSelector, _navigation);
+                    layout["interaction"] = new JsonObject
+                    {
+                        ["query"] = query,
+                        ["matchCount"] = _historyViewModel.Items.Count,
+                    };
+                    return layout;
+                }
+
+            case "historyFilter":
+                {
+                    var kindIndex = req["kindIndex"]?.GetValue<int>() ?? 0;
+                    var pinnedOnly = req["pinnedOnly"]?.GetValue<bool>() ?? false;
+                    await _historyViewModel.SetKindFilterAsync(kindIndex).ConfigureAwait(true);
+                    await _historyViewModel.SetPinnedOnlyAsync(pinnedOnly).ConfigureAwait(true);
+                    await SettleLayoutAsync(window, 150).ConfigureAwait(true);
+                    var layout = TestLayoutInspector.InspectMainWindow(
+                        window, _coreHost, _localization, _themeSelector, _navigation);
+                    layout["interaction"] = new JsonObject
+                    {
+                        ["kindIndex"] = kindIndex,
+                        ["pinnedOnly"] = pinnedOnly,
+                        ["matchCount"] = _historyViewModel.Items.Count,
+                    };
+                    return layout;
+                }
+
+            case "historyTogglePin":
+                {
+                    _historyViewModel.SelectedItem ??= _historyViewModel.Items.FirstOrDefault();
+
+                    var before = _historyViewModel.SelectedItem?.IsPinned ?? false;
+                    await _historyViewModel.TogglePinSelectedAsync().ConfigureAwait(true);
+                    await SettleLayoutAsync(window, 150).ConfigureAwait(true);
+                    var after = _historyViewModel.SelectedItem?.IsPinned ?? false;
+                    var layout = TestLayoutInspector.InspectMainWindow(
+                        window, _coreHost, _localization, _themeSelector, _navigation);
+                    layout["interaction"] = new JsonObject
+                    {
+                        ["beforePinned"] = before,
+                        ["afterPinned"] = after,
+                        ["toggled"] = before != after,
+                    };
+                    return layout;
+                }
+
             case "showQuickPaste":
                 {
                     _testQuickPasteWindow ??= new QuickPasteWindow(_quickPasteViewModel);

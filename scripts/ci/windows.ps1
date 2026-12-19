@@ -408,6 +408,13 @@ try {
     )
     Assert-NativeSuccess $i18n
 
+    # 1e) Third-party notices drift gate (Rust runtime crates + Windows NuGet references).
+    $currentStep = 'notices'
+    $notices = Invoke-Native -Name 'notices-check' -FilePath 'pwsh' -Arguments @(
+        '-NoProfile', '-File', (Join-Path $repo 'scripts/ci/check-notices.ps1')
+    )
+    Assert-NativeSuccess $notices
+
     # 2) Restore with the exact same configuration/platform/RID/R2R properties used by build/test.
     $currentStep = 'restore'
     foreach ($entry in $projects.GetEnumerator()) {

@@ -18,6 +18,8 @@ internal static class TestWindowInterop
     private const uint SwpFrameChanged = 0x0020;
     private const uint SwpShowWindow = 0x0040;
     private const int GwlExStyle = -20;
+    private const long WsExToolWindow = 0x00000080L;
+    private const long WsExAppWindow = 0x00040000L;
     private const long WsExNoActivate = 0x08000000L;
     private const uint GrGdiObjects = 0;
     private const uint GrUserObjects = 1;
@@ -29,11 +31,16 @@ internal static class TestWindowInterop
             return;
         }
 
+        // Argus non-intrusive trio: prevent activation, remove taskbar button, and
+        // disable pointer input so the window can never consume user clicks or focus.
         var exStyle = GetWindowLongPtr(hwnd, GwlExStyle).ToInt64();
-        if ((exStyle & WsExNoActivate) == 0)
+        var targetStyle = (exStyle | WsExNoActivate | WsExToolWindow) & ~WsExAppWindow;
+        if (targetStyle != exStyle)
         {
-            _ = SetWindowLongPtr(hwnd, GwlExStyle, new IntPtr(exStyle | WsExNoActivate));
+            _ = SetWindowLongPtr(hwnd, GwlExStyle, new IntPtr(targetStyle));
         }
+
+        _ = EnableWindow(hwnd, false);
 
         if (logicalWidth.HasValue && logicalHeight.HasValue)
         {
@@ -131,6 +138,10 @@ internal static class TestWindowInterop
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnableWindow(IntPtr hWnd, [MarshalAs(UnmanagedType.Bool)] bool bEnable);
 
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr hWnd);

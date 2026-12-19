@@ -95,54 +95,83 @@
                             </Grid.ColumnDefinitions>
 
                             <StackPanel Grid.Column="0" Spacing="8">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <Ellipse Width="10" Height="10" VerticalAlignment="Center">
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Ellipse Grid.Column="0" Width="10" Height="10" VerticalAlignment="Center">
                                         <Ellipse.Fill>
                                             <SolidColorBrush Color="{x:Bind ViewModel.IsCoreReady, Mode=OneWay, Converter={StaticResource BooleanToColorConverter}}" />
                                         </Ellipse.Fill>
                                     </Ellipse>
                                     <TextBlock
+                                        Grid.Column="1"
                                         VerticalAlignment="Center"
                                         FontWeight="SemiBold"
+                                        TextTrimming="CharacterEllipsis"
+                                        MaxLines="1"
                                         Text="{x:Bind ViewModel.LocalDeviceName, Mode=OneWay}" />
                                     <TextBlock
+                                        Grid.Column="2"
                                         VerticalAlignment="Center"
                                         Foreground="{ThemeResource TextFillColorSecondaryBrush}">
                                         <Run l:Uids.Uid="DevicesPage_State" />
                                         <Run FontWeight="SemiBold" Text="{x:Bind ViewModel.CoreStateText, Mode=OneWay}" />
                                     </TextBlock>
-                                </StackPanel>
+                                </Grid>
 
-                                <StackPanel Orientation="Horizontal" Spacing="12">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
                                     <TextBlock
+                                        Grid.Column="0"
                                         FontSize="12"
                                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        TextTrimming="CharacterEllipsis"
+                                        MaxLines="1"
                                         Text="{x:Bind ViewModel.CoreProfileLine, Mode=OneWay}" />
                                     <TextBlock
+                                        Grid.Column="1"
                                         FontSize="12"
                                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        TextTrimming="CharacterEllipsis"
+                                        MaxLines="1"
                                         Text="{x:Bind ViewModel.SpaceLine, Mode=OneWay}" />
-                                </StackPanel>
+                                </Grid>
 
-                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
                                     <TextBlock
+                                        Grid.Column="0"
                                         VerticalAlignment="Center"
                                         FontFamily="Consolas"
                                         FontSize="12"
                                         Opacity="0.8"
+                                        TextTrimming="CharacterEllipsis"
+                                        MaxLines="1"
                                         Text="{x:Bind ViewModel.ShortEndpointId, Mode=OneWay}" />
                                     <Button
+                                        Grid.Column="1"
                                         Click="OnToggleEndpointClick"
                                         Content="{x:Bind ViewModel.EndpointExpandButtonText, Mode=OneWay}"
                                         FontSize="12"
                                         Padding="8,4" />
                                     <Button
+                                        Grid.Column="2"
                                         Click="OnCopyEndpointClick"
                                         Content="Copy ID"
                                         FontSize="12"
                                         IsEnabled="{x:Bind ViewModel.HasEndpointId, Mode=OneWay}"
                                         Padding="8,4" />
-                                </StackPanel>
+                                </Grid>
 
                                 <TextBlock
                                     FontFamily="Consolas"

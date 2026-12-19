@@ -1,0 +1,5 @@
+{
+  "schemaVersion": 1,
+  "notes": "Explicit, reasoned audit exemptions (Argus convention). Prefix real bugs with 'Known defect:' and audit limitations with 'Audit limitation:'. Remove entries in the same commit once fixed.",
+  "entries": []
+}

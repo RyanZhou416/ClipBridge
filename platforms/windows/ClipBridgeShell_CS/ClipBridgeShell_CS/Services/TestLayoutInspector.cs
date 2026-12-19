@@ -211,6 +211,8 @@ internal static partial class TestLayoutInspector
         var rawKeyLeaks = new JsonArray();
         var overflowItems = new JsonArray();
         var trimmedItems = new JsonArray();
+        var overlapItems = new JsonArray();
+        var visibleRects = new List<(string Text, Rect Bounds, bool InHorizontalScroller, DependencyObject? ScrollHost)>();
 
         foreach (var tb in FindDescendants<TextBlock>(root))
         {
@@ -241,6 +243,12 @@ internal static partial class TestLayoutInspector
             if (bounds.Width > 0 && bounds.Height > 0)
             {
                 var inHorizontalScroller = IsInsideHorizontalScrollViewer(tb);
+                var scrollHost = FindAncestorScrollViewer(tb);
+                if (bounds.X >= -2 && bounds.Y >= -2 && bounds.X < rootWidth)
+                {
+                    visibleRects.Add((trimmed.Length > 40 ? trimmed[..40] : trimmed, bounds, inHorizontalScroller, scrollHost));
+                }
+
                 var limitRight = inHorizontalScroller
                     ? TryGetAncestorCardRight(tb, root) ?? double.PositiveInfinity
                     : rootWidth;
@@ -265,6 +273,36 @@ internal static partial class TestLayoutInspector
             }
         }
 
+        // Pairwise text-overlap check (migrated from Argus text audit): flag visible
+        // TextBlocks sharing the same scroll surface whose ink rectangles overlap > 4x4 px.
+        for (var i = 0; i < visibleRects.Count && overlapItems.Count < 20; i++)
+        {
+            var a = visibleRects[i];
+            for (var j = i + 1; j < visibleRects.Count && overlapItems.Count < 20; j++)
+            {
+                var b = visibleRects[j];
+                if (!ReferenceEquals(a.ScrollHost, b.ScrollHost))
+                {
+                    continue;
+                }
+
+                var ix1 = Math.Max(a.Bounds.X, b.Bounds.X);
+                var iy1 = Math.Max(a.Bounds.Y, b.Bounds.Y);
+                var ix2 = Math.Min(a.Bounds.X + a.Bounds.Width, b.Bounds.X + b.Bounds.Width);
+                var iy2 = Math.Min(a.Bounds.Y + a.Bounds.Height, b.Bounds.Y + b.Bounds.Height);
+                if (ix2 - ix1 > 4.0 && iy2 - iy1 > 4.0)
+                {
+                    overlapItems.Add(new JsonObject
+                    {
+                        ["first"] = a.Text,
+                        ["second"] = b.Text,
+                        ["overlapWidth"] = Math.Round(ix2 - ix1, 1),
+                        ["overlapHeight"] = Math.Round(iy2 - iy1, 1),
+                    });
+                }
+            }
+        }
+
         return new JsonObject
         {
             ["visibleTextBlocks"] = totalVisible,
@@ -273,6 +311,8 @@ internal static partial class TestLayoutInspector
             ["rawKeyLeaks"] = rawKeyLeaks,
             ["overflowCount"] = overflowItems.Count,
             ["overflows"] = overflowItems,
+            ["overlapCount"] = overlapItems.Count,
+            ["overlaps"] = overlapItems,
             ["trimmedCount"] = trimmedItems.Count,
             ["trimmed"] = trimmedItems,
         };
@@ -371,6 +411,21 @@ internal static partial class TestLayoutInspector
         return false;
     }
 
+    private static ScrollViewer? FindAncestorScrollViewer(DependencyObject node)
+    {
+        var current = VisualTreeHelper.GetParent(node);
+        while (current is not null)
+        {
+            if (current is ScrollViewer sv)
+            {
+                return sv;
+            }
+
+            current = VisualTreeHelper.GetParent(current);
+        }
+
+        return null;
+    }
     private static double? TryGetAncestorCardRight(DependencyObject node, UIElement root)
     {
         var current = VisualTreeHelper.GetParent(node);

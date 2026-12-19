@@ -19,6 +19,11 @@ internal static class Program
         try
         {
             var command = args[0].Trim().ToLowerInvariant();
+            if (command == "host")
+            {
+                return await HiddenDesktopHost.RunAsync(args.Skip(1).ToArray());
+            }
+
             var options = ParseOptions(args.Skip(1).ToArray());
             JsonObject result = command switch
             {
@@ -49,10 +54,23 @@ internal static class Program
         var hwndRaw = Require(opts, "hwnd");
         var outPath = Require(opts, "out");
         var timeoutMs = opts.TryGetValue("timeout-ms", out var t) && int.TryParse(t, out var parsed) ? parsed : 5000;
+        var method = opts.TryGetValue("method", out var m) ? m.Trim().ToLowerInvariant() : "auto";
         var hwnd = hwndRaw.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
             ? new IntPtr(Convert.ToInt64(hwndRaw[2..], 16))
             : new IntPtr(long.Parse(hwndRaw));
-        return await WgcCapture.CaptureWindowAsync(hwnd, outPath, timeoutMs);
+        if (method == "print")
+        {
+            return PrintWindowCapture.CaptureWindow(hwnd, outPath);
+        }
+
+        try
+        {
+            return await WgcCapture.CaptureWindowAsync(hwnd, outPath, timeoutMs);
+        }
+        catch (Exception) when (method == "auto")
+        {
+            return PrintWindowCapture.CaptureWindow(hwnd, outPath);
+        }
     }
 
     private static async Task<JsonObject> RunDiffAsync(Dictionary<string, string> opts)
@@ -144,7 +162,8 @@ internal static class Program
     private static void PrintUsage()
     {
         Console.Error.WriteLine("Usage:");
-        Console.Error.WriteLine("  ClipBridge.WindowProbe capture --hwnd <dec|0xhex> --out <png> [--timeout-ms 5000]");
+        Console.Error.WriteLine("  ClipBridge.WindowProbe host --exe <path> [--hidden-desktop|--visible-bottom] [--cwd <dir>] -- <child args...>");
+        Console.Error.WriteLine("  ClipBridge.WindowProbe capture --hwnd <dec|0xhex> --out <png> [--method auto|wgc|print] [--timeout-ms 5000]");
         Console.Error.WriteLine("  ClipBridge.WindowProbe diff --base <png> --new <png> [--out-diff <png>] [--tolerance 2]");
         Console.Error.WriteLine("  ClipBridge.WindowProbe pipe --name <pipe> --json <payload> [--timeout-ms 10000]");
         Console.Error.WriteLine("  ClipBridge.WindowProbe check-foreground --pid <pid>");
