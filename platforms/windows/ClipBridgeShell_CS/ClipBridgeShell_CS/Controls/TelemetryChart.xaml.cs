@@ -1,99 +1,128 @@
+using System.Text;
+
 using ClipBridgeShell_CS.Core.ViewLogic;
 
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
 
 using Windows.Foundation;
 using Windows.UI;
 
+using XamlPath = Microsoft.UI.Xaml.Shapes.Path;
+
 namespace ClipBridgeShell_CS.Controls;
 
 /// <summary>
-/// Retained, GPU-friendly telemetry chart control built with monotone cubic
-/// Hermite Bezier curves, tidy scale ceilings, in-frame captions, and zero-layout
-/// pointer hover crosshair/readout.
+/// Retained, GPU-friendly multi-series telemetry chart supporting monotone cubic
+/// Hermite curves, step lines, stacked/grouped bars, dual Y-axes, threshold
+/// reference lines, gap-aware breaks, clickable legends, and synchronized crosshairs.
 /// </summary>
 public sealed partial class TelemetryChart : UserControl
 {
-    public static readonly DependencyProperty SeriesProperty =
+    private const int MaxTracks = 4;
+
+    public static readonly DependencyProperty ModelProperty =
         DependencyProperty.Register(
-            nameof(Series),
-            typeof(ChartSeriesSnapshot),
+            nameof(Model),
+            typeof(MultiSeriesChartModel),
             typeof(TelemetryChart),
             new PropertyMetadata(null, OnVisualInputChanged));
 
-    public static readonly DependencyProperty SeriesBrushProperty =
+    public static readonly DependencyProperty PlotHeightProperty =
         DependencyProperty.Register(
-            nameof(SeriesBrush),
-            typeof(Brush),
+            nameof(PlotHeight),
+            typeof(double),
             typeof(TelemetryChart),
-            new PropertyMetadata(null, OnBrushChanged));
+            new PropertyMetadata(112.0, OnPlotHeightChanged));
 
-    public static readonly DependencyProperty SecondarySeriesBrushProperty =
-        DependencyProperty.Register(
-            nameof(SecondarySeriesBrush),
-            typeof(Brush),
-            typeof(TelemetryChart),
-            new PropertyMetadata(null, OnBrushChanged));
+    private readonly XamlPath[] _curvePaths;
+    private readonly XamlPath[] _barPaths;
+    private readonly Ellipse[] _hoverDots;
+    private readonly TranslateTransform[] _hoverDotTransforms;
+    private readonly Button[] _legendButtons;
+    private readonly Rectangle[] _legendSwatches;
+    private readonly TextBlock[] _legendTexts;
+    private readonly HashSet<string> _hiddenTrackIds = new(StringComparer.Ordinal);
 
-    private ChartSeriesSnapshot? _renderedSeries;
+    private MultiSeriesChartModel? _renderedModel;
     private double _renderedWidth = -1;
     private double _renderedHeight = -1;
-    private Color _renderedColor;
+    private double _lastLeftCeiling = 1.0;
+    private double _lastRightCeiling = 1.0;
+    private bool _subscribedToBus;
 
     public TelemetryChart()
     {
         InitializeComponent();
+        _curvePaths = new[] { CurvePath0, CurvePath1, CurvePath2, CurvePath3 };
+        _barPaths = new[] { BarPath0, BarPath1, BarPath2, BarPath3 };
+        _hoverDots = new[] { HoverDot0, HoverDot1, HoverDot2, HoverDot3 };
+        _hoverDotTransforms = new[] { HoverDotTransform0, HoverDotTransform1, HoverDotTransform2, HoverDotTransform3 };
+        _legendButtons = new[] { LegendBtn0, LegendBtn1, LegendBtn2, LegendBtn3 };
+        _legendSwatches = new[] { LegendSwatch0, LegendSwatch1, LegendSwatch2, LegendSwatch3 };
+        _legendTexts = new[] { LegendText0, LegendText1, LegendText2, LegendText3 };
+        ChartFrame.Height = PlotHeight;
         ActualThemeChanged += OnActualThemeChanged;
         Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
     }
 
-    public ChartSeriesSnapshot? Series
+    public MultiSeriesChartModel? Model
     {
-        get => (ChartSeriesSnapshot?)GetValue(SeriesProperty);
-        set => SetValue(SeriesProperty, value);
+        get => (MultiSeriesChartModel?)GetValue(ModelProperty);
+        set => SetValue(ModelProperty, value);
     }
 
-    public Brush? SeriesBrush
+    public double PlotHeight
     {
-        get => (Brush?)GetValue(SeriesBrushProperty);
-        set => SetValue(SeriesBrushProperty, value);
-    }
-
-    public Brush? SecondarySeriesBrush
-    {
-        get => (Brush?)GetValue(SecondarySeriesBrushProperty);
-        set => SetValue(SecondarySeriesBrushProperty, value);
+        get => (double)GetValue(PlotHeightProperty);
+        set => SetValue(PlotHeightProperty, value);
     }
 
     private static void OnVisualInputChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         if (d is TelemetryChart chart)
         {
+            chart.SyncLegendChips();
             chart.UpdateVisuals(force: false);
         }
     }
 
-    private static void OnBrushChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    private static void OnPlotHeightChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
-        if (d is TelemetryChart chart)
+        if (d is TelemetryChart chart && e.NewValue is double h && h > 40)
         {
-            chart.ApplyAccentBrush();
-            chart.UpdateVisuals(force: true);
+            chart.ChartFrame.Height = h;
         }
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        ApplyAccentBrush();
+        if (!_subscribedToBus)
+        {
+            _subscribedToBus = true;
+            TelemetryCrosshairBus.Updated += OnCrosshairBusUpdated;
+        }
+
+        SyncLegendChips();
         UpdateVisuals(force: true);
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        if (_subscribedToBus)
+        {
+            _subscribedToBus = false;
+            TelemetryCrosshairBus.Updated -= OnCrosshairBusUpdated;
+        }
     }
 
     private void OnActualThemeChanged(FrameworkElement sender, object args)
     {
-        ApplyAccentBrush();
+        SyncLegendChips();
         UpdateVisuals(force: true);
     }
 
@@ -106,58 +135,77 @@ public sealed partial class TelemetryChart : UserControl
         UpdateVisuals(force: false);
     }
 
-    private Color ResolveAccentColor()
+    private void OnLegendChipClick(object sender, RoutedEventArgs e)
     {
-        if (SeriesBrush is SolidColorBrush solid)
-        {
-            return solid.Color;
-        }
-
-        return ActualTheme == ElementTheme.Light
-            ? Color.FromArgb(255, 0, 103, 192)
-            : Color.FromArgb(255, 75, 163, 245);
-    }
-
-    private void ApplyAccentBrush()
-    {
-        if (SecondarySeriesBrush is not null)
-        {
-            SecondaryCurvePath.Stroke = SecondarySeriesBrush;
-            SecondaryHoverDot.Fill = SecondarySeriesBrush;
-        }
-
-        var color = ResolveAccentColor();
-        if (color == _renderedColor && CurvePath.Stroke is not null)
+        var model = Model;
+        if (model is null || sender is not Button btn || !int.TryParse(btn.Tag?.ToString(), out var idx))
         {
             return;
         }
 
-        _renderedColor = color;
-        var stroke = new SolidColorBrush(color);
-        CurvePath.Stroke = stroke;
-        EndDot.Fill = stroke;
-        HoverDot.Fill = stroke;
-        AreaStopTop.Color = Color.FromArgb(78, color.R, color.G, color.B);
-        AreaStopBottom.Color = Color.FromArgb(4, color.R, color.G, color.B);
+        if (idx < 0 || idx >= model.Tracks.Count)
+        {
+            return;
+        }
+
+        var id = model.Tracks[idx].Id;
+        if (_hiddenTrackIds.Contains(id))
+        {
+            _hiddenTrackIds.Remove(id);
+        }
+        else if (_hiddenTrackIds.Count < model.Tracks.Count - 1)
+        {
+            // Keep at least one series visible so the chart never goes blank accidentally.
+            _hiddenTrackIds.Add(id);
+        }
+
+        SyncLegendChips();
+        UpdateVisuals(force: true);
+    }
+
+    private void SyncLegendChips()
+    {
+        var model = Model;
+        if (model is null || model.Tracks.Count == 0)
+        {
+            LegendPanel.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        LegendPanel.Visibility = Visibility.Visible;
+        for (var i = 0; i < MaxTracks; i++)
+        {
+            if (i < model.Tracks.Count)
+            {
+                var track = model.Tracks[i];
+                var hidden = _hiddenTrackIds.Contains(track.Id);
+                _legendSwatches[i].Fill = new SolidColorBrush(ResolveColorByKey(track.ColorKey));
+                _legendTexts[i].Text = track.Label;
+                _legendButtons[i].Opacity = hidden ? 0.35 : 1.0;
+                _legendButtons[i].Visibility = Visibility.Visible;
+            }
+            else
+            {
+                _legendButtons[i].Visibility = Visibility.Collapsed;
+            }
+        }
     }
 
     private void UpdateVisuals(bool force)
     {
         var width = PlotCanvas.ActualWidth;
         var height = PlotCanvas.ActualHeight;
-        if (width < 12 || height < 12)
+        if (width < 16 || height < 16)
         {
             return;
         }
 
         var sizeChanged = Math.Abs(width - _renderedWidth) > 0.5 || Math.Abs(height - _renderedHeight) > 0.5;
-        var series = Series;
-        if (!force && !sizeChanged && ReferenceEquals(series, _renderedSeries))
+        var model = Model;
+        if (!force && !sizeChanged && ReferenceEquals(model, _renderedModel))
         {
             return;
         }
-
-        ApplyAccentBrush();
 
         if (sizeChanged || force)
         {
@@ -167,196 +215,206 @@ public sealed partial class TelemetryChart : UserControl
 
         _renderedWidth = width;
         _renderedHeight = height;
-        _renderedSeries = series;
+        _renderedModel = model;
 
-        if (series is null || series.PolylinePoints.Count < 2)
+        if (model is null || model.Tracks.Count == 0)
         {
-            CurvePath.Data = null;
-            SecondaryCurvePath.Data = null;
-            AreaPath.Data = null;
-            EndDot.Visibility = Visibility.Collapsed;
-            CeilingLabelText.Text = string.Empty;
+            for (var i = 0; i < MaxTracks; i++)
+            {
+                _curvePaths[i].Data = null;
+                _barPaths[i].Data = null;
+            }
+
+            AreaPath0.Data = null;
+            LeftCeilingText.Text = string.Empty;
+            RightCeilingText.Text = string.Empty;
+            StatsFooterText.Visibility = Visibility.Collapsed;
             return;
         }
 
-        CeilingLabelText.Text = !string.IsNullOrWhiteSpace(series.CeilingLabel)
-            ? series.CeilingLabel
-            : series.PeakLabel;
-        WindowStartText.Text = ChartCurveMath.FormatLookbackAgo(series.WindowMs / 1000.0);
-
-        var segments = ChartCurveMath.BuildCubicSegments(series.PolylinePoints);
-        if (segments.Count == 0)
-        {
-            return;
-        }
-
-        Point MapPoint(NormalizedPoint pt) => new(
-            Math.Clamp(pt.X * width, 0, width),
-            Math.Clamp(pt.Y * height, 3, height - 3));
-
-        var first = MapPoint(segments[0].Start);
-        var curveFigure = new PathFigure { StartPoint = first, IsClosed = false, IsFilled = false };
-        var areaFigure = new PathFigure { StartPoint = new Point(first.X, height), IsClosed = true, IsFilled = true };
-        areaFigure.Segments.Add(new LineSegment { Point = first });
-
-        Point last = first;
-        foreach (var seg in segments)
-        {
-            var c1 = MapPoint(seg.Control1);
-            var c2 = MapPoint(seg.Control2);
-            var end = MapPoint(seg.End);
-            curveFigure.Segments.Add(new BezierSegment { Point1 = c1, Point2 = c2, Point3 = end });
-            areaFigure.Segments.Add(new BezierSegment { Point1 = c1, Point2 = c2, Point3 = end });
-            last = end;
-        }
-
-        areaFigure.Segments.Add(new LineSegment { Point = new Point(last.X, height) });
-
-        var curveGeo = new PathGeometry();
-        curveGeo.Figures.Add(curveFigure);
-        CurvePath.Data = curveGeo;
-
-        var areaGeo = new PathGeometry();
-        areaGeo.Figures.Add(areaFigure);
-        AreaPath.Data = areaGeo;
-
-        if (series.SecondaryPolylinePoints is { Count: >= 2 } secondaryPoints)
-        {
-            var secSegments = ChartCurveMath.BuildCubicSegments(secondaryPoints);
-            if (secSegments.Count > 0)
-            {
-                var secFirst = MapPoint(secSegments[0].Start);
-                var secFigure = new PathFigure { StartPoint = secFirst, IsClosed = false, IsFilled = false };
-                foreach (var seg in secSegments)
-                {
-                    secFigure.Segments.Add(new BezierSegment
-                    {
-                        Point1 = MapPoint(seg.Control1),
-                        Point2 = MapPoint(seg.Control2),
-                        Point3 = MapPoint(seg.End),
-                    });
-                }
-
-                var secGeo = new PathGeometry();
-                secGeo.Figures.Add(secFigure);
-                SecondaryCurvePath.Data = secGeo;
-            }
-            else
-            {
-                SecondaryCurvePath.Data = null;
-            }
-        }
-        else
-        {
-            SecondaryCurvePath.Data = null;
-        }
-
-        EndDotTransform.X = Math.Clamp(last.X - 3, 0, Math.Max(0, width - 6));
-        EndDotTransform.Y = Math.Clamp(last.Y - 3, 0, Math.Max(0, height - 6));
-        EndDot.Visibility = Visibility.Visible;
+        RenderTracks(model, width, height);
     }
 
     private void PositionGridLines(double width, double height)
     {
-        SetHorizontalLine(HGrid1, width, Math.Round(height * 0.25));
-        SetHorizontalLine(HGrid2, width, Math.Round(height * 0.50));
-        SetHorizontalLine(HGrid3, width, Math.Round(height * 0.75));
-        SetVerticalLine(VGrid1, height, Math.Round(width * 0.25));
-        SetVerticalLine(VGrid2, height, Math.Round(width * 0.50));
-        SetVerticalLine(VGrid3, height, Math.Round(width * 0.75));
+        SetLine(HGrid1, 0, Math.Round(height * 0.25), width, Math.Round(height * 0.25));
+        SetLine(HGrid2, 0, Math.Round(height * 0.50), width, Math.Round(height * 0.50));
+        SetLine(HGrid3, 0, Math.Round(height * 0.75), width, Math.Round(height * 0.75));
+        SetLine(VGrid1, Math.Round(width * 0.25), 0, Math.Round(width * 0.25), height);
+        SetLine(VGrid2, Math.Round(width * 0.50), 0, Math.Round(width * 0.50), height);
+        SetLine(VGrid3, Math.Round(width * 0.75), 0, Math.Round(width * 0.75), height);
     }
 
-    private static void SetHorizontalLine(Microsoft.UI.Xaml.Shapes.Line line, double width, double y)
+    private static void SetLine(Line line, double x1, double y1, double x2, double y2)
     {
-        line.X1 = 0;
-        line.X2 = width;
-        line.Y1 = y;
-        line.Y2 = y;
-    }
-
-    private static void SetVerticalLine(Microsoft.UI.Xaml.Shapes.Line line, double height, double x)
-    {
-        line.X1 = x;
-        line.X2 = x;
-        line.Y1 = 0;
-        line.Y2 = height;
+        line.X1 = x1;
+        line.Y1 = y1;
+        line.X2 = x2;
+        line.Y2 = y2;
     }
 
     private void OnPlotPointerMoved(object sender, PointerRoutedEventArgs e)
     {
-        var series = Series;
+        var model = Model;
         var width = PlotCanvas.ActualWidth;
-        var height = PlotCanvas.ActualHeight;
-        if (series is null || series.PolylinePoints.Count < 2 || width < 12 || height < 12)
+        if (model is null || width < 16)
         {
             return;
         }
 
-        var pos = e.GetCurrentPoint(PlotCanvas).Position;
-        var normX = Math.Clamp(pos.X / width, 0.0, 1.0);
-        var xPx = normX * width;
-        var normY = ChartCurveMath.EvaluateMonotoneAt(series.PolylinePoints, normX);
-        var yPx = Math.Clamp(normY * height, 3, height - 3);
-
-        HoverCrosshairTransform.X = xPx;
-        HoverCrosshair.Visibility = Visibility.Visible;
-
-        HoverDotTransform.X = Math.Clamp(xPx - 4, 0, Math.Max(0, width - 8));
-        HoverDotTransform.Y = Math.Clamp(yPx - 4, 0, Math.Max(0, height - 8));
-        HoverDot.Visibility = Visibility.Visible;
-
-        var rawVal = InterpolateBucket(series.RawBuckets, normX);
-        var agoSeconds = (1.0 - normX) * (series.WindowMs / 1000.0);
-        var agoText = ChartCurveMath.FormatLookbackAgo(agoSeconds);
-        if (series.SecondaryPolylinePoints is { Count: >= 2 } secPts
-            && series.SecondaryRawBuckets is { Count: >= 1 } secRaw)
-        {
-            var secNormY = ChartCurveMath.EvaluateMonotoneAt(secPts, normX);
-            var secYPx = Math.Clamp(secNormY * height, 3, height - 3);
-            SecondaryHoverDotTransform.X = Math.Clamp(xPx - 3, 0, Math.Max(0, width - 6));
-            SecondaryHoverDotTransform.Y = Math.Clamp(secYPx - 3, 0, Math.Max(0, height - 6));
-            SecondaryHoverDot.Visibility = Visibility.Visible;
-
-            var secVal = InterpolateBucket(secRaw, normX);
-            var pTag = string.IsNullOrWhiteSpace(series.PrimarySeriesLabel) ? string.Empty : $"{series.PrimarySeriesLabel} ";
-            var sTag = string.IsNullOrWhiteSpace(series.SecondarySeriesLabel) ? string.Empty : $"{series.SecondarySeriesLabel} ";
-            HoverReadoutText.Text = $"{agoText} · {pTag}{series.FormatValue(rawVal)} | {sTag}{series.FormatValue(secVal)}";
-        }
-        else
-        {
-            SecondaryHoverDot.Visibility = Visibility.Collapsed;
-            HoverReadoutText.Text = $"{agoText} · {series.FormatValue(rawVal)}";
-        }
-
-        HoverReadoutPill.Visibility = Visibility.Visible;
-
-        var pillWidth = HoverReadoutPill.ActualWidth > 0 ? HoverReadoutPill.ActualWidth : 108;
-        var pillX = xPx + 10 + pillWidth <= width - 4
-            ? xPx + 10
-            : Math.Max(4, xPx - pillWidth - 10);
-        HoverPillTransform.X = pillX;
-        HoverPillTransform.Y = 4;
+        var normX = Math.Clamp(e.GetCurrentPoint(PlotCanvas).Position.X / width, 0.0, 1.0);
+        ApplyCrosshair(normX, showTooltip: true);
+        TelemetryCrosshairBus.Publish(model.SyncGroup, normX, this);
     }
 
     private void OnPlotPointerExited(object sender, PointerRoutedEventArgs e)
     {
-        HoverCrosshair.Visibility = Visibility.Collapsed;
-        HoverDot.Visibility = Visibility.Collapsed;
-        SecondaryHoverDot.Visibility = Visibility.Collapsed;
-        HoverReadoutPill.Visibility = Visibility.Collapsed;
+        ClearCrosshair();
+        TelemetryCrosshairBus.Publish(Model?.SyncGroup, null, this);
     }
 
-    private static double InterpolateBucket(IReadOnlyList<double> buckets, double normX)
+    private void OnCrosshairBusUpdated(object? sender, CrosshairSyncEvent evt)
     {
-        if (buckets.Count >= 2)
+        if (ReferenceEquals(evt.Source, this) || Model is not { } model)
         {
-            var fIdx = normX * (buckets.Count - 1);
-            var i0 = Math.Clamp((int)Math.Floor(fIdx), 0, buckets.Count - 1);
-            var i1 = Math.Clamp(i0 + 1, 0, buckets.Count - 1);
-            var frac = fIdx - i0;
-            return buckets[i0] + ((buckets[i1] - buckets[i0]) * frac);
+            return;
         }
 
-        return buckets.Count == 1 ? buckets[0] : 0.0;
+        if (!string.Equals(evt.SyncGroup, model.SyncGroup, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (evt.NormalizedX is { } nx)
+        {
+            ApplyCrosshair(nx, showTooltip: false);
+        }
+        else
+        {
+            ClearCrosshair();
+        }
+    }
+
+    private void ApplyCrosshair(double normX, bool showTooltip)
+    {
+        var model = Model;
+        var width = PlotCanvas.ActualWidth;
+        var height = PlotCanvas.ActualHeight;
+        if (model is null || model.Tracks.Count == 0 || width < 16 || height < 16)
+        {
+            return;
+        }
+
+        var xPx = normX * width;
+        HoverCrosshairTransform.X = xPx;
+        HoverCrosshair.Visibility = Visibility.Visible;
+
+        var sb = showTooltip ? new StringBuilder() : null;
+        if (sb is not null)
+        {
+            var agoSec = (1.0 - normX) * (model.WindowMs / 1000.0);
+            sb.Append(ChartCurveMath.FormatLookbackAgo(agoSec));
+        }
+
+        var count = Math.Min(MaxTracks, model.Tracks.Count);
+        for (var i = 0; i < MaxTracks; i++)
+        {
+            if (i >= count || _hiddenTrackIds.Contains(model.Tracks[i].Id))
+            {
+                _hoverDots[i].Visibility = Visibility.Collapsed;
+                continue;
+            }
+
+            var track = model.Tracks[i];
+            var ceiling = track.Axis == ChartAxisSide.Right ? _lastRightCeiling : _lastLeftCeiling;
+            var sampleVal = SampleAt(track.RawValues, normX);
+            if (sampleVal is null)
+            {
+                _hoverDots[i].Visibility = Visibility.Collapsed;
+                continue;
+            }
+
+            if (track.RenderMode != ChartSeriesRenderMode.StackedBar && track.RenderMode != ChartSeriesRenderMode.GroupedBar)
+            {
+                var normY = ChartCurveMath.EvaluateGapAwareAt(track.RawValues, ceiling, normX);
+                if (normY is { } ny)
+                {
+                    var yPx = Math.Clamp(ny * height, 3, height - 3);
+                    var half = _hoverDots[i].Width * 0.5;
+                    _hoverDotTransforms[i].X = Math.Clamp(xPx - half, 0, Math.Max(0, width - _hoverDots[i].Width));
+                    _hoverDotTransforms[i].Y = Math.Clamp(yPx - half, 0, Math.Max(0, height - _hoverDots[i].Height));
+                    _hoverDots[i].Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    _hoverDots[i].Visibility = Visibility.Collapsed;
+                }
+            }
+            else
+            {
+                _hoverDots[i].Visibility = Visibility.Collapsed;
+            }
+
+            if (sb is not null)
+            {
+                sb.AppendLine();
+                sb.Append(track.Label).Append(": ").Append(ChartCurveMath.FormatUnitValue(sampleVal.Value, track.ValueKind));
+            }
+        }
+
+        if (showTooltip && sb is not null)
+        {
+            HoverReadoutText.Text = sb.ToString();
+            HoverReadoutPill.Visibility = Visibility.Visible;
+            var pillW = HoverReadoutPill.ActualWidth > 0 ? HoverReadoutPill.ActualWidth : 124;
+            HoverPillTransform.X = xPx + 10 + pillW <= width - 4
+                ? xPx + 10
+                : Math.Max(4, xPx - pillW - 10);
+            HoverPillTransform.Y = 4;
+        }
+        else
+        {
+            HoverReadoutPill.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void ClearCrosshair()
+    {
+        HoverCrosshair.Visibility = Visibility.Collapsed;
+        HoverReadoutPill.Visibility = Visibility.Collapsed;
+        for (var i = 0; i < MaxTracks; i++)
+        {
+            _hoverDots[i].Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private static double? SampleAt(IReadOnlyList<double?> values, double normX)
+    {
+        if (values.Count == 0)
+        {
+            return null;
+        }
+
+        if (values.Count == 1)
+        {
+            return values[0];
+        }
+
+        var idx = Math.Clamp((int)Math.Round(normX * (values.Count - 1)), 0, values.Count - 1);
+        return values[idx];
+    }
+
+    private Color ResolveColorByKey(string key)
+    {
+        if (!string.IsNullOrWhiteSpace(key)
+            && Application.Current?.Resources.TryGetValue(key, out var res) == true
+            && res is SolidColorBrush solid)
+        {
+            return solid.Color;
+        }
+
+        return ActualTheme == ElementTheme.Light
+            ? Color.FromArgb(255, 0, 103, 192)
+            : Color.FromArgb(255, 75, 163, 245);
     }
 }

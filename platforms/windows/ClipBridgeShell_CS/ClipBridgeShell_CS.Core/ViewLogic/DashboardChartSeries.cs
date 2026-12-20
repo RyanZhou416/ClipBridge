@@ -7,11 +7,16 @@ public readonly record struct NormalizedPoint(double X, double Y);
 public enum ChartValueKind
 {
     Bytes,
+    BytesPerSec,
     CountPerSlot,
+    Percent,
+    Milliseconds,
+    Objects,
 }
 
 public enum DashboardTimeWindow
 {
+    FifteenMinutes,
     OneHour,
     TwentyFourHours,
     SevenDays,
@@ -40,13 +45,7 @@ public sealed record ChartSeriesSnapshot(
     string SecondarySeriesLabel = "",
     string SecondaryLatestLabel = "")
 {
-    public string FormatValue(double rawValue)
-    {
-        var clamped = Math.Max(0.0, rawValue);
-        return ValueKind == ChartValueKind.Bytes
-            ? DisplayFormatters.FormatBytes((ulong)Math.Round(clamped))
-            : $"{(int)Math.Round(clamped)} / slot";
-    }
+    public string FormatValue(double rawValue) => ChartCurveMath.FormatUnitValue(rawValue, ValueKind);
 }
 
 public sealed record DashboardChartsSnapshot(
@@ -67,6 +66,7 @@ public static class DashboardChartSeries
 
     public static long GetWindowMs(DashboardTimeWindow window) => window switch
     {
+        DashboardTimeWindow.FifteenMinutes => 15L * 60L * 1000L,
         DashboardTimeWindow.TwentyFourHours => 24L * 60L * 60L * 1000L,
         DashboardTimeWindow.SevenDays => 7L * 24L * 60L * 60L * 1000L,
         _ => 60L * 60L * 1000L,
@@ -74,9 +74,10 @@ public static class DashboardChartSeries
 
     public static int GetBucketCount(DashboardTimeWindow window) => window switch
     {
+        DashboardTimeWindow.FifteenMinutes => 15,
         DashboardTimeWindow.TwentyFourHours => 24,
         DashboardTimeWindow.SevenDays => 28,
-        _ => DefaultBuckets,
+        _ => 20,
     };
 
     public static DashboardChartsSnapshot Build(

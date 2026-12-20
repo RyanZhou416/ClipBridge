@@ -28,7 +28,11 @@ public sealed partial class ClipboardAdapter
         if (sequence == _lastSeenSequence) return;
         _lastSeenSequence = sequence;
         if (_host.State != CoreState.Ready || !_policyStore.CaptureEnabled) return;
-        if (_echoGuard.ShouldSuppress(sequence, null)) return;
+        if (_echoGuard.ShouldSuppress(sequence, null))
+        {
+            Interlocked.Increment(ref _echoSuppressed);
+            return;
+        }
         ScheduleCapture();
     }
 
@@ -64,10 +68,16 @@ public sealed partial class ClipboardAdapter
 
             var sequence = Win32ClipboardInterop.SequenceNumber();
             if (sequence == 0 || sequence == _lastProcessedSequence) return;
-            if (_echoGuard.ShouldSuppress(sequence, null)) return;
+            if (_echoGuard.ShouldSuppress(sequence, null))
+            {
+                Interlocked.Increment(ref _echoSuppressed);
+                return;
+            }
             _lastProcessedSequence = sequence;
-            var outcome = _reader.Read(_ownerHwnd);
-            if (!outcome.Opened) return;
+            var readResult = await _boundedRunner.ExecuteBlockingAsync(
+                () => _reader.Read(_ownerHwnd),
+                OperationBudget.DefaultClipboardRead).ConfigureAwait(false);
+            if (!readResult.Succeeded || readResult.Value is not { Opened: true } outcome) return;
             if (outcome.PrivacyMarker)
             {
                 var dropped = Interlocked.Increment(ref _privacyDropped);
@@ -78,6 +88,7 @@ public sealed partial class ClipboardAdapter
             if (outcome.Snapshot is not { } snapshot) return;
             var result = await _ingestion.IngestSnapshotAsync(snapshot, acknowledgeOverSoft: false)
                 .ConfigureAwait(false);
+            Interlocked.Increment(ref _capturesSucceeded);
             HandleIngestResult(result);
         }
         catch (OperationCanceledException)

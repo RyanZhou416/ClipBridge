@@ -69,7 +69,7 @@ pub struct Core {
 	pub(super) policy: RwLock<ProfilePolicy>,
 	pub(super) secrets: Arc<Mutex<Option<CoreSecrets>>>,
 	lifecycle: Lifecycle,
-	health: Arc<HealthCounters>,
+	pub(super) health: Arc<HealthCounters>,
 	pub(super) blobs: Arc<BlobStore>,
 	pub(super) exports: Arc<ExportManager>,
 	pub(super) hlc: Arc<HlcClock>,
@@ -176,7 +176,8 @@ impl Core {
 	/// Lock-free Zero-PII diagnostics ledger snapshot across core subsystems.
 	pub fn diagnostics_snapshot(&self) -> crate::api::types::CoreDiagnosticsSnapshot {
 		let health = self.health_snapshot();
-		crate::runtime::diagnostics::build_core_diagnostics(&health)
+		let ops = self.health.operational_snapshot();
+		crate::runtime::diagnostics::build_core_diagnostics(&health, &ops)
 	}
 
 	/// Merge, validate and persist a section-replacement policy patch.

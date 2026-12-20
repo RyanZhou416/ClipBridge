@@ -14,56 +14,57 @@ public readonly record struct NiceCeiling(double Value, string Label);
 /// AOT/Trim clean, and strictly monotonic (never overshoots below zero or
 /// beyond adjacent sample extrema).
 /// </summary>
-public static class ChartCurveMath
+public static partial class ChartCurveMath
 {
-    private static readonly double[] CountSteps = { 1, 2, 5, 10 };
-    private static readonly double[] ByteSteps = { 1, 2, 5, 10, 20, 50, 100, 250, 500, 1024 };
-
-    public static NiceCeiling ComputeByteCeiling(double maxBytes, double minBytes = 1024.0)
+    /// <summary>
+    /// Evaluates a nullable series with real gap awareness at normalized X in [0, 1].
+    /// Returns null when X falls inside a gap between non-null runs.
+    /// </summary>
+    public static double? EvaluateGapAwareAt(IReadOnlyList<double?> values, double ceiling, double normalizedX)
     {
-        var padded = maxBytes > 0 ? Math.Max(minBytes, maxBytes * 1.12) : minBytes;
-
-        var unit = 1024.0; // Start at 1 KiB
-        while (padded > unit * 1024.0 && unit < 1024.0 * 1024.0 * 1024.0 * 1024.0)
+        ArgumentNullException.ThrowIfNull(values);
+        if (values.Count == 0)
         {
-            unit *= 1024.0;
+            return null;
         }
 
-        var scaled = padded / unit;
-        var chosen = ByteSteps[^1];
-        foreach (var step in ByteSteps)
+        if (values.Count == 1)
         {
-            if (scaled <= step + 1e-9)
+            return values[0] is { } single && double.IsFinite(single) ? ProjectY(single, ceiling) : null;
+        }
+
+        var x = Math.Clamp(normalizedX, 0.0, 1.0);
+        var denom = (double)(values.Count - 1);
+        foreach (var run in SplitRuns(values))
+        {
+            var startX = run[0].Index / denom;
+            var endX = run[^1].Index / denom;
+            if (x < startX - 1e-9 || x > endX + 1e-9)
             {
-                chosen = step;
-                break;
+                continue;
             }
+
+            if (run.Count == 1)
+            {
+                return ProjectY(run[0].Value, ceiling);
+            }
+
+            var pts = new NormalizedPoint[run.Count];
+            for (var i = 0; i < run.Count; i++)
+            {
+                pts[i] = new NormalizedPoint(run[i].Index / denom, ProjectY(run[i].Value, ceiling));
+            }
+
+            return EvaluateMonotoneAt(pts, x);
         }
 
-        var ceiling = chosen * unit;
-        return new NiceCeiling(ceiling, DisplayFormatters.FormatBytes((ulong)Math.Round(ceiling)));
+        return null;
     }
 
-    public static NiceCeiling ComputeCountCeiling(double maxCount, double minCount = 5.0, string suffix = "/ slot")
+    public static double ProjectY(double value, double ceiling)
     {
-        var padded = maxCount > 0 ? Math.Max(minCount, maxCount * 1.15) : minCount;
-        var magnitude = Math.Pow(10.0, Math.Floor(Math.Log10(Math.Max(1.0, padded))));
-        var normalized = padded / magnitude;
-        var chosen = CountSteps[^1];
-        foreach (var step in CountSteps)
-        {
-            if (normalized <= step + 1e-9)
-            {
-                chosen = step;
-                break;
-            }
-        }
-
-        var ceiling = Math.Max(minCount, chosen * magnitude);
-        var label = string.IsNullOrWhiteSpace(suffix)
-            ? $"{(long)Math.Round(ceiling)}"
-            : $"{(long)Math.Round(ceiling)} {suffix}";
-        return new NiceCeiling(ceiling, label);
+        var ratio = ceiling > 0 ? Math.Clamp(value / ceiling, 0.0, 1.0) : 0.0;
+        return 0.90 - (ratio * 0.78);
     }
 
     /// <summary>

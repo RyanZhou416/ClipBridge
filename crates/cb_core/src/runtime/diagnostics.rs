@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::mem::size_of;
 
 use crate::api::types::{CoreDiagnosticsSnapshot, HealthSnapshot, SubsystemEstimate};
+use crate::runtime::health::OperationalCounters;
 
 const MAX_SAMPLE_ITEMS: usize = 32;
 
@@ -39,12 +40,35 @@ where
 }
 
 /// Builds a lock-free Zero-PII [`CoreDiagnosticsSnapshot`] from [`HealthSnapshot`].
-pub fn build_core_diagnostics(health: &HealthSnapshot) -> CoreDiagnosticsSnapshot {
+pub fn build_core_diagnostics(
+	health: &HealthSnapshot,
+	ops: &OperationalCounters,
+) -> CoreDiagnosticsSnapshot {
 	let subsystems = vec![
 		SubsystemEstimate {
 			name: "blob_cache".to_owned(),
-			count: 1,
+			count: ops.blob_ingests_total.max(1),
 			bytes: health.blob_cache_bytes,
+		},
+		SubsystemEstimate {
+			name: "blob_dedup_saved".to_owned(),
+			count: ops.blob_dedup_hits_total,
+			bytes: ops.blob_dedup_bytes_saved,
+		},
+		SubsystemEstimate {
+			name: "blob_reads".to_owned(),
+			count: ops.blob_reads_total,
+			bytes: ops.blob_read_bytes_total,
+		},
+		SubsystemEstimate {
+			name: "clipboard_ingests".to_owned(),
+			count: ops.clipboard_items_ingested,
+			bytes: ops.clipboard_bytes_ingested,
+		},
+		SubsystemEstimate {
+			name: "gc_reclaimed".to_owned(),
+			count: ops.gc_runs_total,
+			bytes: ops.gc_bytes_freed_total,
 		},
 		SubsystemEstimate {
 			name: "active_ingest_leases".to_owned(),
@@ -104,9 +128,23 @@ mod tests {
 			connected_peers: 3,
 			active_transfer_tasks: 1,
 		};
-		let diag = build_core_diagnostics(&health);
-		assert_eq!(diag.subsystems.len(), 5);
+		let ops = OperationalCounters {
+			blob_ingests_total: 4,
+			blob_dedup_hits_total: 2,
+			blob_dedup_bytes_saved: 4096,
+			blob_reads_total: 7,
+			blob_read_bytes_total: 16384,
+			clipboard_items_ingested: 6,
+			clipboard_bytes_ingested: 12288,
+			gc_runs_total: 1,
+			gc_bytes_freed_total: 512,
+		};
+		let diag = build_core_diagnostics(&health, &ops);
+		assert_eq!(diag.subsystems.len(), 9);
 		assert_eq!(diag.subsystems[0].name, "blob_cache");
 		assert_eq!(diag.subsystems[0].bytes, 8192);
+		assert_eq!(diag.subsystems[1].name, "blob_dedup_saved");
+		assert_eq!(diag.subsystems[1].count, 2);
+		assert_eq!(diag.subsystems[1].bytes, 4096);
 	}
 }

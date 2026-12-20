@@ -1355,4 +1355,28 @@
   <data name="HomePage_LegendResourceCore.Text" xml:space="preserve">
     <value>Core 子系统</value>
   </data>
+  <data name="HomePage_PauseTelemetryButton.Content" xml:space="preserve">
+    <value>暂停采样</value>
+  </data>
+  <data name="HomePage_ExportTelemetryButton.Content" xml:space="preserve">
+    <value>导出快照</value>
+  </data>
+  <data name="HomePage_HealthObjectsLabel.Text" xml:space="preserve">
+    <value>系统对象（句柄 / GDI / USER）</value>
+  </data>
+  <data name="HomePage_HealthQuotaLabel.Text" xml:space="preserve">
+    <value>缓存配额水位</value>
+  </data>
+  <data name="HomePage_ChartCpuObjectsTitle.Text" xml:space="preserve">
+    <value>CPU 占用与 OS 对象稳定性</value>
+  </data>
+  <data name="HomePage_ChartLatencyTitle.Text" xml:space="preserve">
+    <value>剪贴板管线延迟与调用频次</value>
+  </data>
+  <data name="HomePage_BreakdownContentTitle.Text" xml:space="preserve">
+    <value>内容类型字节占比</value>
+  </data>
+  <data name="HomePage_BreakdownSizeTitle.Text" xml:space="preserve">
+    <value>条目体积分布直方图</value>
+  </data>
 </root>

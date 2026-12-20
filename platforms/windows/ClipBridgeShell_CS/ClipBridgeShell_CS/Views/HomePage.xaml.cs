@@ -15,6 +15,8 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
 
 using Windows.Storage;
+using Windows.Storage.Pickers;
+using WinRT.Interop;
 
 namespace ClipBridgeShell_CS.Views;
 
@@ -26,7 +28,6 @@ public sealed partial class HomePage : Page
 
     private Visual? _heroParallaxVisual;
     private DispatcherTimer? _toastTimer;
-    private DispatcherTimer? _telemetryTimer;
     private int _backgroundGeneration;
     private bool _subscribed;
 
@@ -62,14 +63,6 @@ public sealed partial class HomePage : Page
         UpdateCardBackgrounds();
         _ = ViewModel.RefreshAsync();
         _ = LoadBackgroundImageAsync();
-
-        if (_telemetryTimer is null)
-        {
-            _telemetryTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
-            _telemetryTimer.Tick += OnTelemetryTimerTick;
-        }
-
-        _telemetryTimer.Start();
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -84,17 +77,12 @@ public sealed partial class HomePage : Page
 
         _toastTimer?.Stop();
         _toastTimer = null;
-        if (_telemetryTimer is not null)
-        {
-            _telemetryTimer.Stop();
-            _telemetryTimer.Tick -= OnTelemetryTimerTick;
-            _telemetryTimer = null;
-        }
         _heroParallaxVisual = null;
         ViewModel.Dispose();
     }
 
-    private void OnTelemetryTimerTick(object? sender, object e) => ViewModel.SampleLiveTelemetry();
+    private void OnTimeWindow15mClick(object sender, RoutedEventArgs e) =>
+        ViewModel.SelectTimeWindow(DashboardTimeWindow.FifteenMinutes);
 
     private void OnTimeWindow1hClick(object sender, RoutedEventArgs e) =>
         ViewModel.SelectTimeWindow(DashboardTimeWindow.OneHour);
@@ -104,6 +92,26 @@ public sealed partial class HomePage : Page
 
     private void OnTimeWindow7dClick(object sender, RoutedEventArgs e) =>
         ViewModel.SelectTimeWindow(DashboardTimeWindow.SevenDays);
+
+    private void OnToggleSamplingPauseClick(object sender, RoutedEventArgs e) =>
+        ViewModel.ToggleSamplingPause();
+
+    private async void OnExportTelemetryClick(object sender, RoutedEventArgs e)
+    {
+        if (App.MainWindow is null) return;
+        var picker = new FileSavePicker
+        {
+            SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
+            SuggestedFileName = $"clipbridge-telemetry-{DateTime.Now:yyyyMMdd-HHmmss}",
+        };
+        picker.FileTypeChoices.Add("Zero-PII Telemetry JSON", new List<string> { ".json" });
+        picker.FileTypeChoices.Add("Telemetry CSV", new List<string> { ".csv" });
+        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(App.MainWindow));
+        var file = await picker.PickSaveFileAsync();
+        if (file is null) return;
+        var isCsv = file.Path.EndsWith(".csv", StringComparison.OrdinalIgnoreCase);
+        await ViewModel.ExportTelemetryToFileAsync(file.Path, isCsv);
+    }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {

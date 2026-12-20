@@ -81,6 +81,7 @@ impl Core {
 		// The item is durable now: consuming the leases can no longer lose data.
 		self.blobs.consume_ingest_leases(&lease_ids);
 		self.notify_local_oplog_changed();
+		self.health.record_clipboard_ingest(total_bytes);
 		self.emit_event(CoreEvent::ItemAdded { item });
 		Ok(IngestOutcome {
 			item_id,
@@ -390,6 +391,7 @@ impl Core {
 		}
 
 		let elapsed_ms = i64::saturating_sub(now_ms(), started);
+		self.health.record_gc_run(total_bytes_freed);
 		Ok(GcReport {
 			scopes: reports,
 			elapsed_ms: u64::try_from(elapsed_ms).unwrap_or(0),

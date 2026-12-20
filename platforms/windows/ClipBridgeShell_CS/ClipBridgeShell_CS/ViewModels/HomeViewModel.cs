@@ -29,7 +29,7 @@ public sealed partial class HomeViewModel : CoreAwareViewModel
     private readonly ClipboardAdapter _adapter;
     private readonly LocalSettingsService _settings;
     private readonly NavigationService _navigation;
-    private readonly DiagnosticsLedgerService _diagnostics;
+    private readonly TelemetrySamplerService _sampler;
     private string _copyStatusMessage = string.Empty;
     private string _accountSummaryText = string.Empty;
     private string _currentCacheBytesFormatted = "0 B";
@@ -48,7 +48,7 @@ public sealed partial class HomeViewModel : CoreAwareViewModel
         ClipboardAdapter adapter,
         LocalSettingsService settings,
         NavigationService navigation,
-        DiagnosticsLedgerService diagnostics)
+        TelemetrySamplerService sampler)
         : base(core)
     {
         _history = history ?? throw new ArgumentNullException(nameof(history));
@@ -59,12 +59,13 @@ public sealed partial class HomeViewModel : CoreAwareViewModel
         _adapter = adapter ?? throw new ArgumentNullException(nameof(adapter));
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _navigation = navigation ?? throw new ArgumentNullException(nameof(navigation));
-        _diagnostics = diagnostics ?? throw new ArgumentNullException(nameof(diagnostics));
+        _sampler = sampler ?? throw new ArgumentNullException(nameof(sampler));
         _history.Changed += OnHistoryChanged;
         _peers.Changed += OnPeersChanged;
         _policy.Changed += OnPolicyChanged;
         _transfers.Changed += OnTransfersChanged;
         _settings.Changed += OnSettingsChanged;
+        _sampler.SampleCaptured += OnLiveSampleCaptured;
         Core.StateChanged += OnCoreStateChanged;
         RefreshRecent();
         RefreshPeers();
@@ -198,6 +199,7 @@ public sealed partial class HomeViewModel : CoreAwareViewModel
         _policy.Changed -= OnPolicyChanged;
         _transfers.Changed -= OnTransfersChanged;
         _settings.Changed -= OnSettingsChanged;
+        _sampler.SampleCaptured -= OnLiveSampleCaptured;
         Core.StateChanged -= OnCoreStateChanged;
         base.DisposeCore();
     }

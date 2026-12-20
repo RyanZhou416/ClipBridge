@@ -86,6 +86,9 @@ impl BlobStore {
 		let created = self.persist_bytes(&target, &hex, data)?;
 		if created {
 			self.health.add_blob_cache_bytes(size_bytes);
+			self.health.record_blob_ingest();
+		} else {
+			self.health.record_blob_dedup_hit(size_bytes);
 		}
 		self.record_ingest_lease(target, hash, size_bytes)
 	}
@@ -176,6 +179,9 @@ impl BlobStore {
 		};
 		if created {
 			self.health.add_blob_cache_bytes(size_bytes);
+			self.health.record_blob_ingest();
+		} else {
+			self.health.record_blob_dedup_hit(size_bytes);
 		}
 		self.record_ingest_lease(target, hash, size_bytes)
 	}
@@ -235,6 +241,7 @@ impl BlobStore {
 			},
 		);
 		self.health.inc_active_read_leases();
+		self.health.record_blob_read(size_bytes);
 		drop(leases);
 		Ok(BlobLeaseInfo {
 			lease_id,

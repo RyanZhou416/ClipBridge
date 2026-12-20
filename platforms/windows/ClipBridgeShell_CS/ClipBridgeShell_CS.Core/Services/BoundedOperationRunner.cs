@@ -34,7 +34,10 @@ public sealed record BoundedRunnerSnapshot(
     long SlowCalls,
     long Failures,
     long StaleDrops,
-    long MaxElapsedMs);
+    long MaxElapsedMs,
+    double LastElapsedMs = 0,
+    double P50ElapsedMs = 0,
+    double P95ElapsedMs = 0);
 
 /// <summary>
 /// Isolates potentially stalling Windows OS/clipboard/codec operations behind
@@ -43,6 +46,12 @@ public sealed record BoundedRunnerSnapshot(
 /// </summary>
 public sealed class BoundedOperationRunner
 {
+    private const int LatencyWindowSize = 64;
+    private readonly object _latencyGate = new();
+    private readonly double[] _recentLatenciesMs = new double[LatencyWindowSize];
+    private int _latencyWriteIndex;
+    private int _latencyCount;
+    private double _lastElapsedMs;
     private long _totalCalls;
     private long _timeouts;
     private long _slowCalls;
@@ -113,17 +122,51 @@ public sealed class BoundedOperationRunner
         return stale;
     }
 
-    public BoundedRunnerSnapshot GetSnapshot() => new(
-        Interlocked.Read(ref _totalCalls),
-        Interlocked.Read(ref _timeouts),
-        Interlocked.Read(ref _slowCalls),
-        Interlocked.Read(ref _failures),
-        Interlocked.Read(ref _staleDrops),
-        Interlocked.Read(ref _maxElapsedMs));
+    public BoundedRunnerSnapshot GetSnapshot()
+    {
+        double last;
+        double p50 = 0;
+        double p95 = 0;
+        lock (_latencyGate)
+        {
+            last = _lastElapsedMs;
+            if (_latencyCount > 0)
+            {
+                var copy = new double[_latencyCount];
+                Array.Copy(_recentLatenciesMs, 0, copy, 0, _latencyCount);
+                Array.Sort(copy);
+                p50 = PercentileSorted(copy, 0.50);
+                p95 = PercentileSorted(copy, 0.95);
+            }
+        }
+
+        return new BoundedRunnerSnapshot(
+            Interlocked.Read(ref _totalCalls),
+            Interlocked.Read(ref _timeouts),
+            Interlocked.Read(ref _slowCalls),
+            Interlocked.Read(ref _failures),
+            Interlocked.Read(ref _staleDrops),
+            Interlocked.Read(ref _maxElapsedMs),
+            Math.Round(last, 2),
+            Math.Round(p50, 2),
+            Math.Round(p95, 2));
+    }
 
     private void RecordElapsed(TimeSpan elapsed, TimeSpan slowThreshold)
     {
-        var ms = Math.Max(0L, (long)elapsed.TotalMilliseconds);
+        var exactMs = Math.Max(0.0, elapsed.TotalMilliseconds);
+        var ms = Math.Max(0L, (long)Math.Round(exactMs));
+        lock (_latencyGate)
+        {
+            _lastElapsedMs = exactMs;
+            _recentLatenciesMs[_latencyWriteIndex] = exactMs;
+            _latencyWriteIndex = (_latencyWriteIndex + 1) % LatencyWindowSize;
+            if (_latencyCount < LatencyWindowSize)
+            {
+                _latencyCount++;
+            }
+        }
+
         long current;
         while (ms > (current = Interlocked.Read(ref _maxElapsedMs)))
         {
@@ -137,5 +180,24 @@ public sealed class BoundedOperationRunner
         {
             Interlocked.Increment(ref _slowCalls);
         }
+    }
+
+    private static double PercentileSorted(double[] sorted, double p)
+    {
+        if (sorted.Length == 0)
+        {
+            return 0;
+        }
+
+        if (sorted.Length == 1)
+        {
+            return sorted[0];
+        }
+
+        var pos = Math.Clamp(p, 0.0, 1.0) * (sorted.Length - 1);
+        var lo = (int)Math.Floor(pos);
+        var hi = Math.Min(sorted.Length - 1, lo + 1);
+        var frac = pos - lo;
+        return sorted[lo] + ((sorted[hi] - sorted[lo]) * frac);
     }
 }

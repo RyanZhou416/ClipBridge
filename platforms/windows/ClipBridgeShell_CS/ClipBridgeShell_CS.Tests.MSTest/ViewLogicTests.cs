@@ -179,6 +179,67 @@ public sealed class ViewLogicTests
         Assert.IsTrue(snapshot.ResourceSeries.CeilingValue >= 220.0 * 1024 * 1024);
     }
 
+    [TestMethod]
+    public void TelemetryBoardBuilder_ComputesSixChartsDualAxesBreakdownsStatsGapsAndExports()
+    {
+        var now = 1_700_000_000_000L;
+        var history = new[]
+        {
+            MakeHistory("t1", now - 20_000, 512, NativeCore.ItemKind.Text),
+            MakeHistory("r1", now - 15_000, 2048, NativeCore.ItemKind.RichText),
+            MakeHistory("i1", now - 10_000, 128 * 1024, NativeCore.ItemKind.Image),
+            MakeHistory("f1", now - 5_000, 2 * 1024 * 1024, NativeCore.ItemKind.FileList),
+        };
+        var transfers = new[]
+        {
+            new NativeCore.TransferTask("tx1", "p1", NativeCore.TransferDirection.Outgoing, NativeCore.TransferTaskState.Completed, null, 1, 1, 0, 4096, 4096, 0, null, null, now - 8_000, now - 7_000, null, null),
+            new NativeCore.TransferTask("tx2", "p2", NativeCore.TransferDirection.Incoming, NativeCore.TransferTaskState.Failed, null, 1, 0, 1, 8192, 1024, 0, null, null, now - 6_000, now - 5_000, null, null),
+        };
+        var samples = new[]
+        {
+            new TelemetrySamplePoint(now - 6_000, 200L * 1024 * 1024, 240L * 1024 * 1024, 32L * 1024 * 1024, 2.5, 1800, 210, 120, 10, 2, 1, true, 512 * 1024, 520 * 1024, 9, 60_000, 8, 2, 16_384, 12, 10, 1, 4096, 5, 0, 0, 0, 12.5, 24, 4, 1, 1, 2),
+            new TelemetrySamplePoint(now - 3_000, 210L * 1024 * 1024, 250L * 1024 * 1024, 36L * 1024 * 1024, 5.0, 1820, 215, 122, 11, 2, 1, true, 512 * 1024, 530 * 1024, 9, 63_000, 9, 3, 24_576, 15, 11, 1, 4096, 8, 1, 0, 0, 18.0, 40, 6, 2, 1, 3),
+            new TelemetrySamplePoint(now, 205L * 1024 * 1024, 245L * 1024 * 1024, 34L * 1024 * 1024, 3.2, 1810, 212, 121, 12, 2, 1, true, 512 * 1024, 525 * 1024, 9, 66_000, 10, 5, 32_768, 18, 12, 1, 4096, 11, 1, 0, 0, 15.0, 40, 8, 3, 2, 4),
+        };
+
+        var board = TelemetryBoardBuilder.Build(history, transfers, samples, DashboardTimeWindow.FifteenMinutes, now, cacheMaxBytes: 1024 * 1024);
+        Assert.AreEqual(DashboardTimeWindow.FifteenMinutes, board.TimeWindow);
+        Assert.AreEqual(2, board.CacheQuotaChart.Tracks.Count);
+        Assert.AreEqual(1, board.CacheQuotaChart.ReferenceLines.Count);
+        Assert.AreEqual(50.0, board.CacheQuotaPercent, 0.5);
+        Assert.AreEqual(3, board.ActivityMixChart.Tracks.Count);
+        Assert.AreEqual(ChartSeriesRenderMode.StackedBar, board.ActivityMixChart.Tracks[0].RenderMode);
+        Assert.AreEqual(3, board.TransferFlowChart.Tracks.Count);
+        Assert.AreEqual(50.0, board.TransferSuccessPercent, 0.01);
+        Assert.AreEqual(4, board.MemoryLedgerChart.Tracks.Count);
+        Assert.AreEqual(ChartAxisSide.Right, board.MemoryLedgerChart.Tracks[3].Axis);
+        Assert.AreEqual(3, board.CpuAndObjectsChart.Tracks.Count);
+        Assert.AreEqual(ChartValueKind.Percent, board.CpuAndObjectsChart.LeftUnit);
+        Assert.AreEqual(ChartValueKind.Objects, board.CpuAndObjectsChart.RightUnit);
+        Assert.AreEqual(3, board.PipelineLatencyChart.Tracks.Count);
+        Assert.AreEqual(33.33, board.DedupHitRatePercent, 0.1);
+        Assert.AreEqual(4, board.ContentTypeBytesBreakdown.Slices.Count);
+        Assert.AreEqual(4, board.ItemSizeHistogramBreakdown.Slices.Count);
+
+        // Gap-aware evaluation returns null strictly inside missing gaps and finite values on runs.
+        var gapped = new double?[] { 10.0, 20.0, null, null, 30.0, 40.0 };
+        Assert.IsNotNull(ChartCurveMath.EvaluateGapAwareAt(gapped, 50.0, 0.1));
+        Assert.IsNull(ChartCurveMath.EvaluateGapAwareAt(gapped, 50.0, 0.5));
+        Assert.IsNotNull(ChartCurveMath.EvaluateGapAwareAt(gapped, 50.0, 0.9));
+        var stats = ChartCurveMath.ComputeStats(gapped);
+        Assert.AreEqual(4, stats.ValidSampleCount);
+        Assert.AreEqual(10.0, stats.Min, 0.001);
+        Assert.AreEqual(40.0, stats.Max, 0.001);
+        Assert.IsTrue(stats.DeltaPercent > 100.0);
+
+        // Zero-PII JSON & CSV export.
+        var json = TelemetryExportFormatter.ToJson(samples, board);
+        var csv = TelemetryExportFormatter.ToCsv(samples);
+        Assert.IsTrue(json.Contains("\"zeroPii\": true", StringComparison.Ordinal));
+        Assert.IsTrue(json.Contains("\"dedupHitRatePercent\"", StringComparison.Ordinal));
+        Assert.IsTrue(csv.Contains("core_dedup_hits", StringComparison.Ordinal));
+    }
+
     private static NativeCore.HistoryItem MakeHistory(
         string id,
         long createdAtMs,

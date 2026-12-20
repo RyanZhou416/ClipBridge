@@ -168,6 +168,7 @@ public partial class App : Application
 
             _ = InitializeShellAsync();
             _ = StartClipboardRuntimeAsync();
+            GetService<TelemetrySamplerService>().Start(intervalMs: 2000);
         }
         catch (Exception)
         {
@@ -356,6 +357,7 @@ public partial class App : Application
         if (Interlocked.Exchange(ref _shutdownStarted, 1) != 0) return;
         GetService<TestControlService>().Dispose();
         GetService<LocalMcpPipeHost>().Dispose();
+        GetService<TelemetrySamplerService>().Dispose();
         GetService<TrayService>().DisableActions();
 
         // Stop order: QuickPaste -> ClipboardAdapter -> SystemPowerSignalBridge ->
@@ -401,6 +403,7 @@ public partial class App : Application
         services.AddSingleton(new LogStoreBridge(paths.LogDir));
         services.AddSingleton<BoundedOperationRunner>();
         services.AddSingleton<DiagnosticsLedgerService>();
+        services.AddSingleton<TelemetrySamplerService>();
 
         // M5.2-M5.8 stores/event pipeline, clipboard, transfers, power signals, Monaco host.
         services.AddSingleton<HistoryStore>();

@@ -32,6 +32,7 @@ public sealed partial class ClipboardAdapter : IDisposable
     private readonly PolicyStore _policyStore;
     private readonly ClipboardEchoGuard _echoGuard;
     private readonly ClipboardIngestionService _ingestion;
+    private readonly BoundedOperationRunner _boundedRunner;
     private readonly ClipboardSnapshotReader _reader = new();
     private readonly SemaphoreSlim _captureGate = new(1, 1);
     private readonly object _holdGate = new();
@@ -43,6 +44,9 @@ public sealed partial class ClipboardAdapter : IDisposable
     private int _started;
     private int _captureScheduled;
     private int _privacyDropped;
+    private int _echoSuppressed;
+    private int _capturesSucceeded;
+    private int _writesSucceeded;
     private int _disposed;
     private uint _lastSeenSequence;
     private uint _lastProcessedSequence;
@@ -53,12 +57,14 @@ public sealed partial class ClipboardAdapter : IDisposable
         CoreLifecycleHost host,
         PolicyStore policyStore,
         ClipboardEchoGuard echoGuard,
-        ClipboardIngestionService ingestion)
+        ClipboardIngestionService ingestion,
+        BoundedOperationRunner? boundedRunner = null)
     {
         _host = host ?? throw new ArgumentNullException(nameof(host));
         _policyStore = policyStore ?? throw new ArgumentNullException(nameof(policyStore));
         _echoGuard = echoGuard ?? throw new ArgumentNullException(nameof(echoGuard));
         _ingestion = ingestion ?? throw new ArgumentNullException(nameof(ingestion));
+        _boundedRunner = boundedRunner ?? new BoundedOperationRunner();
     }
 
     /// <summary>Raised (on a background thread) when an ingest exceeded the soft limit.</summary>
@@ -66,6 +72,15 @@ public sealed partial class ClipboardAdapter : IDisposable
 
     /// <summary>Number of clipboard changes discarded by Windows privacy markers.</summary>
     public int PrivacyDroppedCount => Volatile.Read(ref _privacyDropped);
+
+    /// <summary>Number of clipboard updates suppressed as ClipBridge's own writes.</summary>
+    public int EchoSuppressedCount => Volatile.Read(ref _echoSuppressed);
+
+    /// <summary>Number of clipboard captures completed and ingested.</summary>
+    public int CapturesSucceededCount => Volatile.Read(ref _capturesSucceeded);
+
+    /// <summary>Number of clipboard writes completed.</summary>
+    public int WritesSucceededCount => Volatile.Read(ref _writesSucceeded);
 
     /// <summary>
     /// Checks the Windows clipboard privacy markers. Presence of
@@ -172,16 +187,22 @@ public sealed partial class ClipboardAdapter : IDisposable
 
         try
         {
-            var (success, sequence) = await Task.Run(
-                () => WriteWithRetry(() => TryWritePreparedTransaction(payload), cancellationToken),
+            var writeBudget = new OperationBudget(
+                TimeSpan.FromMilliseconds(WriteRetryBudgetMs + 500),
+                TimeSpan.FromMilliseconds(200),
+                TimeSpan.FromSeconds(10));
+            var bounded = await _boundedRunner.ExecuteAsync(
+                ct => Task.Run(() => WriteWithRetry(() => TryWritePreparedTransaction(payload), ct), CancellationToken.None),
+                writeBudget,
                 cancellationToken).ConfigureAwait(false);
-            if (!success)
+            if (!bounded.Succeeded || !bounded.Value.Success)
             {
                 ReleaseExportLease(payload.ExportLease);
                 return ClipboardWriteResult.Fail("The clipboard is busy or the item format could not be written. Try again.");
             }
 
-            OnManagedWriteSucceeded(payload, sequence);
+            Interlocked.Increment(ref _writesSucceeded);
+            OnManagedWriteSucceeded(payload, bounded.Value.Sequence);
             return ClipboardWriteResult.Ok(payload.ElapsedMs);
         }
         catch (OperationCanceledException)
@@ -204,14 +225,20 @@ public sealed partial class ClipboardAdapter : IDisposable
         ArgumentNullException.ThrowIfNull(text);
         try
         {
-            var (success, _) = await Task.Run(
-                () => WriteWithRetry(() => TryWriteInternalTransaction(text), cancellationToken),
+            var writeBudget = new OperationBudget(
+                TimeSpan.FromMilliseconds(WriteRetryBudgetMs + 500),
+                TimeSpan.FromMilliseconds(200),
+                TimeSpan.FromSeconds(10));
+            var bounded = await _boundedRunner.ExecuteAsync(
+                ct => Task.Run(() => WriteWithRetry(() => TryWriteInternalTransaction(text), ct), CancellationToken.None),
+                writeBudget,
                 cancellationToken).ConfigureAwait(false);
-            if (!success)
+            if (!bounded.Succeeded || !bounded.Value.Success)
             {
                 return ClipboardWriteResult.Fail("The clipboard is busy. Close the app using it and try again.");
             }
 
+            Interlocked.Increment(ref _writesSucceeded);
             OnInternalWriteSucceeded();
             return ClipboardWriteResult.Ok();
         }

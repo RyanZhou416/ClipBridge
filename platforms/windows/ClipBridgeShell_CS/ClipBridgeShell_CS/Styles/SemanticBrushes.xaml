@@ -16,6 +16,10 @@
             <SolidColorBrush x:Key="ChartActivityAccentBrush" Color="#FF3EC68A" />
             <SolidColorBrush x:Key="ChartTransferAccentBrush" Color="#FFB784F7" />
             <SolidColorBrush x:Key="ChartResourceAccentBrush" Color="#FFF5A623" />
+            <SolidColorBrush x:Key="ChartCpuAccentBrush" Color="#FF22D3EE" />
+            <SolidColorBrush x:Key="ChartLatencyAccentBrush" Color="#FF818CF8" />
+            <SolidColorBrush x:Key="ChartWarningAccentBrush" Color="#FFF59E0B" />
+            <SolidColorBrush x:Key="ChartDangerAccentBrush" Color="#FFF87171" />
             <SolidColorBrush x:Key="ChartSecondaryStrokeBrush" Color="#A6E2E8F0" />
         </ResourceDictionary>
 
@@ -31,6 +35,10 @@
             <SolidColorBrush x:Key="ChartActivityAccentBrush" Color="#FF3EC68A" />
             <SolidColorBrush x:Key="ChartTransferAccentBrush" Color="#FFB784F7" />
             <SolidColorBrush x:Key="ChartResourceAccentBrush" Color="#FFF5A623" />
+            <SolidColorBrush x:Key="ChartCpuAccentBrush" Color="#FF22D3EE" />
+            <SolidColorBrush x:Key="ChartLatencyAccentBrush" Color="#FF818CF8" />
+            <SolidColorBrush x:Key="ChartWarningAccentBrush" Color="#FFF59E0B" />
+            <SolidColorBrush x:Key="ChartDangerAccentBrush" Color="#FFF87171" />
             <SolidColorBrush x:Key="ChartSecondaryStrokeBrush" Color="#A6E2E8F0" />
         </ResourceDictionary>
 
@@ -47,6 +55,10 @@
             <SolidColorBrush x:Key="ChartActivityAccentBrush" Color="#FF0F7B55" />
             <SolidColorBrush x:Key="ChartTransferAccentBrush" Color="#FF7A3CC9" />
             <SolidColorBrush x:Key="ChartResourceAccentBrush" Color="#FFB76E00" />
+            <SolidColorBrush x:Key="ChartCpuAccentBrush" Color="#FF0891B2" />
+            <SolidColorBrush x:Key="ChartLatencyAccentBrush" Color="#FF4F46E5" />
+            <SolidColorBrush x:Key="ChartWarningAccentBrush" Color="#FFD97706" />
+            <SolidColorBrush x:Key="ChartDangerAccentBrush" Color="#FFDC2626" />
             <SolidColorBrush x:Key="ChartSecondaryStrokeBrush" Color="#99334155" />
         </ResourceDictionary>
     </ResourceDictionary.ThemeDictionaries>

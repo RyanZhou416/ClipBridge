@@ -4,6 +4,20 @@ use crate::api::types::{CorePhase, HealthSnapshot};
 use crate::runtime::budget::CORE_VERSION;
 use crate::util::time::now_ms;
 
+/// Lock-free operational metrics backing Zero-PII [`crate::api::types::CoreDiagnosticsSnapshot`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct OperationalCounters {
+	pub blob_ingests_total: u64,
+	pub blob_dedup_hits_total: u64,
+	pub blob_dedup_bytes_saved: u64,
+	pub blob_reads_total: u64,
+	pub blob_read_bytes_total: u64,
+	pub clipboard_items_ingested: u64,
+	pub clipboard_bytes_ingested: u64,
+	pub gc_runs_total: u64,
+	pub gc_bytes_freed_total: u64,
+}
+
 /// Lock-free atomic counters backing [`HealthSnapshot`].
 ///
 /// Every field is a plain atomic load; [`HealthCounters::snapshot`] performs no
@@ -15,6 +29,15 @@ pub struct HealthCounters {
 	active_read_leases: AtomicU32,
 	connected_peers: AtomicU32,
 	active_transfer_tasks: AtomicU32,
+	blob_ingests_total: AtomicU64,
+	blob_dedup_hits_total: AtomicU64,
+	blob_dedup_bytes_saved: AtomicU64,
+	blob_reads_total: AtomicU64,
+	blob_read_bytes_total: AtomicU64,
+	clipboard_items_ingested: AtomicU64,
+	clipboard_bytes_ingested: AtomicU64,
+	gc_runs_total: AtomicU64,
+	gc_bytes_freed_total: AtomicU64,
 }
 
 impl HealthCounters {
@@ -26,6 +49,15 @@ impl HealthCounters {
 			active_read_leases: AtomicU32::new(0),
 			connected_peers: AtomicU32::new(0),
 			active_transfer_tasks: AtomicU32::new(0),
+			blob_ingests_total: AtomicU64::new(0),
+			blob_dedup_hits_total: AtomicU64::new(0),
+			blob_dedup_bytes_saved: AtomicU64::new(0),
+			blob_reads_total: AtomicU64::new(0),
+			blob_read_bytes_total: AtomicU64::new(0),
+			clipboard_items_ingested: AtomicU64::new(0),
+			clipboard_bytes_ingested: AtomicU64::new(0),
+			gc_runs_total: AtomicU64::new(0),
+			gc_bytes_freed_total: AtomicU64::new(0),
 		}
 	}
 
@@ -84,6 +116,49 @@ impl HealthCounters {
 
 	pub fn set_active_transfer_tasks(&self, count: u32) {
 		self.active_transfer_tasks.store(count, Ordering::Relaxed);
+	}
+
+	pub fn operational_snapshot(&self) -> OperationalCounters {
+		OperationalCounters {
+			blob_ingests_total: self.blob_ingests_total.load(Ordering::Relaxed),
+			blob_dedup_hits_total: self.blob_dedup_hits_total.load(Ordering::Relaxed),
+			blob_dedup_bytes_saved: self.blob_dedup_bytes_saved.load(Ordering::Relaxed),
+			blob_reads_total: self.blob_reads_total.load(Ordering::Relaxed),
+			blob_read_bytes_total: self.blob_read_bytes_total.load(Ordering::Relaxed),
+			clipboard_items_ingested: self.clipboard_items_ingested.load(Ordering::Relaxed),
+			clipboard_bytes_ingested: self.clipboard_bytes_ingested.load(Ordering::Relaxed),
+			gc_runs_total: self.gc_runs_total.load(Ordering::Relaxed),
+			gc_bytes_freed_total: self.gc_bytes_freed_total.load(Ordering::Relaxed),
+		}
+	}
+
+	pub fn record_blob_ingest(&self) {
+		self.blob_ingests_total.fetch_add(1, Ordering::Relaxed);
+	}
+
+	pub fn record_blob_dedup_hit(&self, saved_bytes: u64) {
+		self.blob_dedup_hits_total.fetch_add(1, Ordering::Relaxed);
+		self.blob_dedup_bytes_saved
+			.fetch_add(saved_bytes, Ordering::Relaxed);
+	}
+
+	pub fn record_blob_read(&self, size_bytes: u64) {
+		self.blob_reads_total.fetch_add(1, Ordering::Relaxed);
+		self.blob_read_bytes_total
+			.fetch_add(size_bytes, Ordering::Relaxed);
+	}
+
+	pub fn record_clipboard_ingest(&self, total_bytes: u64) {
+		self.clipboard_items_ingested
+			.fetch_add(1, Ordering::Relaxed);
+		self.clipboard_bytes_ingested
+			.fetch_add(total_bytes, Ordering::Relaxed);
+	}
+
+	pub fn record_gc_run(&self, bytes_freed: u64) {
+		self.gc_runs_total.fetch_add(1, Ordering::Relaxed);
+		self.gc_bytes_freed_total
+			.fetch_add(bytes_freed, Ordering::Relaxed);
 	}
 }
 

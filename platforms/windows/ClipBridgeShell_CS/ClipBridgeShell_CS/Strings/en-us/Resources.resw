@@ -1355,4 +1355,28 @@
   <data name="HomePage_LegendResourceCore.Text" xml:space="preserve">
     <value>Core subsystems</value>
   </data>
+  <data name="HomePage_PauseTelemetryButton.Content" xml:space="preserve">
+    <value>Pause</value>
+  </data>
+  <data name="HomePage_ExportTelemetryButton.Content" xml:space="preserve">
+    <value>Export</value>
+  </data>
+  <data name="HomePage_HealthObjectsLabel.Text" xml:space="preserve">
+    <value>OS objects (Handles / GDI / USER)</value>
+  </data>
+  <data name="HomePage_HealthQuotaLabel.Text" xml:space="preserve">
+    <value>Cache quota usage</value>
+  </data>
+  <data name="HomePage_ChartCpuObjectsTitle.Text" xml:space="preserve">
+    <value>CPU usage &amp; OS object stability</value>
+  </data>
+  <data name="HomePage_ChartLatencyTitle.Text" xml:space="preserve">
+    <value>Clipboard pipeline latency &amp; ops</value>
+  </data>
+  <data name="HomePage_BreakdownContentTitle.Text" xml:space="preserve">
+    <value>Bytes by content type</value>
+  </data>
+  <data name="HomePage_BreakdownSizeTitle.Text" xml:space="preserve">
+    <value>Item size histogram</value>
+  </data>
 </root>
