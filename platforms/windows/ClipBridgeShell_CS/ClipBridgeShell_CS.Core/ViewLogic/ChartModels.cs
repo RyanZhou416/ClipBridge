@@ -34,6 +34,17 @@ public sealed record ChartReferenceLine(
     ChartAxisSide Axis = ChartAxisSide.Left,
     ChartReferenceSeverity Severity = ChartReferenceSeverity.Neutral);
 
+public sealed record ChartEventMarker(
+    double NormalizedX,
+    string Label,
+    ChartReferenceSeverity Severity = ChartReferenceSeverity.Neutral);
+
+public sealed record TelemetryEventMarker(
+    long TimestampMs,
+    string Kind,
+    string Label,
+    ChartReferenceSeverity Severity = ChartReferenceSeverity.Neutral);
+
 public readonly record struct ChartSeriesStats(
     double Min,
     double Avg,
@@ -62,7 +73,8 @@ public sealed record MultiSeriesChartModel(
     ChartValueKind LeftUnit,
     ChartValueKind? RightUnit = null,
     double LeftMinCeiling = 0,
-    double? RightMinCeiling = null);
+    double? RightMinCeiling = null,
+    IReadOnlyList<ChartEventMarker>? EventMarkers = null);
 
 public sealed record BreakdownSlice(
     string Id,

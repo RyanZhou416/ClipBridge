@@ -16,29 +16,39 @@ namespace ClipBridgeShell_CS.Services;
 public sealed partial class TelemetrySamplerService : IDisposable
 {
     public const int MaxSamples = 180;
+    private const int ActiveIntervalMs = 2000;
+    private const int BackgroundIntervalMs = 15000;
+    private const int PersistEverySamples = 15;
     private const uint GrGdiObjects = 0;
     private const uint GrUserObjects = 1;
 
     private readonly CoreLifecycleHost _core;
     private readonly BoundedOperationRunner _boundedRunner;
     private readonly ClipboardAdapter _clipboard;
+    private readonly string _historyFilePath;
+    private readonly TelemetryHistoryStore _historyStore = new();
     private readonly object _gate = new();
-    private readonly List<TelemetrySamplePoint> _samples = new(MaxSamples);
     private Timer? _timer;
     private TimeSpan _lastCpuTime;
     private long _lastCpuWallMs;
     private bool _hasCpuBaseline;
     private bool _isPaused;
+    private bool _backgroundMode;
+    private int _samplesSincePersist;
+    private long _lastObservedSlowCalls;
+    private long _lastObservedGcRuns;
     private bool _disposed;
 
     public TelemetrySamplerService(
         CoreLifecycleHost core,
         BoundedOperationRunner boundedRunner,
-        ClipboardAdapter clipboard)
+        ClipboardAdapter clipboard,
+        AppPaths paths)
     {
         _core = core ?? throw new ArgumentNullException(nameof(core));
         _boundedRunner = boundedRunner ?? throw new ArgumentNullException(nameof(boundedRunner));
         _clipboard = clipboard ?? throw new ArgumentNullException(nameof(clipboard));
+        _historyFilePath = Path.Combine((paths ?? throw new ArgumentNullException(nameof(paths))).AppDataDir, "telemetry-history.json");
     }
 
     public event EventHandler<TelemetrySamplePoint>? SampleCaptured;
@@ -57,6 +67,7 @@ public sealed partial class TelemetrySamplerService : IDisposable
 
     public void Start(int intervalMs = 2000)
     {
+        _historyStore.LoadFromFile(_historyFilePath);
         lock (_gate)
         {
             if (_disposed || _timer is not null)
@@ -71,9 +82,36 @@ public sealed partial class TelemetrySamplerService : IDisposable
         SampleNow();
     }
 
+    public void SetBackgroundMode(bool background)
+    {
+        lock (_gate)
+        {
+            if (_disposed || _backgroundMode == background)
+            {
+                return;
+            }
+
+            _backgroundMode = background;
+            var period = background ? BackgroundIntervalMs : ActiveIntervalMs;
+            _timer?.Change(period, period);
+        }
+
+        if (!background && !IsPaused)
+        {
+            SampleNow();
+        }
+    }
+
+    public void RecordEvent(string kind, string label, ChartReferenceSeverity severity = ChartReferenceSeverity.Neutral) =>
+        _historyStore.AppendEvent(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), kind, label, severity);
+
+    public TelemetryWindowQueryResult QueryWindow(DashboardTimeWindow window, long nowUnixMs) =>
+        _historyStore.QueryWindow(window, nowUnixMs);
+
     public TelemetrySamplePoint SampleNow()
     {
         var point = CapturePoint();
+        var shouldPersist = false;
         lock (_gate)
         {
             if (_disposed)
@@ -81,24 +119,37 @@ public sealed partial class TelemetrySamplerService : IDisposable
                 return point;
             }
 
-            _samples.Add(point);
-            while (_samples.Count > MaxSamples)
+            _historyStore.AppendSample(point);
+            if (point.BoundedSlowCalls > _lastObservedSlowCalls)
             {
-                _samples.RemoveAt(0);
+                _lastObservedSlowCalls = point.BoundedSlowCalls;
+                _historyStore.AppendEvent(point.TimestampMs, "SlowClipboard", $"Slow clipboard ({point.BoundedMaxMs} ms)", ChartReferenceSeverity.Warning);
             }
+
+            if (point.CoreGcRuns > _lastObservedGcRuns)
+            {
+                _lastObservedGcRuns = point.CoreGcRuns;
+                _historyStore.AppendEvent(point.TimestampMs, "GcRun", "Core GC", ChartReferenceSeverity.Neutral);
+            }
+
+            _samplesSincePersist++;
+            if (_samplesSincePersist >= PersistEverySamples)
+            {
+                _samplesSincePersist = 0;
+                shouldPersist = true;
+            }
+        }
+
+        if (shouldPersist)
+        {
+            _ = PersistSafeAsync();
         }
 
         SampleCaptured?.Invoke(this, point);
         return point;
     }
 
-    public IReadOnlyList<TelemetrySamplePoint> GetSamplesSnapshot()
-    {
-        lock (_gate)
-        {
-            return _samples.ToArray();
-        }
-    }
+    public IReadOnlyList<TelemetrySamplePoint> GetSamplesSnapshot() => _historyStore.GetRawSnapshot();
 
     public void Dispose()
     {
@@ -116,6 +167,14 @@ public sealed partial class TelemetrySamplerService : IDisposable
         }
 
         timer?.Dispose();
+        try { _historyStore.SaveToFileAsync(_historyFilePath).GetAwaiter().GetResult(); }
+        catch (Exception) { }
+    }
+
+    private async Task PersistSafeAsync()
+    {
+        try { await _historyStore.SaveToFileAsync(_historyFilePath).ConfigureAwait(false); }
+        catch (Exception) { }
     }
 
     private void OnTimerTick(object? state)

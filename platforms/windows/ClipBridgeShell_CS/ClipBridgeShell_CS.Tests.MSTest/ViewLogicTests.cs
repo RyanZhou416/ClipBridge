@@ -240,6 +240,61 @@ public sealed class ViewLogicTests
         Assert.IsTrue(csv.Contains("core_dedup_hits", StringComparison.Ordinal));
     }
 
+    [TestMethod]
+    public void WindowPlacementPolicy_RestoresMultiMonitorAndRecentersWhenUnplugged()
+    {
+        var primary = new RectInt(0, 0, 1920, 1040);
+        var secondary = new RectInt(1920, 0, 2560, 1400);
+
+        // Restores cleanly on secondary monitor when still attached.
+        var onSecond = WindowPlacementPolicy.ResolveSafeBounds(
+            new SavedWindowPlacement(2100, 120, 1280, 760, IsMaximized: false),
+            new[] { primary, secondary });
+        Assert.IsFalse(onSecond.WasRecentered);
+        Assert.AreEqual(2100, onSecond.Bounds.X);
+        Assert.AreEqual(120, onSecond.Bounds.Y);
+
+        // When secondary monitor is unplugged, window is safely recentered onto primary.
+        var unplugged = WindowPlacementPolicy.ResolveSafeBounds(
+            new SavedWindowPlacement(2100, 120, 1280, 760, IsMaximized: false),
+            new[] { primary });
+        Assert.IsTrue(unplugged.WasRecentered);
+        Assert.IsTrue(unplugged.Bounds.X >= primary.X && unplugged.Bounds.Right <= primary.Right);
+        Assert.IsTrue(unplugged.Bounds.Y >= primary.Y && unplugged.Bounds.Bottom <= primary.Bottom);
+
+        // Oversized saved window is clamped into work area.
+        var clamped = WindowPlacementPolicy.ResolveSafeBounds(
+            new SavedWindowPlacement(100, 100, 3000, 2000, IsMaximized: true),
+            new[] { primary });
+        Assert.AreEqual(1920, clamped.Bounds.Width);
+        Assert.AreEqual(1040, clamped.Bounds.Height);
+        Assert.IsTrue(clamped.IsMaximized);
+    }
+
+    [TestMethod]
+    public void HotkeyPolicy_BlocksReservedShortcutsNormalizesAndFormatsVirtualKeys()
+    {
+        var reserved = HotkeyPolicy.Validate("ctrl + v");
+        Assert.IsFalse(reserved.IsValid);
+        Assert.AreEqual("reserved", reserved.ReasonCode);
+
+        var winV = HotkeyPolicy.Validate("Win+V");
+        Assert.IsFalse(winV.IsValid);
+        Assert.AreEqual("reserved", winV.ReasonCode);
+
+        var bare = HotkeyPolicy.Validate("V");
+        Assert.IsFalse(bare.IsValid);
+        Assert.AreEqual("no_modifier", bare.ReasonCode);
+
+        var ok = HotkeyPolicy.Validate("ctrl + shift + v");
+        Assert.IsTrue(ok.IsValid);
+        Assert.AreEqual("Ctrl+Shift+V", ok.NormalizedHotkey);
+
+        Assert.AreEqual("Alt+V", HotkeyPolicy.TryFormatVirtualKey(false, true, false, false, 0x56));
+        Assert.AreEqual("Ctrl+Alt+F9", HotkeyPolicy.TryFormatVirtualKey(true, true, false, false, 0x78));
+        Assert.IsNull(HotkeyPolicy.TryFormatVirtualKey(false, false, false, false, 0x56));
+    }
+
     private static NativeCore.HistoryItem MakeHistory(
         string id,
         long createdAtMs,

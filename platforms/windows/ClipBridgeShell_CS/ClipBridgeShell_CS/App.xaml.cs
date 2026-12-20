@@ -150,7 +150,12 @@ public partial class App : Application
             }
             else if (!launchOptions.Background)
             {
+                WindowPlacementHelper.RestorePlacement(window, GetService<LocalSettingsService>().Current);
                 window.Activate();
+            }
+            else
+            {
+                WindowPlacementHelper.RestorePlacement(window, GetService<LocalSettingsService>().Current);
             }
 
             if (!launchOptions.TestMode)
@@ -169,6 +174,7 @@ public partial class App : Application
             _ = InitializeShellAsync();
             _ = StartClipboardRuntimeAsync();
             GetService<TelemetrySamplerService>().Start(intervalMs: 2000);
+            if (launchOptions.Background) GetService<TelemetrySamplerService>().SetBackgroundMode(true);
         }
         catch (Exception)
         {
@@ -192,6 +198,11 @@ public partial class App : Application
 
     private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
+        if (MainWindow is { } win && !GetService<LaunchOptions>().TestMode)
+        {
+            _ = WindowPlacementHelper.SavePlacementAsync(win, GetService<LocalSettingsService>());
+        }
+
         var preferences = GetService<LocalSettingsService>().Current;
         var action = CloseBehaviorPolicy.Decide(
             preferences.CloseBehavior,
@@ -201,6 +212,8 @@ public partial class App : Application
         if (!GetService<TrayService>().IsAttached) return;
         args.Cancel = true;
         sender.Hide();
+        GetService<TelemetrySamplerService>().SetBackgroundMode(true);
+        GC.Collect(0, GCCollectionMode.Optimized, blocking: false);
         if (action == CloseWindowAction.HideToTrayWithFirstHint) _ = ShowFirstCloseHintAsync();
     }
 
@@ -231,6 +244,7 @@ public partial class App : Application
         window.AppWindow.Show();
         if (window.AppWindow.Presenter is OverlappedPresenter presenter
             && presenter.State == OverlappedPresenterState.Minimized) presenter.Restore();
+        GetService<TelemetrySamplerService>().SetBackgroundMode(false);
         window.Activate();
     }
 

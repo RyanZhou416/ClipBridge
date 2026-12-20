@@ -46,6 +46,29 @@ public sealed record HostPreferences
     /// </summary>
     public bool LocalMcpAllowWrite { get; init; } = false;
 
+    /// <summary>Machine-local remembered main window bounds; never exported/imported.</summary>
+    public int? WindowX
+    {
+        get; init;
+    }
+
+    public int? WindowY
+    {
+        get; init;
+    }
+
+    public int? WindowWidth
+    {
+        get; init;
+    }
+
+    public int? WindowHeight
+    {
+        get; init;
+    }
+
+    public bool WindowMaximized { get; init; } = false;
+
     /// <summary>
     /// Display-only local notes keyed by peer EndpointId. Never synced across
     /// devices and never used for trust, sharing policy, or security decisions.

@@ -1,9 +1,14 @@
+using ClipBridgeShell_CS.Core.ViewLogic;
 using ClipBridgeShell_CS.ViewModels;
 
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 
 using Windows.Storage.Pickers;
+using Windows.System;
+using Windows.UI.Core;
 
 namespace ClipBridgeShell_CS.Views;
 
@@ -51,6 +56,44 @@ public sealed partial class SettingsPage : Page
     private async void OnApplyHotkeyClick(object sender, RoutedEventArgs e) =>
         await ViewModel.SaveHotkeyAsync();
 
+    private void OnHotkeyRecordToggleClick(object sender, RoutedEventArgs e)
+    {
+        if (HotkeyRecordToggle.IsChecked == true)
+        {
+            HotkeyInputBox.Focus(FocusState.Programmatic);
+        }
+    }
+
+    private void OnHotkeyBoxPreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (HotkeyRecordToggle.IsChecked != true)
+        {
+            return;
+        }
+
+        if (e.Key == VirtualKey.Escape)
+        {
+            HotkeyRecordToggle.IsChecked = false;
+            e.Handled = true;
+            return;
+        }
+
+        var ctrl = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down);
+        var alt = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu).HasFlag(CoreVirtualKeyStates.Down);
+        var shift = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down);
+        var win = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.LeftWindows).HasFlag(CoreVirtualKeyStates.Down)
+            || InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.RightWindows).HasFlag(CoreVirtualKeyStates.Down);
+        var formatted = HotkeyPolicy.TryFormatVirtualKey(ctrl, alt, shift, win, (int)e.Key);
+        if (formatted is null)
+        {
+            return;
+        }
+
+        ViewModel.HotkeyInput = formatted;
+        HotkeyRecordToggle.IsChecked = false;
+        e.Handled = true;
+    }
+
     private async void OnChangePasswordClick(object sender, RoutedEventArgs e)
     {
         await ViewModel.ChangePasswordAsync(
@@ -65,6 +108,40 @@ public sealed partial class SettingsPage : Page
     private async void OnCopyDiagnosticsClick(object sender, RoutedEventArgs e) =>
         await ViewModel.CopyDiagnosticsAsync();
 
+    private async void OnExportDiagnosticsZipClick(object sender, RoutedEventArgs e)
+    {
+        if (App.MainWindow is null) return;
+        var picker = new FileSavePicker
+        {
+            SuggestedFileName = $"clipbridge-diagnostics-{DateTimeOffset.Now:yyyyMMdd-HHmmss}",
+            DefaultFileExtension = ".zip",
+        };
+        picker.FileTypeChoices.Add("ClipBridge Zero-PII Diagnostics Archive", new List<string> { ".zip" });
+        InitializePicker(picker, App.MainWindow);
+        var file = await picker.PickSaveFileAsync();
+        if (file is not null)
+        {
+            await ViewModel.ExportDiagnosticsBundleAsync(file.Path);
+        }
+    }
+
+    private async void OnVerifyUpdateManifestClick(object sender, RoutedEventArgs e)
+    {
+        if (App.MainWindow is null) return;
+        var manifestPicker = new FileOpenPicker();
+        manifestPicker.FileTypeFilter.Add(".json");
+        InitializePicker(manifestPicker, App.MainWindow);
+        var manifestFile = await manifestPicker.PickSingleFileAsync();
+        if (manifestFile is null) return;
+
+        var keyPicker = new FileOpenPicker();
+        keyPicker.FileTypeFilter.Add(".pem");
+        InitializePicker(keyPicker, App.MainWindow);
+        var keyFile = await keyPicker.PickSingleFileAsync();
+        if (keyFile is null) return;
+
+        await ViewModel.VerifyUpdateManifestFileAsync(manifestFile.Path, keyFile.Path);
+    }
     private async void OnOpenDataDirectoryClick(object sender, RoutedEventArgs e) =>
         await ViewModel.OpenDataDirectoryAsync();
 

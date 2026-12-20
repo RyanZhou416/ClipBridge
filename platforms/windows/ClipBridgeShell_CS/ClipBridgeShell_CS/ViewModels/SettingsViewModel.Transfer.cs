@@ -125,6 +125,94 @@ public sealed partial class SettingsViewModel
         }
     }
 
+    public async Task ExportDiagnosticsBundleAsync(string zipFilePath)
+    {
+        if (string.IsNullOrWhiteSpace(zipFilePath))
+        {
+            return;
+        }
+
+        try
+        {
+            var version = typeof(SettingsViewModel).Assembly.GetName().Version?.ToString() ?? "0.1.0";
+            var summary = LogExportFormatter.BuildDiagnosticsSummary(
+                version,
+                Core.ProfileId ?? "(none)",
+                Core.EndpointId ?? "(none)",
+                Core.State.ToString(),
+                _policyStore.Current,
+                TryGetLogStats());
+            summary += App.GetService<Services.DiagnosticsLedgerService>().BuildHumanSummarySection();
+            var samples = App.GetService<Services.TelemetrySamplerService>().GetSamplesSnapshot();
+            var zipBytes = DiagnosticsBundleBuilder.BuildZipBytes(new DiagnosticsBundleInput(
+                AppVersion: version,
+                DiagnosticsSummaryText: summary,
+                Preferences: ToPortable(_settings.Current),
+                TelemetrySamples: samples));
+            await AtomicFileWriter.WriteAllBytesAtomicAsync(zipFilePath, zipBytes).ConfigureAwait(true);
+            SetBanner(
+                Localize("Settings_DiagBundle_SuccessTitle", "已导出脱敏诊断包", "Diagnostics ZIP exported"),
+                Localize(
+                    "Settings_DiagBundle_SuccessDetail",
+                    "已打包 Zero-PII 诊断 ZIP（仅含脱敏偏好、指标账本与遥测样本，不含剪贴板内容或密钥）。",
+                    "Exported Zero-PII diagnostics ZIP (redacted preferences, numeric ledger, and telemetry samples only)."),
+                InfoBarSeverity.Success);
+        }
+        catch (Exception ex)
+        {
+            SetBanner(
+                Localize("Settings_DiagBundle_FailTitle", "导出诊断包失败", "Diagnostics export failed"),
+                ex.Message,
+                InfoBarSeverity.Error);
+        }
+    }
+
+    public async Task VerifyUpdateManifestFileAsync(string manifestPath, string publicKeyPemPath)
+    {
+        if (string.IsNullOrWhiteSpace(manifestPath) || string.IsNullOrWhiteSpace(publicKeyPemPath))
+        {
+            return;
+        }
+
+        try
+        {
+            var manifestJson = await File.ReadAllTextAsync(manifestPath).ConfigureAwait(true);
+            var pem = await File.ReadAllTextAsync(publicKeyPemPath).ConfigureAwait(true);
+            var rawVer = typeof(SettingsViewModel).Assembly.GetName().Version;
+            var curVer = rawVer is not null ? $"{rawVer.Major}.{rawVer.Minor}.{Math.Max(0, rawVer.Build)}" : "0.1.0";
+            var result = UpdateManifestVerifier.VerifyManifestJson(manifestJson, pem, curVer);
+            if (!result.Valid || result.Payload is null)
+            {
+                SetBanner(
+                    Localize("Settings_UpdateVerify_InvalidTitle", "更新清单验签失败", "Update manifest rejected"),
+                    result.Error ?? "Signature or schema verification failed.",
+                    InfoBarSeverity.Error);
+                return;
+            }
+
+            var status = result.IsNewerThanCurrent
+                ? $"发现已签名新版本 v{result.Payload.Version}（当前 v{curVer}，{result.Payload.Artifacts.Count} 个安装包通过 ES256 验签）。"
+                : $"ES256 验签通过：清单版本 v{result.Payload.Version} 不高于当前版本 v{curVer}（已阻止降级）。";
+            SetBanner(
+                Localize("Settings_UpdateVerify_ValidTitle", "ES256 更新验签通过", "ES256 update manifest verified"),
+                status,
+                InfoBarSeverity.Success);
+        }
+        catch (Exception ex)
+        {
+            SetBanner(
+                Localize("Settings_UpdateVerify_InvalidTitle", "更新清单验签失败", "Update manifest rejected"),
+                ex.Message,
+                InfoBarSeverity.Error);
+        }
+    }
+
+    private global::ClipBridge.Native.LogStore.LogStats? TryGetLogStats()
+    {
+        try { return _logStore.Stats(); }
+        catch (Exception) { return null; }
+    }
+
     private static PortablePreferencesRecord ToPortable(HostPreferences prefs) => new()
     {
         Theme = prefs.Theme,

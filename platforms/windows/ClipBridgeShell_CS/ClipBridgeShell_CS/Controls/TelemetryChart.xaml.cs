@@ -45,6 +45,9 @@ public sealed partial class TelemetryChart : UserControl
     private readonly Button[] _legendButtons;
     private readonly Rectangle[] _legendSwatches;
     private readonly TextBlock[] _legendTexts;
+    private readonly Line[] _eventPins;
+    private readonly Ellipse[] _eventDots;
+    private readonly TranslateTransform[] _eventDotTransforms;
     private readonly HashSet<string> _hiddenTrackIds = new(StringComparer.Ordinal);
 
     private MultiSeriesChartModel? _renderedModel;
@@ -52,6 +55,13 @@ public sealed partial class TelemetryChart : UserControl
     private double _renderedHeight = -1;
     private double _lastLeftCeiling = 1.0;
     private double _lastRightCeiling = 1.0;
+    private double _dampedLeftCeiling;
+    private double _dampedRightCeiling;
+    private bool _isPointerHovering;
+    private bool _isBrushing;
+    private double _brushAnchorX;
+    private double? _selectionStartNormX;
+    private double? _selectionEndNormX;
     private bool _subscribedToBus;
 
     public TelemetryChart()
@@ -64,6 +74,9 @@ public sealed partial class TelemetryChart : UserControl
         _legendButtons = new[] { LegendBtn0, LegendBtn1, LegendBtn2, LegendBtn3 };
         _legendSwatches = new[] { LegendSwatch0, LegendSwatch1, LegendSwatch2, LegendSwatch3 };
         _legendTexts = new[] { LegendText0, LegendText1, LegendText2, LegendText3 };
+        _eventPins = new[] { EventPin0, EventPin1, EventPin2, EventPin3 };
+        _eventDots = new[] { EventDot0, EventDot1, EventDot2, EventDot3 };
+        _eventDotTransforms = new[] { EventDotTransform0, EventDotTransform1, EventDotTransform2, EventDotTransform3 };
         ChartFrame.Height = PlotHeight;
         ActualThemeChanged += OnActualThemeChanged;
         Loaded += OnLoaded;
@@ -87,9 +100,15 @@ public sealed partial class TelemetryChart : UserControl
         if (d is TelemetryChart chart)
         {
             chart.SyncLegendChips();
-            chart.UpdateVisuals(force: false);
+            if (!chart._isPointerHovering && !chart.HasActiveSelection)
+            {
+                chart.UpdateVisuals(force: false);
+            }
         }
     }
+
+    private bool HasActiveSelection =>
+        _selectionStartNormX is { } s && _selectionEndNormX is { } e && Math.Abs(e - s) >= 0.015;
 
     private static void OnPlotHeightChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
@@ -251,157 +270,6 @@ public sealed partial class TelemetryChart : UserControl
         line.Y1 = y1;
         line.X2 = x2;
         line.Y2 = y2;
-    }
-
-    private void OnPlotPointerMoved(object sender, PointerRoutedEventArgs e)
-    {
-        var model = Model;
-        var width = PlotCanvas.ActualWidth;
-        if (model is null || width < 16)
-        {
-            return;
-        }
-
-        var normX = Math.Clamp(e.GetCurrentPoint(PlotCanvas).Position.X / width, 0.0, 1.0);
-        ApplyCrosshair(normX, showTooltip: true);
-        TelemetryCrosshairBus.Publish(model.SyncGroup, normX, this);
-    }
-
-    private void OnPlotPointerExited(object sender, PointerRoutedEventArgs e)
-    {
-        ClearCrosshair();
-        TelemetryCrosshairBus.Publish(Model?.SyncGroup, null, this);
-    }
-
-    private void OnCrosshairBusUpdated(object? sender, CrosshairSyncEvent evt)
-    {
-        if (ReferenceEquals(evt.Source, this) || Model is not { } model)
-        {
-            return;
-        }
-
-        if (!string.Equals(evt.SyncGroup, model.SyncGroup, StringComparison.Ordinal))
-        {
-            return;
-        }
-
-        if (evt.NormalizedX is { } nx)
-        {
-            ApplyCrosshair(nx, showTooltip: false);
-        }
-        else
-        {
-            ClearCrosshair();
-        }
-    }
-
-    private void ApplyCrosshair(double normX, bool showTooltip)
-    {
-        var model = Model;
-        var width = PlotCanvas.ActualWidth;
-        var height = PlotCanvas.ActualHeight;
-        if (model is null || model.Tracks.Count == 0 || width < 16 || height < 16)
-        {
-            return;
-        }
-
-        var xPx = normX * width;
-        HoverCrosshairTransform.X = xPx;
-        HoverCrosshair.Visibility = Visibility.Visible;
-
-        var sb = showTooltip ? new StringBuilder() : null;
-        if (sb is not null)
-        {
-            var agoSec = (1.0 - normX) * (model.WindowMs / 1000.0);
-            sb.Append(ChartCurveMath.FormatLookbackAgo(agoSec));
-        }
-
-        var count = Math.Min(MaxTracks, model.Tracks.Count);
-        for (var i = 0; i < MaxTracks; i++)
-        {
-            if (i >= count || _hiddenTrackIds.Contains(model.Tracks[i].Id))
-            {
-                _hoverDots[i].Visibility = Visibility.Collapsed;
-                continue;
-            }
-
-            var track = model.Tracks[i];
-            var ceiling = track.Axis == ChartAxisSide.Right ? _lastRightCeiling : _lastLeftCeiling;
-            var sampleVal = SampleAt(track.RawValues, normX);
-            if (sampleVal is null)
-            {
-                _hoverDots[i].Visibility = Visibility.Collapsed;
-                continue;
-            }
-
-            if (track.RenderMode != ChartSeriesRenderMode.StackedBar && track.RenderMode != ChartSeriesRenderMode.GroupedBar)
-            {
-                var normY = ChartCurveMath.EvaluateGapAwareAt(track.RawValues, ceiling, normX);
-                if (normY is { } ny)
-                {
-                    var yPx = Math.Clamp(ny * height, 3, height - 3);
-                    var half = _hoverDots[i].Width * 0.5;
-                    _hoverDotTransforms[i].X = Math.Clamp(xPx - half, 0, Math.Max(0, width - _hoverDots[i].Width));
-                    _hoverDotTransforms[i].Y = Math.Clamp(yPx - half, 0, Math.Max(0, height - _hoverDots[i].Height));
-                    _hoverDots[i].Visibility = Visibility.Visible;
-                }
-                else
-                {
-                    _hoverDots[i].Visibility = Visibility.Collapsed;
-                }
-            }
-            else
-            {
-                _hoverDots[i].Visibility = Visibility.Collapsed;
-            }
-
-            if (sb is not null)
-            {
-                sb.AppendLine();
-                sb.Append(track.Label).Append(": ").Append(ChartCurveMath.FormatUnitValue(sampleVal.Value, track.ValueKind));
-            }
-        }
-
-        if (showTooltip && sb is not null)
-        {
-            HoverReadoutText.Text = sb.ToString();
-            HoverReadoutPill.Visibility = Visibility.Visible;
-            var pillW = HoverReadoutPill.ActualWidth > 0 ? HoverReadoutPill.ActualWidth : 124;
-            HoverPillTransform.X = xPx + 10 + pillW <= width - 4
-                ? xPx + 10
-                : Math.Max(4, xPx - pillW - 10);
-            HoverPillTransform.Y = 4;
-        }
-        else
-        {
-            HoverReadoutPill.Visibility = Visibility.Collapsed;
-        }
-    }
-
-    private void ClearCrosshair()
-    {
-        HoverCrosshair.Visibility = Visibility.Collapsed;
-        HoverReadoutPill.Visibility = Visibility.Collapsed;
-        for (var i = 0; i < MaxTracks; i++)
-        {
-            _hoverDots[i].Visibility = Visibility.Collapsed;
-        }
-    }
-
-    private static double? SampleAt(IReadOnlyList<double?> values, double normX)
-    {
-        if (values.Count == 0)
-        {
-            return null;
-        }
-
-        if (values.Count == 1)
-        {
-            return values[0];
-        }
-
-        var idx = Math.Clamp((int)Math.Round(normX * (values.Count - 1)), 0, values.Count - 1);
-        return values[idx];
     }
 
     private Color ResolveColorByKey(string key)

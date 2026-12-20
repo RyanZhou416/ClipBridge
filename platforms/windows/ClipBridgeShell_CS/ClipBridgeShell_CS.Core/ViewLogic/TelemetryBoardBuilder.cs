@@ -16,7 +16,9 @@ public static class TelemetryBoardBuilder
         IReadOnlyList<TelemetrySamplePoint> samples,
         DashboardTimeWindow window,
         long nowUnixMs,
-        ulong cacheMaxBytes = 0)
+        ulong cacheMaxBytes = 0,
+        IReadOnlyList<TelemetrySamplePoint?>? tieredWindowSamples = null,
+        IReadOnlyList<TelemetryEventMarker>? eventMarkers = null)
     {
         ArgumentNullException.ThrowIfNull(history);
         ArgumentNullException.ThrowIfNull(transfers);
@@ -210,7 +212,10 @@ public static class TelemetryBoardBuilder
             LeftUnit: ChartValueKind.Bytes,
             LeftMinCeiling: 4096.0);
 
-        var (memoryChart, cpuObjChart, latencyChart) = BuildLiveRuntimeCharts(samples);
+        var runtimeSource = tieredWindowSamples is { Count: > 0 }
+            ? tieredWindowSamples
+            : samples.Select(s => (TelemetrySamplePoint?)s).ToArray();
+        var (memoryChart, cpuObjChart, latencyChart) = BuildLiveRuntimeCharts(runtimeSource, eventMarkers);
 
         var totalBytes = (double)(textBytes + richBytes + imageBytes + fileBytes);
         var contentBreakdown = BuildBreakdown(
@@ -253,8 +258,23 @@ public static class TelemetryBoardBuilder
     }
 
     private static (MultiSeriesChartModel Memory, MultiSeriesChartModel CpuObj, MultiSeriesChartModel Latency)
-        BuildLiveRuntimeCharts(IReadOnlyList<TelemetrySamplePoint> samples)
+        BuildLiveRuntimeCharts(
+            IReadOnlyList<TelemetrySamplePoint?> samples,
+            IReadOnlyList<TelemetryEventMarker>? eventMarkers)
     {
+        var nonNullCount = 0;
+        TelemetrySamplePoint? firstNonNull = null;
+        TelemetrySamplePoint? lastNonNull = null;
+        foreach (var item in samples)
+        {
+            if (item is { } s)
+            {
+                firstNonNull ??= s;
+                lastNonNull = s;
+                nonNullCount++;
+            }
+        }
+
         var count = Math.Max(2, samples.Count);
         var priv = new double?[count];
         var ws = new double?[count];
@@ -268,7 +288,7 @@ public static class TelemetryBoardBuilder
         var opsDelta = new double?[count];
 
         var spanMs = 60_000L;
-        if (samples.Count == 0)
+        if (nonNullCount == 0)
         {
             for (var i = 0; i < 2; i++)
             {
@@ -284,30 +304,34 @@ public static class TelemetryBoardBuilder
                 opsDelta[i] = 0;
             }
         }
-        else if (samples.Count == 1)
+        else if (nonNullCount == 1 && firstNonNull is { } single)
         {
             spanMs = 4_000L;
-            var s = samples[0];
             for (var i = 0; i < 2; i++)
             {
-                priv[i] = Math.Max(0, s.ProcessPrivateBytes);
-                ws[i] = Math.Max(0, s.ProcessWorkingSetBytes);
-                heap[i] = Math.Max(0, s.ManagedHeapBytes);
-                coreMem[i] = s.CoreAvailable ? Math.Max(0, s.CoreSubsystemsBytes) : null;
-                cpu[i] = Math.Clamp(s.CpuUsagePercent, 0, 100);
-                handles[i] = Math.Max(0, s.HandleCount);
-                guiObj[i] = Math.Max(0, s.GdiObjectCount + s.UserObjectCount);
-                p95Ms[i] = Math.Max(0, s.BoundedP95Ms);
-                maxMs[i] = Math.Max(0, s.BoundedMaxMs);
+                priv[i] = Math.Max(0, single.ProcessPrivateBytes);
+                ws[i] = Math.Max(0, single.ProcessWorkingSetBytes);
+                heap[i] = Math.Max(0, single.ManagedHeapBytes);
+                coreMem[i] = single.CoreAvailable ? Math.Max(0, single.CoreSubsystemsBytes) : null;
+                cpu[i] = Math.Clamp(single.CpuUsagePercent, 0, 100);
+                handles[i] = Math.Max(0, single.HandleCount);
+                guiObj[i] = Math.Max(0, single.GdiObjectCount + single.UserObjectCount);
+                p95Ms[i] = Math.Max(0, single.BoundedP95Ms);
+                maxMs[i] = Math.Max(0, single.BoundedMaxMs);
                 opsDelta[i] = 0;
             }
         }
         else
         {
-            spanMs = Math.Max(4_000L, samples[^1].TimestampMs - samples[0].TimestampMs);
+            spanMs = Math.Max(4_000L, lastNonNull!.Value.TimestampMs - firstNonNull!.Value.TimestampMs);
+            long? prevTotalCalls = null;
             for (var i = 0; i < samples.Count; i++)
             {
-                var s = samples[i];
+                if (samples[i] is not { } s)
+                {
+                    continue;
+                }
+
                 priv[i] = Math.Max(0, s.ProcessPrivateBytes);
                 ws[i] = Math.Max(0, s.ProcessWorkingSetBytes);
                 heap[i] = Math.Max(0, s.ManagedHeapBytes);
@@ -317,11 +341,14 @@ public static class TelemetryBoardBuilder
                 guiObj[i] = Math.Max(0, s.GdiObjectCount + s.UserObjectCount);
                 p95Ms[i] = Math.Max(0, s.BoundedP95Ms);
                 maxMs[i] = Math.Max(0, s.BoundedMaxMs);
-                opsDelta[i] = i == 0
+                opsDelta[i] = prevTotalCalls is null
                     ? 0
-                    : Math.Max(0, s.BoundedTotalCalls - samples[i - 1].BoundedTotalCalls);
+                    : Math.Max(0, s.BoundedTotalCalls - prevTotalCalls.Value);
+                prevTotalCalls = s.BoundedTotalCalls;
             }
         }
+
+        var projectedMarkers = ProjectMarkers(eventMarkers, firstNonNull?.TimestampMs ?? 0, spanMs);
 
         var memoryChart = new MultiSeriesChartModel(
             Tracks: new[]
@@ -337,7 +364,8 @@ public static class TelemetryBoardBuilder
             LeftUnit: ChartValueKind.Bytes,
             RightUnit: ChartValueKind.Bytes,
             LeftMinCeiling: 64.0 * 1024 * 1024,
-            RightMinCeiling: 4096.0);
+            RightMinCeiling: 4096.0,
+            EventMarkers: projectedMarkers);
 
         var cpuObjChart = new MultiSeriesChartModel(
             Tracks: new[]
@@ -355,7 +383,8 @@ public static class TelemetryBoardBuilder
             LeftUnit: ChartValueKind.Percent,
             RightUnit: ChartValueKind.Objects,
             LeftMinCeiling: 25.0,
-            RightMinCeiling: 500.0);
+            RightMinCeiling: 500.0,
+            EventMarkers: projectedMarkers);
 
         var latencyChart = new MultiSeriesChartModel(
             Tracks: new[]
@@ -373,9 +402,30 @@ public static class TelemetryBoardBuilder
             LeftUnit: ChartValueKind.Milliseconds,
             RightUnit: ChartValueKind.Objects,
             LeftMinCeiling: 120.0,
-            RightMinCeiling: 5.0);
+            RightMinCeiling: 5.0,
+            EventMarkers: projectedMarkers);
 
         return (memoryChart, cpuObjChart, latencyChart);
+    }
+
+    private static IReadOnlyList<ChartEventMarker> ProjectMarkers(
+        IReadOnlyList<TelemetryEventMarker>? events,
+        long startMs,
+        long spanMs)
+    {
+        if (events is null || events.Count == 0 || startMs <= 0 || spanMs <= 0)
+        {
+            return Array.Empty<ChartEventMarker>();
+        }
+
+        var list = new List<ChartEventMarker>(Math.Min(6, events.Count));
+        foreach (var e in events.TakeLast(6))
+        {
+            var normX = Math.Clamp((double)(e.TimestampMs - startMs) / spanMs, 0.0, 1.0);
+            list.Add(new ChartEventMarker(normX, e.Label, e.Severity));
+        }
+
+        return list;
     }
 
     private static ChartSeriesTrack BuildTrack(

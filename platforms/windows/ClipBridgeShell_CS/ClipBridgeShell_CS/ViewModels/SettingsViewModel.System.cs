@@ -1,4 +1,5 @@
 using ClipBridgeShell_CS.Core.Services;
+using ClipBridgeShell_CS.Core.ViewLogic;
 using ClipBridgeShell_CS.Models;
 using ClipBridgeShell_CS.Services;
 
@@ -166,15 +167,28 @@ public sealed partial class SettingsViewModel
     public async Task SaveHotkeyAsync()
     {
         var text = _hotkeyInput.Trim();
-        if (!QuickPastePlacement.TryParseHotkey(text, out _, out _))
+        var validation = HotkeyPolicy.Validate(text);
+        if (!validation.IsValid || validation.NormalizedHotkey is not { } normalized)
+        {
+            SetBanner(
+                Localize("Settings_HotkeyConflict_Title", "热键冲突或无效", "Invalid or reserved hotkey"),
+                validation.ErrorMessage ?? "请使用带修饰键的组合，例如 Alt+V 或 Ctrl+Shift+V。",
+                InfoBarSeverity.Warning);
+            return;
+        }
+
+        if (!QuickPastePlacement.TryParseHotkey(normalized, out _, out _))
         {
             SetBanner("热键无效", "请使用带修饰键的组合，例如 Alt+V 或 Ctrl+Shift+V。", InfoBarSeverity.Warning);
             return;
         }
+
         try
         {
-            await _settings.SaveAsync(_settings.Current with { HotkeyToggleQuickPaste = text }).ConfigureAwait(true);
-            SetBanner("热键已保存", $"QuickPaste 全局热键已设置为 {text}。", InfoBarSeverity.Informational);
+            _hotkeyInput = normalized;
+            OnPropertyChanged(nameof(HotkeyInput));
+            await _settings.SaveAsync(_settings.Current with { HotkeyToggleQuickPaste = normalized }).ConfigureAwait(true);
+            SetBanner("热键已保存", $"QuickPaste 全局热键已设置为 {normalized}。", InfoBarSeverity.Informational);
         }
         catch (Exception error)
         {

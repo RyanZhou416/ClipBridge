@@ -170,15 +170,19 @@ public sealed partial class HomeViewModel
 
     private void RefreshCharts()
     {
+        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var samples = _sampler.GetSamplesSnapshot();
+        var windowQuery = _sampler.QueryWindow(_selectedTimeWindow, nowMs);
         var cacheMax = _policy.Current?.Cache.MaxBytes ?? 0UL;
         _telemetryBoard = TelemetryBoardBuilder.Build(
             _history.GetSnapshot(),
             _transfers.GetSnapshot(),
             samples,
             _selectedTimeWindow,
-            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-            cacheMaxBytes: cacheMax);
+            nowMs,
+            cacheMaxBytes: cacheMax,
+            tieredWindowSamples: windowQuery.Samples,
+            eventMarkers: windowQuery.Events);
 
         if (samples.Count > 0)
         {

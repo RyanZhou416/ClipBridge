@@ -1202,6 +1202,15 @@
   <data name="Settings_CopyDiagnostics_Button.Content" xml:space="preserve">
     <value>Copy diagnostics</value>
   </data>
+  <data name="Settings_HotkeyRecord_Button.Content" xml:space="preserve">
+    <value>Record</value>
+  </data>
+  <data name="Settings_ExportDiagnosticsZip_Button.Content" xml:space="preserve">
+    <value>Export diagnostics (.zip)</value>
+  </data>
+  <data name="Settings_VerifyUpdateManifest_Button.Content" xml:space="preserve">
+    <value>Verify update manifest</value>
+  </data>
   <data name="Settings_SyncPolicy.Text" xml:space="preserve">
     <value>Sync &amp; transfer policy</value>
   </data>

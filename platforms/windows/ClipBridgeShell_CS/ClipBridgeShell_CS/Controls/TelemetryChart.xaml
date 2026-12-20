@@ -51,6 +51,10 @@
                 <Canvas
                     x:Name="PlotCanvas"
                     Background="Transparent"
+                    PointerPressed="OnPlotPointerPressed"
+                    PointerReleased="OnPlotPointerReleased"
+                    PointerCaptureLost="OnPlotPointerCaptureLost"
+                    DoubleTapped="OnPlotDoubleTapped"
                     PointerMoved="OnPlotPointerMoved"
                     PointerExited="OnPlotPointerExited">
 
@@ -84,9 +88,27 @@
                     <Path x:Name="CurvePath2" IsHitTestVisible="False" StrokeThickness="1.5" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                     <Path x:Name="CurvePath3" IsHitTestVisible="False" StrokeThickness="1.5" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
 
+                    <!-- Retained drag brush range selection band -->
+                    <Rectangle
+                        x:Name="SelectionBand"
+                        Fill="{ThemeResource ChartCacheAccentBrush}"
+                        Opacity="0.16"
+                        IsHitTestVisible="False"
+                        Visibility="Collapsed" />
+
                     <!-- Retained horizontal threshold / quota reference lines -->
                     <Line x:Name="RefLine0" StrokeThickness="1" StrokeDashArray="4,3" IsHitTestVisible="False" Visibility="Collapsed" />
                     <Line x:Name="RefLine1" StrokeThickness="1" StrokeDashArray="4,3" IsHitTestVisible="False" Visibility="Collapsed" />
+
+                    <!-- Retained operational event markers (up to 4 pins) -->
+                    <Line x:Name="EventPin0" Y1="4" StrokeThickness="1" StrokeDashArray="1,2" Opacity="0.7" IsHitTestVisible="False" Visibility="Collapsed" />
+                    <Line x:Name="EventPin1" Y1="4" StrokeThickness="1" StrokeDashArray="1,2" Opacity="0.7" IsHitTestVisible="False" Visibility="Collapsed" />
+                    <Line x:Name="EventPin2" Y1="4" StrokeThickness="1" StrokeDashArray="1,2" Opacity="0.7" IsHitTestVisible="False" Visibility="Collapsed" />
+                    <Line x:Name="EventPin3" Y1="4" StrokeThickness="1" StrokeDashArray="1,2" Opacity="0.7" IsHitTestVisible="False" Visibility="Collapsed" />
+                    <Ellipse x:Name="EventDot0" Width="6" Height="6" IsHitTestVisible="False" Visibility="Collapsed"><Ellipse.RenderTransform><TranslateTransform x:Name="EventDotTransform0" /></Ellipse.RenderTransform></Ellipse>
+                    <Ellipse x:Name="EventDot1" Width="6" Height="6" IsHitTestVisible="False" Visibility="Collapsed"><Ellipse.RenderTransform><TranslateTransform x:Name="EventDotTransform1" /></Ellipse.RenderTransform></Ellipse>
+                    <Ellipse x:Name="EventDot2" Width="6" Height="6" IsHitTestVisible="False" Visibility="Collapsed"><Ellipse.RenderTransform><TranslateTransform x:Name="EventDotTransform2" /></Ellipse.RenderTransform></Ellipse>
+                    <Ellipse x:Name="EventDot3" Width="6" Height="6" IsHitTestVisible="False" Visibility="Collapsed"><Ellipse.RenderTransform><TranslateTransform x:Name="EventDotTransform3" /></Ellipse.RenderTransform></Ellipse>
 
                     <!-- Synchronized hover crosshair + up to 4 snapping curve dots (zero-layout Transform updates) -->
                     <Line

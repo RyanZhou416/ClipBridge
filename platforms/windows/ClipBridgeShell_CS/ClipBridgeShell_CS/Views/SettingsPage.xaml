@@ -147,9 +147,15 @@
                         <StackPanel Spacing="6">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <TextBox
+                                    x:Name="HotkeyInputBox"
                                     Width="180"
+                                    PreviewKeyDown="OnHotkeyBoxPreviewKeyDown"
                                     PlaceholderText="{x:Bind ViewModel.UiText.HotkeyPlaceholder, Mode=OneWay}"
                                     Text="{x:Bind ViewModel.HotkeyInput, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                <ToggleButton
+                                    x:Name="HotkeyRecordToggle"
+                                    l:Uids.Uid="Settings_HotkeyRecord_Button"
+                                    Click="OnHotkeyRecordToggleClick" />
                                 <Button
                                     Content="{x:Bind ViewModel.UiText.HotkeyApply, Mode=OneWay}"
                                     Click="OnApplyHotkeyClick" />
@@ -483,6 +489,17 @@
                                     IsTextSelectionEnabled="True"
                                     Text="{x:Bind ViewModel.DiagnosticsLogStats, Mode=OneWay}"
                                     TextWrapping="Wrap" />
+                                <StackPanel
+                                    Margin="0,6,0,0"
+                                    Orientation="Horizontal"
+                                    Spacing="8">
+                                    <Button
+                                        l:Uids.Uid="Settings_ExportDiagnosticsZip_Button"
+                                        Click="OnExportDiagnosticsZipClick" />
+                                    <Button
+                                        l:Uids.Uid="Settings_VerifyUpdateManifest_Button"
+                                        Click="OnVerifyUpdateManifestClick" />
+                                </StackPanel>
                             </StackPanel>
                         </ctk:SettingsExpander.ItemsFooter>
                     </ctk:SettingsExpander>

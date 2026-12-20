@@ -19,11 +19,23 @@ public sealed partial class TelemetryChart
         var tracks = model.Tracks;
         var trackCount = Math.Min(MaxTracks, tracks.Count);
         var (leftCeiling, rightCeiling) = ComputeEffectiveCeilings(model);
-        _lastLeftCeiling = leftCeiling.Value;
-        _lastRightCeiling = rightCeiling?.Value ?? leftCeiling.Value;
+        _dampedLeftCeiling = SmoothCeiling(_dampedLeftCeiling, leftCeiling.Value);
+        _lastLeftCeiling = _dampedLeftCeiling;
+        if (rightCeiling is { } rcVal)
+        {
+            _dampedRightCeiling = SmoothCeiling(_dampedRightCeiling, rcVal.Value);
+            _lastRightCeiling = _dampedRightCeiling;
+        }
+        else
+        {
+            _dampedRightCeiling = 0;
+            _lastRightCeiling = _lastLeftCeiling;
+        }
 
-        LeftCeilingText.Text = leftCeiling.Label;
-        RightCeilingText.Text = rightCeiling is { } rc ? $"{rc.Label} (R)" : string.Empty;
+        LeftCeilingText.Text = ChartCurveMath.FormatUnitValue(_lastLeftCeiling, model.LeftUnit);
+        RightCeilingText.Text = rightCeiling is not null && model.RightUnit is { } rUnit
+            ? $"{ChartCurveMath.FormatUnitValue(_lastRightCeiling, rUnit)} (R)"
+            : string.Empty;
         WindowStartText.Text = ChartCurveMath.FormatLookbackAgo(model.WindowMs / 1000.0);
 
         // Clear unused slots
@@ -110,7 +122,56 @@ public sealed partial class TelemetryChart
         }
 
         RenderReferenceLines(model, width, height);
+        RenderEventMarkers(model, width, height);
+        UpdateSelectionBand(width, height);
         UpdateStatsFooter(model);
+    }
+
+    private static double SmoothCeiling(double previous, double target)
+    {
+        if (previous <= 0 || target >= previous)
+        {
+            return target;
+        }
+
+        var damped = (previous * 0.72) + (target * 0.28);
+        return Math.Abs(damped - target) < target * 0.03 ? target : damped;
+    }
+
+    private void RenderEventMarkers(MultiSeriesChartModel model, double width, double height)
+    {
+        for (var i = 0; i < _eventPins.Length; i++)
+        {
+            _eventPins[i].Visibility = Visibility.Collapsed;
+            _eventDots[i].Visibility = Visibility.Collapsed;
+        }
+
+        if (model.EventMarkers is not { Count: > 0 } markers)
+        {
+            return;
+        }
+
+        for (var i = 0; i < Math.Min(_eventPins.Length, markers.Count); i++)
+        {
+            var m = markers[i];
+            var x = Math.Clamp(m.NormalizedX * width, 4, Math.Max(4, width - 4));
+            var brushKey = m.Severity switch
+            {
+                ChartReferenceSeverity.Danger => "ChartDangerAccentBrush",
+                ChartReferenceSeverity.Warning => "ChartWarningAccentBrush",
+                _ => "ChartCacheAccentBrush",
+            };
+            var brush = new SolidColorBrush(ResolveColorByKey(brushKey));
+            _eventPins[i].X1 = x;
+            _eventPins[i].X2 = x;
+            _eventPins[i].Y2 = height - 4;
+            _eventPins[i].Stroke = brush;
+            _eventPins[i].Visibility = Visibility.Visible;
+            _eventDots[i].Fill = brush;
+            _eventDotTransforms[i].X = x - 3;
+            _eventDotTransforms[i].Y = 2;
+            _eventDots[i].Visibility = Visibility.Visible;
+        }
     }
 
     private (NiceCeiling Left, NiceCeiling? Right) ComputeEffectiveCeilings(MultiSeriesChartModel model)
@@ -240,9 +301,30 @@ public sealed partial class TelemetryChart
             return;
         }
 
-        var s = primary.Stats;
+        ChartSeriesStats s;
+        var prefix = string.Empty;
+        if (HasActiveSelection && primary.RawValues.Count >= 2)
+        {
+            var sIdx = Math.Clamp((int)Math.Floor(_selectionStartNormX!.Value * (primary.RawValues.Count - 1)), 0, primary.RawValues.Count - 1);
+            var eIdx = Math.Clamp((int)Math.Ceiling(_selectionEndNormX!.Value * (primary.RawValues.Count - 1)), sIdx, primary.RawValues.Count - 1);
+            var slice = new List<double?>(eIdx - sIdx + 1);
+            for (var i = sIdx; i <= eIdx; i++)
+            {
+                slice.Add(primary.RawValues[i]);
+            }
+
+            s = ChartCurveMath.ComputeStats(slice);
+            var fromAgo = ChartCurveMath.FormatLookbackAgo((1.0 - _selectionStartNormX.Value) * (model.WindowMs / 1000.0));
+            var toAgo = ChartCurveMath.FormatLookbackAgo((1.0 - _selectionEndNormX.Value) * (model.WindowMs / 1000.0));
+            prefix = $"[{fromAgo}..{toAgo}] ";
+        }
+        else
+        {
+            s = primary.Stats;
+        }
+
         var sb = new StringBuilder();
-        sb.Append("Avg ").Append(ChartCurveMath.FormatUnitValue(s.Avg, primary.ValueKind));
+        sb.Append(prefix).Append("Avg ").Append(ChartCurveMath.FormatUnitValue(s.Avg, primary.ValueKind));
         sb.Append(" · P95 ").Append(ChartCurveMath.FormatUnitValue(s.P95, primary.ValueKind));
         sb.Append(" · Max ").Append(ChartCurveMath.FormatUnitValue(s.Max, primary.ValueKind));
         if (s.DeltaPercent is { } delta)
@@ -253,176 +335,5 @@ public sealed partial class TelemetryChart
 
         StatsFooterText.Text = sb.ToString();
         StatsFooterText.Visibility = Visibility.Visible;
-    }
-
-    private static (PathGeometry? Curve, PathGeometry? Area) BuildCurveGeometry(
-        IReadOnlyList<double?> values,
-        double ceiling,
-        double width,
-        double height,
-        bool isStep,
-        bool buildArea)
-    {
-        if (values.Count < 2)
-        {
-            return (null, null);
-        }
-
-        var runs = ChartCurveMath.SplitRuns(values);
-        if (runs.Count == 0)
-        {
-            return (null, null);
-        }
-
-        var denom = (double)(values.Count - 1);
-        var curveGeo = new PathGeometry();
-        var areaGeo = buildArea ? new PathGeometry() : null;
-
-        Point Map(NormalizedPoint pt) => new(
-            Math.Clamp(pt.X * width, 0, width),
-            Math.Clamp(pt.Y * height, 3, height - 3));
-
-        foreach (var run in runs)
-        {
-            if (run.Count < 2)
-            {
-                continue;
-            }
-
-            var pts = new NormalizedPoint[run.Count];
-            for (var i = 0; i < run.Count; i++)
-            {
-                pts[i] = new NormalizedPoint(run[i].Index / denom, ChartCurveMath.ProjectY(run[i].Value, ceiling));
-            }
-
-            var first = Map(pts[0]);
-            var curveFig = new PathFigure { StartPoint = first, IsClosed = false, IsFilled = false };
-            PathFigure? areaFig = areaGeo is not null
-                ? new PathFigure { StartPoint = new Point(first.X, height), IsClosed = true, IsFilled = true }
-                : null;
-            areaFig?.Segments.Add(new LineSegment { Point = first });
-
-            Point last = first;
-            if (isStep)
-            {
-                for (var i = 1; i < pts.Length; i++)
-                {
-                    var next = Map(pts[i]);
-                    var corner = new Point(next.X, last.Y);
-                    curveFig.Segments.Add(new LineSegment { Point = corner });
-                    curveFig.Segments.Add(new LineSegment { Point = next });
-                    areaFig?.Segments.Add(new LineSegment { Point = corner });
-                    areaFig?.Segments.Add(new LineSegment { Point = next });
-                    last = next;
-                }
-            }
-            else
-            {
-                foreach (var seg in ChartCurveMath.BuildCubicSegments(pts))
-                {
-                    var c1 = Map(seg.Control1);
-                    var c2 = Map(seg.Control2);
-                    var end = Map(seg.End);
-                    curveFig.Segments.Add(new BezierSegment { Point1 = c1, Point2 = c2, Point3 = end });
-                    areaFig?.Segments.Add(new BezierSegment { Point1 = c1, Point2 = c2, Point3 = end });
-                    last = end;
-                }
-            }
-
-            curveGeo.Figures.Add(curveFig);
-            if (areaFig is not null)
-            {
-                areaFig.Segments.Add(new LineSegment { Point = new Point(last.X, height) });
-                areaGeo!.Figures.Add(areaFig);
-            }
-        }
-
-        return (curveGeo.Figures.Count > 0 ? curveGeo : null, areaGeo is { Figures.Count: > 0 } ? areaGeo : null);
-    }
-
-    private static PathGeometry? BuildStackedBarGeometry(
-        IReadOnlyList<double?> values,
-        double[] stackedBase,
-        double ceiling,
-        double width,
-        double height)
-    {
-        var n = values.Count;
-        if (n == 0 || ceiling <= 0)
-        {
-            return null;
-        }
-
-        var geo = new PathGeometry();
-        var slotWidth = width / n;
-        var barWidth = Math.Max(2.0, slotWidth * 0.62);
-        var baselineY = height * 0.90;
-
-        for (var i = 0; i < n; i++)
-        {
-            var v = values[i] ?? 0.0;
-            if (v <= 0 || !double.IsFinite(v))
-            {
-                continue;
-            }
-
-            var low = stackedBase[i];
-            var high = low + v;
-            stackedBase[i] = high;
-
-            var yBottom = Math.Clamp(ChartCurveMath.ProjectY(low, ceiling) * height, 3, baselineY);
-            var yTop = Math.Clamp(ChartCurveMath.ProjectY(high, ceiling) * height, 3, baselineY);
-            if (yBottom - yTop < 1.0)
-            {
-                yTop = Math.Max(3, yBottom - 1.5);
-            }
-
-            var xLeft = (i * slotWidth) + ((slotWidth - barWidth) * 0.5);
-            AddBarRect(geo, xLeft, yTop, barWidth, yBottom - yTop);
-        }
-
-        return geo.Figures.Count > 0 ? geo : null;
-    }
-
-    private static PathGeometry? BuildGroupedBarGeometry(
-        IReadOnlyList<double?> values,
-        double ceiling,
-        double width,
-        double height)
-    {
-        var n = values.Count;
-        if (n == 0 || ceiling <= 0)
-        {
-            return null;
-        }
-
-        var geo = new PathGeometry();
-        var slotWidth = width / n;
-        var barWidth = Math.Max(2.0, Math.Min(10.0, slotWidth * 0.45));
-        var baselineY = height * 0.90;
-
-        for (var i = 0; i < n; i++)
-        {
-            var v = values[i] ?? 0.0;
-            if (v <= 0 || !double.IsFinite(v))
-            {
-                continue;
-            }
-
-            var yTop = Math.Clamp(ChartCurveMath.ProjectY(v, ceiling) * height, 3, baselineY - 1.5);
-            var xLeft = (i * slotWidth) + ((slotWidth - barWidth) * 0.5);
-            AddBarRect(geo, xLeft, yTop, barWidth, baselineY - yTop);
-        }
-
-        return geo.Figures.Count > 0 ? geo : null;
-    }
-
-    private static void AddBarRect(PathGeometry geo, double x, double y, double w, double h)
-    {
-        var fig = new PathFigure { StartPoint = new Point(x, y + h), IsClosed = true, IsFilled = true };
-        fig.Segments.Add(new LineSegment { Point = new Point(x, y) });
-        fig.Segments.Add(new LineSegment { Point = new Point(x + w, y) });
-        fig.Segments.Add(new LineSegment { Point = new Point(x + w, y + h) });
-        geo.Figures.Add(fig);
     }
 }

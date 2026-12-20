@@ -1,8 +1,10 @@
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 
 using ClipBridgeShell_CS.Core.Services;
+using ClipBridgeShell_CS.Core.ViewLogic;
 
 namespace ClipBridgeShell_CS.Tests.MSTest;
 
@@ -212,6 +214,109 @@ public sealed class InfrastructureTests
         {
             try { File.Delete(tmpFile); } catch (IOException) { }
         }
+    }
+
+    [TestMethod]
+    public async Task TelemetryHistoryStore_TiersRawMinuteHourDetectsGapsAndPersistsAtomically()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "ClipBridge-TelemetryHist-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path = Path.Combine(dir, "telemetry-history.json");
+            var store = new TelemetryHistoryStore();
+            const long BaseMs = 1_750_000_000_000L;
+
+            static TelemetrySamplePoint Pt(long ts, long priv, double cpu) => new(
+                ts, priv, priv + 1024, priv / 2, cpu, 200, 20, 10, 1, 0, 0,
+                true, 4096, 8192, 9, 10_000, 2, 1, 1024, 3, 2, 0, 0,
+                5, 0, 0, 0, 2.5, 4, 2, 1, 0, 0);
+
+            // Two samples separated by a 2-minute sleep gap within 15m window.
+            store.AppendSample(Pt(BaseMs, 100_000_000, 1.5));
+            store.AppendSample(Pt(BaseMs + 2_000, 102_000_000, 2.5));
+            store.AppendSample(Pt(BaseMs + 125_000, 110_000_000, 4.0));
+            store.AppendEvent(BaseMs + 125_000, "SlowClipboard", "Slow clipboard (280 ms)", ChartReferenceSeverity.Warning);
+
+            var q15 = store.QueryWindow(DashboardTimeWindow.FifteenMinutes, BaseMs + 130_000);
+            Assert.AreEqual(4, q15.Samples.Count);
+            Assert.IsNull(q15.Samples[2], "Gap > 30s must insert a real null break");
+            Assert.AreEqual(1, q15.Events.Count);
+
+            await store.SaveToFileAsync(path);
+            Assert.IsTrue(File.Exists(path));
+
+            var reloaded = new TelemetryHistoryStore();
+            reloaded.LoadFromFile(path);
+            Assert.AreEqual(3, reloaded.GetRawSnapshot().Count);
+            Assert.AreEqual(1, reloaded.QueryWindow(DashboardTimeWindow.FifteenMinutes, BaseMs + 130_000).Events.Count);
+
+            // Corrupt file fails closed cleanly without throwing.
+            File.WriteAllText(path, "{truncated");
+            var broken = new TelemetryHistoryStore();
+            broken.LoadFromFile(path);
+            Assert.AreEqual(0, broken.GetRawSnapshot().Count);
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public void DiagnosticsBundleBuilder_ProducesZeroPiiZipAndRedactsUserPaths()
+    {
+        var prefs = new PortablePreferencesRecord
+        {
+            Theme = "Dark",
+            Language = "zh-CN",
+            BackgroundImagePath = @"C:\Users\SecretAlice\Pictures\private.png",
+            EnableLocalMcp = true,
+            LocalMcpAllowWrite = true,
+            PeerNotes = new Dictionary<string, string> { ["peer-1"] = "Secret peer note" },
+        };
+        var samples = new[]
+        {
+            new TelemetrySamplePoint(
+                1_750_000_000_000L, 128_000_000, 140_000_000, 24_000_000, 3.2, 310, 40, 20,
+                5, 2, 1, true, 8192, 16384, 9, 60_000, 4, 2, 2048, 5, 4, 1, 512,
+                12, 0, 0, 0, 3.1, 8, 4, 2, 1, 1),
+        };
+
+        var zipBytes = DiagnosticsBundleBuilder.BuildZipBytes(new DiagnosticsBundleInput(
+            AppVersion: "0.1.0",
+            DiagnosticsSummaryText: @"DataDir=C:\Users\SecretAlice\AppData\Local\ClipBridge\data",
+            Preferences: prefs,
+            TelemetrySamples: samples,
+            RecentLogsText: @"WARN path=/home/secretbob/file.txt and C:\Users\SecretAlice\secret.txt"));
+
+        using var ms = new MemoryStream(zipBytes);
+        using var archive = new ZipArchive(ms, ZipArchiveMode.Read);
+        Assert.IsNotNull(archive.GetEntry("manifest.json"));
+        Assert.IsNotNull(archive.GetEntry("preferences-redacted.json"));
+        Assert.IsNotNull(archive.GetEntry("diagnostics-summary.txt"));
+        Assert.IsNotNull(archive.GetEntry("telemetry-samples.csv"));
+        Assert.IsNotNull(archive.GetEntry("recent-logs-redacted.txt"));
+
+        static string ReadEntry(ZipArchive a, string name)
+        {
+            using var sr = new StreamReader(a.GetEntry(name)!.Open(), Encoding.UTF8);
+            return sr.ReadToEnd();
+        }
+
+        var manifestText = ReadEntry(archive, "manifest.json");
+        var prefsText = ReadEntry(archive, "preferences-redacted.json");
+        var summaryText = ReadEntry(archive, "diagnostics-summary.txt");
+        var logsText = ReadEntry(archive, "recent-logs-redacted.txt");
+
+        Assert.IsTrue(manifestText.Contains("\"zeroPii\": true", StringComparison.Ordinal));
+        Assert.IsFalse(prefsText.Contains("SecretAlice", StringComparison.Ordinal));
+        Assert.IsFalse(prefsText.Contains("Secret peer note", StringComparison.Ordinal));
+        Assert.IsTrue(prefsText.Contains("\"enableLocalMcp\": false", StringComparison.Ordinal));
+        Assert.IsFalse(summaryText.Contains("SecretAlice", StringComparison.Ordinal));
+        Assert.IsTrue(summaryText.Contains(@"C:\Users\<REDACTED>\", StringComparison.Ordinal));
+        Assert.IsFalse(logsText.Contains("secretbob", StringComparison.Ordinal));
+        Assert.IsFalse(logsText.Contains("SecretAlice", StringComparison.Ordinal));
     }
 
     private sealed class FakeMcpBackend : ILocalMcpBackend

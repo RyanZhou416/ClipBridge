@@ -1202,6 +1202,15 @@
   <data name="Settings_CopyDiagnostics_Button.Content" xml:space="preserve">
     <value>复制诊断信息</value>
   </data>
+  <data name="Settings_HotkeyRecord_Button.Content" xml:space="preserve">
+    <value>按键录制</value>
+  </data>
+  <data name="Settings_ExportDiagnosticsZip_Button.Content" xml:space="preserve">
+    <value>导出脱敏诊断包 (.zip)</value>
+  </data>
+  <data name="Settings_VerifyUpdateManifest_Button.Content" xml:space="preserve">
+    <value>验签更新清单 (ES256)</value>
+  </data>
   <data name="Settings_SyncPolicy.Text" xml:space="preserve">
     <value>同步与传输策略</value>
   </data>

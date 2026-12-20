@@ -416,6 +416,13 @@ try {
     )
     Assert-NativeSuccess $notices
 
+    # 1f) Module dependency cycle & architectural layer boundary gate.
+    $currentStep = 'module-cycles'
+    $cycles = Invoke-Native -Name 'module-cycles' -FilePath 'pwsh' -Arguments @(
+        '-NoProfile', '-File', (Join-Path $repo 'scripts/ci/check-module-cycles.ps1')
+    )
+    Assert-NativeSuccess $cycles
+
     # 2) Restore with the exact same configuration/platform/RID/R2R properties used by build/test.
     $currentStep = 'restore'
     foreach ($entry in $projects.GetEnumerator()) {
