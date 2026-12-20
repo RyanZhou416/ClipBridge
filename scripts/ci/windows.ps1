@@ -63,7 +63,8 @@ $requiredSuites = @(
     'ClipBridgeShell_CS.Tests.MSTest.DevicesAndMeshSyncTests',
     'ClipBridgeShell_CS.Tests.MSTest.TransfersLogsAndMaintenanceTests',
     'ClipBridgeShell_CS.Tests.MSTest.WindowsSystemIntegrationTests',
-    'ClipBridgeShell_CS.Tests.MSTest.ViewLogicTests'
+    'ClipBridgeShell_CS.Tests.MSTest.ViewLogicTests',
+    'ClipBridgeShell_CS.Tests.MSTest.InfrastructureTests'
 )
 
 $configProps = @(

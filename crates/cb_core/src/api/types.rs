@@ -71,6 +71,22 @@ pub struct HealthSnapshot {
 	pub active_transfer_tasks: u32,
 }
 
+/// Zero-PII numeric footprint estimate for a single runtime subsystem.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubsystemEstimate {
+	pub name: String,
+	pub count: u64,
+	pub bytes: u64,
+}
+
+/// Lock-free, Zero-PII diagnostics ledger snapshot across core subsystems.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CoreDiagnosticsSnapshot {
+	pub core_version: String,
+	pub phase: CorePhase,
+	pub uptime_ms: u64,
+	pub subsystems: Vec<SubsystemEstimate>,
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShutdownReport {
 	pub elapsed_ms: u64,

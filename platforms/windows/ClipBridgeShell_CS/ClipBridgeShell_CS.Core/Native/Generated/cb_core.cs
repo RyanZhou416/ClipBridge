@@ -868,6 +868,8 @@ static class _UniFFILib {
     
     
     
+    
+    
 
     static _UniFFILib() {
         _UniFFILib.uniffiCheckContractApiVersion();
@@ -964,6 +966,17 @@ static class _UniFFILib {
     public static extern
 #endif
      ulong uniffi_cb_core_ffi_fn_method_coreclient_delete_item(ulong @ptr,RustBuffer @itemId
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("cb_core_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("cb_core_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     RustBuffer uniffi_cb_core_ffi_fn_method_coreclient_diagnostics_snapshot(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
     );
 
     #if NET8_0_OR_GREATER
@@ -2008,6 +2021,17 @@ static class _UniFFILib {
     [DllImport("cb_core_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ushort uniffi_cb_core_ffi_checksum_method_coreclient_diagnostics_snapshot(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("cb_core_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("cb_core_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      ushort uniffi_cb_core_ffi_checksum_method_coreclient_endpoint_id(
     );
 
@@ -2427,6 +2451,12 @@ static class _UniFFILib {
             }
         }
         {
+            var checksum = _UniFFILib.uniffi_cb_core_ffi_checksum_method_coreclient_diagnostics_snapshot();
+            if (checksum != 53617) {
+                throw new UniffiContractChecksumException($"ClipBridge.Native.Core: uniffi bindings expected function `uniffi_cb_core_ffi_checksum_method_coreclient_diagnostics_snapshot` checksum `53617`, library returned `{checksum}`");
+            }
+        }
+        {
             var checksum = _UniFFILib.uniffi_cb_core_ffi_checksum_method_coreclient_endpoint_id();
             if (checksum != 56173) {
                 throw new UniffiContractChecksumException($"ClipBridge.Native.Core: uniffi bindings expected function `uniffi_cb_core_ffi_checksum_method_coreclient_endpoint_id` checksum `56173`, library returned `{checksum}`");
@@ -2830,6 +2860,10 @@ public interface ICoreClient {
     /// <exception cref="CoreException"></exception>
     Task<DeleteOutcome> DeleteItem(string @itemId);
     /// <summary>
+    /// 无锁零隐私资源诊断账本快照。
+    /// </summary>
+    CoreDiagnosticsSnapshot DiagnosticsSnapshot();
+    /// <summary>
     /// 本 Profile 的 64 字符小写 hex `endpoint_id`。
     /// </summary>
     string EndpointId();
@@ -3175,6 +3209,17 @@ public class CoreClient : ICoreClient, IDisposable {
         FfiConverterTypeCoreError.INSTANCE
     );
     }
+    
+    /// <summary>
+    /// 无锁零隐私资源诊断账本快照。
+    /// </summary>
+    public CoreDiagnosticsSnapshot DiagnosticsSnapshot() {
+        return CallWithPointer(thisPtr => FfiConverterTypeCoreDiagnosticsSnapshot.INSTANCE.Lift(
+    _UniffiHelpers.RustCall( (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_cb_core_ffi_fn_method_coreclient_diagnostics_snapshot(thisPtr,  ref _status)
+)));
+    }
+    
     
     /// <summary>
     /// 本 Profile 的 64 字符小写 hex `endpoint_id`。
@@ -3978,6 +4023,47 @@ class FfiConverterTypeCoreConfig: FfiConverterRustBuffer<CoreConfig> {
             FfiConverterString.INSTANCE.Write(value.DeviceName, stream);
             FfiConverterString.INSTANCE.Write(value.AccountUid, stream);
             FfiConverterTypeCoreAuthMode.INSTANCE.Write(value.Auth, stream);
+    }
+}
+
+
+
+/// <summary>
+/// 无锁零隐私诊断账本快照（只含数量与字节估算，不含内容/路径/密钥）。
+/// </summary>
+public record CoreDiagnosticsSnapshot (
+    string CoreVersion, 
+    CorePhase Phase, 
+    ulong UptimeMs, 
+    SubsystemEstimate[] Subsystems
+) {
+}
+
+class FfiConverterTypeCoreDiagnosticsSnapshot: FfiConverterRustBuffer<CoreDiagnosticsSnapshot> {
+    public static FfiConverterTypeCoreDiagnosticsSnapshot INSTANCE = new FfiConverterTypeCoreDiagnosticsSnapshot();
+
+    public override CoreDiagnosticsSnapshot Read(BigEndianStream stream) {
+        return new CoreDiagnosticsSnapshot(
+            CoreVersion: FfiConverterString.INSTANCE.Read(stream),
+            Phase: FfiConverterTypeCorePhase.INSTANCE.Read(stream),
+            UptimeMs: FfiConverterUInt64.INSTANCE.Read(stream),
+            Subsystems: FfiConverterSequenceTypeSubsystemEstimate.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(CoreDiagnosticsSnapshot value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.CoreVersion)
+            + FfiConverterTypeCorePhase.INSTANCE.AllocationSize(value.Phase)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.UptimeMs)
+            + FfiConverterSequenceTypeSubsystemEstimate.INSTANCE.AllocationSize(value.Subsystems);
+    }
+
+    public override void Write(CoreDiagnosticsSnapshot value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.CoreVersion, stream);
+            FfiConverterTypeCorePhase.INSTANCE.Write(value.Phase, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.UptimeMs, stream);
+            FfiConverterSequenceTypeSubsystemEstimate.INSTANCE.Write(value.Subsystems, stream);
     }
 }
 
@@ -5965,6 +6051,43 @@ class FfiConverterTypeSpaceInfo: FfiConverterRustBuffer<SpaceInfo> {
             FfiConverterUInt64.INSTANCE.Write(value.SpaceEpoch, stream);
             FfiConverterString.INSTANCE.Write(value.SpaceKeyIdHex, stream);
             FfiConverterInt64.INSTANCE.Write(value.CreatedMs, stream);
+    }
+}
+
+
+
+/// <summary>
+/// 单个子系统的零隐私数字资源估算。
+/// </summary>
+public record SubsystemEstimate (
+    string Name, 
+    ulong Count, 
+    ulong Bytes
+) {
+}
+
+class FfiConverterTypeSubsystemEstimate: FfiConverterRustBuffer<SubsystemEstimate> {
+    public static FfiConverterTypeSubsystemEstimate INSTANCE = new FfiConverterTypeSubsystemEstimate();
+
+    public override SubsystemEstimate Read(BigEndianStream stream) {
+        return new SubsystemEstimate(
+            Name: FfiConverterString.INSTANCE.Read(stream),
+            Count: FfiConverterUInt64.INSTANCE.Read(stream),
+            Bytes: FfiConverterUInt64.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(SubsystemEstimate value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.Name)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.Count)
+            + FfiConverterUInt64.INSTANCE.AllocationSize(value.Bytes);
+    }
+
+    public override void Write(SubsystemEstimate value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.Name, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.Count, stream);
+            FfiConverterUInt64.INSTANCE.Write(value.Bytes, stream);
     }
 }
 
@@ -10648,6 +10771,52 @@ class FfiConverterSequenceTypeSpaceInfo: FfiConverterRustBuffer<SpaceInfo[]> {
 
         stream.WriteInt(value.Length);
         var writerFn = FfiConverterTypeSpaceInfo.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+
+
+
+class FfiConverterSequenceTypeSubsystemEstimate: FfiConverterRustBuffer<SubsystemEstimate[]> {
+    public static FfiConverterSequenceTypeSubsystemEstimate INSTANCE = new FfiConverterSequenceTypeSubsystemEstimate();
+
+    public override SubsystemEstimate[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new SubsystemEstimate[length];
+        var readFn = FfiConverterTypeSubsystemEstimate.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(SubsystemEstimate[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterTypeSubsystemEstimate.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(SubsystemEstimate[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterTypeSubsystemEstimate.INSTANCE.Write;
         value.ForEach(item => writerFn(item, stream));
     }
 }

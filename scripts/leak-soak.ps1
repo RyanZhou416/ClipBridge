@@ -137,6 +137,7 @@ try {
             handleCount   = [int]$m.handleCount
             gdiObjects    = [int]$m.gdiObjects
             userObjects   = [int]$m.userObjects
+            coreSubsystems = if ($null -ne $snap.PSObject.Properties['coreDiagnostics'] -and $snap.coreDiagnostics.available -eq $true) { @($snap.coreDiagnostics.subsystems) } else { @() }
         }
         $samples.Add($row)
         Write-Host ("  round {0}: priv={1,6} MiB  handles={2,5}  gdi={3,4}  user={4,4}" -f `

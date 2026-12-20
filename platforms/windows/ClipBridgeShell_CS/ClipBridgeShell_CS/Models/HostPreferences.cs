@@ -35,6 +35,18 @@ public sealed record HostPreferences
     public bool HistorySelectWritesClipboard { get; init; } = false;
 
     /// <summary>
+    /// Machine-local opt-in toggle for the local stdio/pipe MCP bridge (off by default).
+    /// Never exported or overwritten by portable settings import.
+    /// </summary>
+    public bool EnableLocalMcp { get; init; } = false;
+
+    /// <summary>
+    /// Machine-local opt-in toggle granting MCP clients write access to clipboard.
+    /// Ignored unless <see cref="EnableLocalMcp"/> is true; never imported from files.
+    /// </summary>
+    public bool LocalMcpAllowWrite { get; init; } = false;
+
+    /// <summary>
     /// Display-only local notes keyed by peer EndpointId. Never synced across
     /// devices and never used for trust, sharing policy, or security decisions.
     /// </summary>

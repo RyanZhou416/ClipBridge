@@ -173,6 +173,12 @@ impl Core {
 			.snapshot(self.lifecycle.phase(), &self.profile_id, self.instance_id)
 	}
 
+	/// Lock-free Zero-PII diagnostics ledger snapshot across core subsystems.
+	pub fn diagnostics_snapshot(&self) -> crate::api::types::CoreDiagnosticsSnapshot {
+		let health = self.health_snapshot();
+		crate::runtime::diagnostics::build_core_diagnostics(&health)
+	}
+
 	/// Merge, validate and persist a section-replacement policy patch.
 	pub async fn update_policy(&self, patch: PolicyPatch) -> Result<ProfilePolicy, CoreError> {
 		self.ensure_running()?;

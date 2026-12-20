@@ -1289,4 +1289,16 @@
   <data name="HistoryPage_SaveImageButton.Text" xml:space="preserve">
     <value>Save as</value>
   </data>
+  <data name="Settings_PortablePrefs_SettingsCard.Header" xml:space="preserve">
+    <value>Portable preferences</value>
+  </data>
+  <data name="Settings_PortablePrefs_SettingsCard.Description" xml:space="preserve">
+    <value>Export or import UI and shortcut preferences (machine-local paths, keys, and security toggles stay local)</value>
+  </data>
+  <data name="Settings_ExportPrefs_Button.Content" xml:space="preserve">
+    <value>Export</value>
+  </data>
+  <data name="Settings_ImportPrefs_Button.Content" xml:space="preserve">
+    <value>Import</value>
+  </data>
 </root>

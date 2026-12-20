@@ -130,3 +130,121 @@ fn is_windows_reserved_name(base: &str) -> bool {
 	let bytes = suffix.as_bytes();
 	bytes.len() == 1 && (b'1'..=b'9').contains(&bytes[0])
 }
+
+// ---------------------------------------------------------------------------
+// Collision-free atomic file replacement with orphan staging cleanup
+// ---------------------------------------------------------------------------
+
+static STAGING_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Creates a unique sibling staging file (`<name>.<pid>-<seq>.tmp`, `create_new(true)`)
+/// beside `target` and sweeps leftover orphan staging files from crashed runs.
+pub fn create_staging(
+	target: &std::path::Path,
+) -> std::io::Result<(std::path::PathBuf, std::fs::File)> {
+	use std::fs::{self, OpenOptions};
+	use std::io;
+	use std::sync::atomic::Ordering;
+
+	let parent = target
+		.parent()
+		.filter(|p| !p.as_os_str().is_empty())
+		.unwrap_or_else(|| std::path::Path::new("."));
+	fs::create_dir_all(parent)?;
+
+	let name = target
+		.file_name()
+		.and_then(|n| n.to_str())
+		.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "target file name missing"))?;
+
+	let pid = std::process::id();
+	let mut last_err = None;
+	for _ in 0..16 {
+		let seq = STAGING_SEQ.fetch_add(1, Ordering::Relaxed);
+		let candidate = parent.join(format!("{name}.{pid}-{seq}.tmp"));
+		match OpenOptions::new()
+			.write(true)
+			.create_new(true)
+			.open(&candidate)
+		{
+			Ok(file) => {
+				sweep_orphan_staging(parent, name, &candidate);
+				return Ok((candidate, file));
+			}
+			Err(err) if err.kind() == io::ErrorKind::AlreadyExists => last_err = Some(err),
+			Err(err) => return Err(err),
+		}
+	}
+
+	Err(last_err.unwrap_or_else(|| io::Error::other("could not allocate unique staging file")))
+}
+
+/// Atomically replaces `target` with `bytes` using a unique staging file + `sync_all`.
+pub fn write_atomic(target: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+	use std::io::Write;
+
+	let (staging, mut file) = create_staging(target)?;
+	let result = (|| -> std::io::Result<()> {
+		file.write_all(bytes)?;
+		file.sync_all()?;
+		drop(file);
+		match std::fs::rename(&staging, target) {
+			Ok(()) => Ok(()),
+			Err(_) if cfg!(windows) && target.exists() => {
+				std::fs::remove_file(target)?;
+				std::fs::rename(&staging, target)
+			}
+			Err(err) => Err(err),
+		}
+	})();
+	if result.is_err() {
+		let _ = std::fs::remove_file(&staging);
+	}
+	result
+}
+
+fn sweep_orphan_staging(
+	parent: &std::path::Path,
+	base_name: &str,
+	active_staging: &std::path::Path,
+) {
+	let prefix = format!("{base_name}.");
+	let Ok(entries) = std::fs::read_dir(parent) else {
+		return;
+	};
+	for entry in entries.flatten() {
+		let path = entry.path();
+		if path == active_staging {
+			continue;
+		}
+		let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
+			continue;
+		};
+		if file_name.starts_with(&prefix) && file_name.ends_with(".tmp") {
+			let _ = std::fs::remove_file(path);
+		}
+	}
+}
+
+#[cfg(test)]
+mod atomic_write_tests {
+	use super::*;
+
+	#[test]
+	fn write_atomic_replaces_existing_and_sweeps_orphans() {
+		let dir = tempfile::tempdir().expect("tempdir");
+		let target = dir.path().join("prefs.json");
+		let orphan = dir.path().join("prefs.json.999999-0.tmp");
+		std::fs::write(&orphan, b"stale").expect("seed orphan");
+
+		write_atomic(&target, b"first-version").expect("first write");
+		assert_eq!(
+			std::fs::read(&target).expect("read first"),
+			b"first-version"
+		);
+		assert!(!orphan.exists(), "orphan staging file should be swept");
+
+		write_atomic(&target, b"second").expect("second shorter write");
+		assert_eq!(std::fs::read(&target).expect("read second"), b"second");
+	}
+}

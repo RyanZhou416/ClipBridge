@@ -62,6 +62,7 @@ internal static partial class TestLayoutInspector
             ["ok"] = true,
             ["window"] = winInfo,
             ["processMetrics"] = ReadMetricsJson(),
+            ["coreDiagnostics"] = DiagnosticsLedgerService.TryBuildCoreJson(coreHost),
         };
 
         if (root is null)

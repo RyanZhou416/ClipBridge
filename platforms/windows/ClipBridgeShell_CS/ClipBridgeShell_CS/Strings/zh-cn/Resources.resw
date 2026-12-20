@@ -1289,4 +1289,16 @@
   <data name="HistoryPage_SaveImageButton.Text" xml:space="preserve">
     <value>另存为</value>
   </data>
+  <data name="Settings_PortablePrefs_SettingsCard.Header" xml:space="preserve">
+    <value>便携偏好配置</value>
+  </data>
+  <data name="Settings_PortablePrefs_SettingsCard.Description" xml:space="preserve">
+    <value>导出或导入界面与快捷键偏好（自动隔离本机路径、密钥与安全开关）</value>
+  </data>
+  <data name="Settings_ExportPrefs_Button.Content" xml:space="preserve">
+    <value>导出</value>
+  </data>
+  <data name="Settings_ImportPrefs_Button.Content" xml:space="preserve">
+    <value>导入</value>
+  </data>
 </root>

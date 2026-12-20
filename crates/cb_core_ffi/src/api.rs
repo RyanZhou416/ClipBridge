@@ -32,7 +32,10 @@ use crate::transfer_types::{
 	CreateTransferTaskRequest, HostSignal, TransferControlAction, TransferTask, TransferTaskPage,
 	TransferTaskQuery,
 };
-use crate::types::{CoreConfig, GcReport, GcScope, HealthSnapshot, ProfileSummary, ShutdownReport};
+use crate::types::{
+	CoreConfig, CoreDiagnosticsSnapshot, GcReport, GcScope, HealthSnapshot, ProfileSummary,
+	ShutdownReport,
+};
 
 /// 读取 `<data_root>/profiles.json` 中的 Profile 元数据列表。
 ///
@@ -119,6 +122,10 @@ impl CoreClient {
 		self.core.health_snapshot().into()
 	}
 
+	/// 无锁零隐私资源诊断账本快照。
+	pub fn diagnostics_snapshot(&self) -> CoreDiagnosticsSnapshot {
+		self.core.diagnostics_snapshot().into()
+	}
 	/// 本 Profile 的 64 字符小写 hex `endpoint_id`。
 	pub fn endpoint_id(&self) -> String {
 		self.core.endpoint_id().to_owned()

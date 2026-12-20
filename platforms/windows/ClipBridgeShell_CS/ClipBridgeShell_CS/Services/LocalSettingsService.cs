@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using ClipBridgeShell_CS.Core.Services;
 using ClipBridgeShell_CS.Models;
 
 namespace ClipBridgeShell_CS.Services;
@@ -88,13 +89,11 @@ public sealed class LocalSettingsService
             var json = JsonSerializer.Serialize(
                 preferences,
                 HostPreferencesJsonContext.Default.HostPreferences);
-            var temporaryPath = SettingsPath + ".tmp";
-            await File.WriteAllTextAsync(
-                temporaryPath,
+            await AtomicFileWriter.WriteAllTextAtomicAsync(
+                SettingsPath,
                 json,
-                Encoding.UTF8,
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
                 cancellationToken).ConfigureAwait(false);
-            File.Move(temporaryPath, SettingsPath, overwrite: true);
             Volatile.Write(ref _current, preferences);
             Changed?.Invoke(this, preferences);
         }

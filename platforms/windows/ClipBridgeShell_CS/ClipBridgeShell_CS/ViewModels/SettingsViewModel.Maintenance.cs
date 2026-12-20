@@ -368,6 +368,7 @@ public sealed partial class SettingsViewModel
             Core.State.ToString(),
             _policyStore.Current,
             stats);
+        summary += App.GetService<Services.DiagnosticsLedgerService>().BuildHumanSummarySection();
         var result = await _clipboard.WriteInternalTextAsync(summary).ConfigureAwait(true);
         if (result.Succeeded)
         {

@@ -68,6 +68,36 @@ public sealed partial class SettingsPage : Page
     private async void OnOpenDataDirectoryClick(object sender, RoutedEventArgs e) =>
         await ViewModel.OpenDataDirectoryAsync();
 
+    private async void OnExportPreferencesClick(object sender, RoutedEventArgs e)
+    {
+        if (App.MainWindow is null) return;
+        var picker = new Windows.Storage.Pickers.FileSavePicker
+        {
+            SuggestedFileName = "clipbridge-preferences",
+            DefaultFileExtension = ".json",
+        };
+        picker.FileTypeChoices.Add("ClipBridge Preferences", new List<string> { ".json" });
+        InitializePicker(picker, App.MainWindow);
+        var file = await picker.PickSaveFileAsync();
+        if (file is not null)
+        {
+            await ViewModel.ExportPreferencesToFileAsync(file.Path);
+        }
+    }
+
+    private async void OnImportPreferencesClick(object sender, RoutedEventArgs e)
+    {
+        if (App.MainWindow is null) return;
+        var picker = new Windows.Storage.Pickers.FileOpenPicker();
+        picker.FileTypeFilter.Add(".json");
+        InitializePicker(picker, App.MainWindow);
+        var file = await picker.PickSingleFileAsync();
+        if (file is not null)
+        {
+            await ViewModel.ImportPreferencesFromFileAsync(file.Path);
+        }
+    }
+
     private async void OnClearCacheClick(object sender, RoutedEventArgs e)
     {
         var result = await ConfirmAsync(

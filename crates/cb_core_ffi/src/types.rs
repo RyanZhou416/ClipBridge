@@ -71,6 +71,22 @@ pub struct HealthSnapshot {
 	pub active_transfer_tasks: u32,
 }
 
+/// 单个子系统的零隐私数字资源估算。
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SubsystemEstimate {
+	pub name: String,
+	pub count: u64,
+	pub bytes: u64,
+}
+
+/// 无锁零隐私诊断账本快照（只含数量与字节估算，不含内容/路径/密钥）。
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CoreDiagnosticsSnapshot {
+	pub core_version: String,
+	pub phase: CorePhase,
+	pub uptime_ms: u64,
+	pub subsystems: Vec<SubsystemEstimate>,
+}
 /// `shutdown` 返回的关闭报告。
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ShutdownReport {
@@ -300,6 +316,26 @@ impl From<HealthSnapshot> for core_api::HealthSnapshot {
 	}
 }
 
+impl From<core_api::SubsystemEstimate> for SubsystemEstimate {
+	fn from(value: core_api::SubsystemEstimate) -> Self {
+		Self {
+			name: value.name,
+			count: value.count,
+			bytes: value.bytes,
+		}
+	}
+}
+
+impl From<core_api::CoreDiagnosticsSnapshot> for CoreDiagnosticsSnapshot {
+	fn from(value: core_api::CoreDiagnosticsSnapshot) -> Self {
+		Self {
+			core_version: value.core_version,
+			phase: value.phase.into(),
+			uptime_ms: value.uptime_ms,
+			subsystems: value.subsystems.into_iter().map(Into::into).collect(),
+		}
+	}
+}
 impl From<core_api::ShutdownReport> for ShutdownReport {
 	fn from(value: core_api::ShutdownReport) -> Self {
 		Self {

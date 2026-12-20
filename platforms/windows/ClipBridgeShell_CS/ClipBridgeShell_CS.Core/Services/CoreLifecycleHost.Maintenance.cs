@@ -62,4 +62,20 @@ public sealed partial class CoreLifecycleHost
             throw;
         }
     }
+
+    /// <summary>
+    /// Lock-free Zero-PII <c>diagnostics_snapshot</c> read. Never takes the lifecycle lock.
+    /// </summary>
+    public NativeCore.CoreDiagnosticsSnapshot GetDiagnosticsSnapshot()
+    {
+        try
+        {
+            return RequireClient().DiagnosticsSnapshot();
+        }
+        catch (Exception error)
+        {
+            RecordError(error);
+            throw;
+        }
+    }
 }

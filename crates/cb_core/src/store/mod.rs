@@ -14,6 +14,7 @@ use crate::sync::merge::lww_wins;
 use crate::sync::oplog::{decrypt_oplog_payload, format_op_id, OpAadMeta};
 use crate::util::hlc::Hlc;
 
+pub use crate::util::path::{create_staging, write_atomic};
 pub mod blobs;
 pub mod clipboard_read;
 pub mod clipboard_write;

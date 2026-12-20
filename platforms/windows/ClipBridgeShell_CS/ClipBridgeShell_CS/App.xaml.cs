@@ -397,6 +397,8 @@ public partial class App : Application
         services.AddSingleton(new LocalSettingsService(paths.AppDataDir));
         services.AddSingleton<LocalizationService>();
         services.AddSingleton(new LogStoreBridge(paths.LogDir));
+        services.AddSingleton<BoundedOperationRunner>();
+        services.AddSingleton<DiagnosticsLedgerService>();
 
         // M5.2-M5.8 stores/event pipeline, clipboard, transfers, power signals, Monaco host.
         services.AddSingleton<HistoryStore>();

@@ -401,6 +401,20 @@
                             Content="{x:Bind ViewModel.UiText.OpenDataDirectoryButton, Mode=OneWay}" />
                     </ctk:SettingsCard>
 
+                    <ctk:SettingsCard
+                        l:Uids.Uid="Settings_PortablePrefs_SettingsCard"
+                        HeaderIcon="{ui:FontIcon Glyph=&#xE898;}"
+                        HorizontalAlignment="Stretch">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button
+                                l:Uids.Uid="Settings_ExportPrefs_Button"
+                                Click="OnExportPreferencesClick" />
+                            <Button
+                                l:Uids.Uid="Settings_ImportPrefs_Button"
+                                Click="OnImportPreferencesClick" />
+                        </StackPanel>
+                    </ctk:SettingsCard>
+
                     <TextBlock
                         IsTextSelectionEnabled="True"
                         Opacity="0.85"
