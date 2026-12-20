@@ -83,7 +83,7 @@ allow = [
 confidence-threshold = 0.8
 
 # 工作区内的私有 crate 不强制 license 元数据（第三方 crate 仍然强制）
-# 后续建议：给四个 crate 的 manifest 加 `license.workspace = true`
+# 工作区 crate 统一使用根目录 `LICENSE`（MITNC-1.0 / LicenseRef-MITNC-1.0，`license-file.workspace = true`）
 [licenses.private]
 ignore = true
 

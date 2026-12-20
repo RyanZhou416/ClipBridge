@@ -1,5 +1,7 @@
 # ClipBridge
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
 跨平台个人多设备数据交换项目（剪贴板实时同步 + 定向文件传输）；当前代码状态见 [`STATUS.md`](STATUS.md)。**架构与详细规格**：顶层总览见 [架构设计](<docs/architecture.md>)、[ADR-012](<docs/adr/012-architecture-reset.md>) 与 [工程实施计划](<docs/engineering-plan.md>)，完整可实施规格见根目录主文档（[项目总纲与线协议](<ClipBridge项目文档.md>)、[Rust 核心规格](<ClipBridge项目核心文档.md>)、[Windows 外壳规格](<ClipBridge项目Windows外壳文档.md>)、[macOS 外壳规格](<ClipBridge项目MacOS外壳文档.md>)）。
 
 > 当前仓库代码正准备按目标架构原地重构（Core + Windows 先行；Android/macOS 功能开发暂缓）；下文构建前置记录的是当前仓库树的操作命令，重置后统一收敛为 `crates/cb_core_ffi`（`UniFFI` 生成多端绑定 + 零拷贝数据面）。
@@ -44,3 +46,7 @@
 ### Windows 启动耗时测量
 
 - 使用 `scripts/measure-startup.ps1`；参数、A/B 方法与测量注意事项见 `scripts/README.md`。
+
+## 许可协议
+
+本项目采用 [MIT + NO CLAUDE License (`MITNC-1.0`)](LICENSE)（SPDX: `LicenseRef-MITNC-1.0`）发布。第三方依赖的许可声明见 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)。

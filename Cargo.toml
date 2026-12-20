@@ -11,7 +11,7 @@ members = [
 edition = "2021"
 authors = ["Ryan Zhou <zxr1269335000@gmail.com>"]
 description = "A cross-platform clipboard sync tool."
-license = "MIT"
+license-file = "LICENSE"
 repository = "https://github.com/RyanZhou416/ClipBridge"
 version = "0.1.0"
 
