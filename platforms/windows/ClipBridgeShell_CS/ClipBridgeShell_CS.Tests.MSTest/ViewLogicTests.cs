@@ -134,13 +134,60 @@ public sealed class ViewLogicTests
         Assert.AreEqual("-45s", ChartCurveMath.FormatLookbackAgo(45));
         Assert.AreEqual("-3.5m", ChartCurveMath.FormatLookbackAgo(210));
         Assert.AreEqual("-60m", ChartCurveMath.FormatLookbackAgo(3600));
+        Assert.AreEqual("-1.5h", ChartCurveMath.FormatLookbackAgo(5400));
+        Assert.AreEqual("-24h", ChartCurveMath.FormatLookbackAgo(86400));
+        Assert.AreEqual("-1.5d", ChartCurveMath.FormatLookbackAgo(129600));
+        Assert.AreEqual("-7d", ChartCurveMath.FormatLookbackAgo(7 * 86400));
     }
 
-    private static NativeCore.HistoryItem MakeHistory(string id, long createdAtMs, ulong totalBytes) =>
+    [TestMethod]
+    public void DashboardChartSeries_ProducesDualSeriesTimeWindowsAndLiveResourceSeries()
+    {
+        Assert.AreEqual(60L * 60L * 1000L, DashboardChartSeries.GetWindowMs(DashboardTimeWindow.OneHour));
+        Assert.AreEqual(24L * 60L * 60L * 1000L, DashboardChartSeries.GetWindowMs(DashboardTimeWindow.TwentyFourHours));
+        Assert.AreEqual(7L * 24L * 60L * 60L * 1000L, DashboardChartSeries.GetWindowMs(DashboardTimeWindow.SevenDays));
+
+        var now = 1_700_000_000_000L;
+        var history = new[]
+        {
+            MakeHistory("txt", now - 20_000, 1024, NativeCore.ItemKind.Text),
+            MakeHistory("img", now - 10_000, 8192, NativeCore.ItemKind.Image),
+        };
+        var resources = new[]
+        {
+            new ResourceSamplePoint(now - 9_000, 200L * 1024 * 1024, 128L * 1024, 1500),
+            new ResourceSamplePoint(now - 6_000, 210L * 1024 * 1024, 256L * 1024, 1520),
+            new ResourceSamplePoint(now, 220L * 1024 * 1024, 512L * 1024, 1530),
+        };
+
+        var snapshot = DashboardChartSeries.Build(
+            history,
+            Array.Empty<NativeCore.TransferTask>(),
+            now,
+            bucketCount: DashboardChartSeries.GetBucketCount(DashboardTimeWindow.TwentyFourHours),
+            windowMs: DashboardChartSeries.GetWindowMs(DashboardTimeWindow.TwentyFourHours),
+            resourceSamples: resources);
+
+        Assert.AreEqual(24, snapshot.CacheBytesSeries.SecondaryRawBuckets!.Count);
+        Assert.AreEqual(24, snapshot.ActivitySeries.SecondaryRawBuckets!.Count);
+        Assert.AreEqual(1.0, snapshot.ActivitySeries.SecondaryRawBuckets.Sum(), 0.001);
+        Assert.AreEqual(3, snapshot.ResourceSeries.RawBuckets.Count);
+        Assert.AreEqual(3, snapshot.ResourceSeries.SecondaryRawBuckets!.Count);
+        Assert.AreEqual(9_000L, snapshot.ResourceSeries.WindowMs);
+        Assert.AreEqual("Process", snapshot.ResourceSeries.PrimarySeriesLabel);
+        Assert.AreEqual("Core", snapshot.ResourceSeries.SecondarySeriesLabel);
+        Assert.IsTrue(snapshot.ResourceSeries.CeilingValue >= 220.0 * 1024 * 1024);
+    }
+
+    private static NativeCore.HistoryItem MakeHistory(
+        string id,
+        long createdAtMs,
+        ulong totalBytes,
+        NativeCore.ItemKind kind = NativeCore.ItemKind.Text) =>
         new(
             id,
             "space-1",
-            NativeCore.ItemKind.Text,
+            kind,
             "origin-1",
             createdAtMs,
             totalBytes,

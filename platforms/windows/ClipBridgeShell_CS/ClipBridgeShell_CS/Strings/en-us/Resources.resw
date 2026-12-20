@@ -1313,4 +1313,46 @@
   <data name="Settings_LocalMcpWrite_SettingsCard.Description" xml:space="preserve">
     <value>Limits writes to plain UTF-8 text (&lt;= 64 KiB) and is never enabled by imported preference files</value>
   </data>
+  <data name="HomePage_TelemetrySectionTitle.Text" xml:space="preserve">
+    <value>Telemetry &amp; runtime</value>
+  </data>
+  <data name="HomePage_HealthMemLabel.Text" xml:space="preserve">
+    <value>Process memory &amp; handles</value>
+  </data>
+  <data name="HomePage_HealthCoreLabel.Text" xml:space="preserve">
+    <value>Core ledger</value>
+  </data>
+  <data name="HomePage_HealthOpsLabel.Text" xml:space="preserve">
+    <value>Bounded runner</value>
+  </data>
+  <data name="HomePage_HealthMcpLabel.Text" xml:space="preserve">
+    <value>Local MCP bridge</value>
+  </data>
+  <data name="HomePage_ChartResourceTitle.Text" xml:space="preserve">
+    <value>Runtime &amp; Core memory</value>
+  </data>
+  <data name="HomePage_LegendCacheTotal.Text" xml:space="preserve">
+    <value>Cumulative</value>
+  </data>
+  <data name="HomePage_LegendCacheDelta.Text" xml:space="preserve">
+    <value>Slot delta</value>
+  </data>
+  <data name="HomePage_LegendActivityAll.Text" xml:space="preserve">
+    <value>All items</value>
+  </data>
+  <data name="HomePage_LegendActivityRich.Text" xml:space="preserve">
+    <value>Images &amp; files</value>
+  </data>
+  <data name="HomePage_LegendTransferTotal.Text" xml:space="preserve">
+    <value>Planned</value>
+  </data>
+  <data name="HomePage_LegendTransferDone.Text" xml:space="preserve">
+    <value>Completed</value>
+  </data>
+  <data name="HomePage_LegendResourceProc.Text" xml:space="preserve">
+    <value>Process private</value>
+  </data>
+  <data name="HomePage_LegendResourceCore.Text" xml:space="preserve">
+    <value>Core subsystems</value>
+  </data>
 </root>

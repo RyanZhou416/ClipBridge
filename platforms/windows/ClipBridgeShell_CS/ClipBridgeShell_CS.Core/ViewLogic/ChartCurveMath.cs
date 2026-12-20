@@ -236,7 +236,8 @@ public static class ChartCurveMath
     }
 
     /// <summary>
-    /// Formats a relative lookback timestamp (e.g. 0s -> "Now", 12m -> "-12m", 90s -> "-1.5m").
+    /// Formats a relative lookback timestamp across seconds, minutes, hours, and days
+    /// (e.g. 0s -> "Now", 45s -> "-45s", 90s -> "-1.5m", 3600s -> "-60m", 86400s -> "-24h", 604800s -> "-7d").
     /// </summary>
     public static string FormatLookbackAgo(double secondsAgo)
     {
@@ -250,16 +251,44 @@ public static class ChartCurveMath
             return $"-{(int)Math.Round(secondsAgo)}s";
         }
 
-        var minutes = secondsAgo / 60.0;
-        if (minutes < 10.0)
+        if (secondsAgo <= 3600.0)
         {
-            var rounded = Math.Round(minutes, 1);
-            return Math.Abs(rounded - Math.Round(rounded)) < 0.05
-                ? $"-{(int)Math.Round(rounded)}m"
-                : $"-{rounded:0.0}m";
+            var minutes = secondsAgo / 60.0;
+            if (minutes < 10.0)
+            {
+                var rounded = Math.Round(minutes, 1);
+                return Math.Abs(rounded - Math.Round(rounded)) < 0.05
+                    ? $"-{(int)Math.Round(rounded)}m"
+                    : $"-{rounded:0.0}m";
+            }
+
+            return $"-{(int)Math.Round(minutes)}m";
         }
 
-        return $"-{(int)Math.Round(minutes)}m";
+        if (secondsAgo <= 86400.0)
+        {
+            var hours = secondsAgo / 3600.0;
+            if (hours < 10.0)
+            {
+                var rounded = Math.Round(hours, 1);
+                return Math.Abs(rounded - Math.Round(rounded)) < 0.05
+                    ? $"-{(int)Math.Round(rounded)}h"
+                    : $"-{rounded:0.0}h";
+            }
+
+            return $"-{(int)Math.Round(hours)}h";
+        }
+
+        var days = secondsAgo / 86400.0;
+        if (days < 7.0)
+        {
+            var rounded = Math.Round(days, 1);
+            return Math.Abs(rounded - Math.Round(rounded)) < 0.05
+                ? $"-{(int)Math.Round(rounded)}d"
+                : $"-{rounded:0.0}d";
+        }
+
+        return $"-{(int)Math.Round(days)}d";
     }
 
     private static int FindSegmentIndex(IReadOnlyList<NormalizedPoint> points, double x)

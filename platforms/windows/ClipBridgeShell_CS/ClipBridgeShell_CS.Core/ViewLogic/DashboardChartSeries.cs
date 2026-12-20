@@ -10,6 +10,19 @@ public enum ChartValueKind
     CountPerSlot,
 }
 
+public enum DashboardTimeWindow
+{
+    OneHour,
+    TwentyFourHours,
+    SevenDays,
+}
+
+public readonly record struct ResourceSamplePoint(
+    long TimestampMs,
+    long ProcessPrivateBytes,
+    long CoreSubsystemsBytes,
+    int HandleCount);
+
 public sealed record ChartSeriesSnapshot(
     IReadOnlyList<double> RawBuckets,
     IReadOnlyList<NormalizedPoint> PolylinePoints,
@@ -20,7 +33,12 @@ public sealed record ChartSeriesSnapshot(
     double LatestValue = 0,
     string LatestLabel = "",
     long WindowMs = 60L * 60L * 1000L,
-    ChartValueKind ValueKind = ChartValueKind.Bytes)
+    ChartValueKind ValueKind = ChartValueKind.Bytes,
+    IReadOnlyList<double>? SecondaryRawBuckets = null,
+    IReadOnlyList<NormalizedPoint>? SecondaryPolylinePoints = null,
+    string PrimarySeriesLabel = "",
+    string SecondarySeriesLabel = "",
+    string SecondaryLatestLabel = "")
 {
     public string FormatValue(double rawValue)
     {
@@ -34,23 +52,40 @@ public sealed record ChartSeriesSnapshot(
 public sealed record DashboardChartsSnapshot(
     ChartSeriesSnapshot CacheBytesSeries,
     ChartSeriesSnapshot ActivitySeries,
-    ChartSeriesSnapshot TransferSeries);
+    ChartSeriesSnapshot TransferSeries,
+    ChartSeriesSnapshot ResourceSeries);
 
 /// <summary>
-/// Pure time-bucketing and coordinate projection for the 3 HomePage telemetry
-/// sparklines (cache footprint, clipboard activity, and transfer throughput/bytes).
+/// Pure time-bucketing and coordinate projection for the 4 HomePage dual-series
+/// telemetry charts (cache footprint, clipboard activity, transfer throughput/bytes,
+/// and live process/Core resource memory).
 /// Keeps geometry math out of WinUI code-behind so every edge case is unit-tested.
 /// </summary>
 public static class DashboardChartSeries
 {
     public const int DefaultBuckets = 16;
 
+    public static long GetWindowMs(DashboardTimeWindow window) => window switch
+    {
+        DashboardTimeWindow.TwentyFourHours => 24L * 60L * 60L * 1000L,
+        DashboardTimeWindow.SevenDays => 7L * 24L * 60L * 60L * 1000L,
+        _ => 60L * 60L * 1000L,
+    };
+
+    public static int GetBucketCount(DashboardTimeWindow window) => window switch
+    {
+        DashboardTimeWindow.TwentyFourHours => 24,
+        DashboardTimeWindow.SevenDays => 28,
+        _ => DefaultBuckets,
+    };
+
     public static DashboardChartsSnapshot Build(
         IReadOnlyList<NativeCore.HistoryItem> history,
         IReadOnlyList<NativeCore.TransferTask> transfers,
         long nowUnixMs,
         int bucketCount = DefaultBuckets,
-        long windowMs = 60L * 60L * 1000L)
+        long windowMs = 60L * 60L * 1000L,
+        IReadOnlyList<ResourceSamplePoint>? resourceSamples = null)
     {
         ArgumentNullException.ThrowIfNull(history);
         ArgumentNullException.ThrowIfNull(transfers);
@@ -65,8 +100,10 @@ public static class DashboardChartSeries
         }
 
         var activityBuckets = new double[bucketCount];
+        var richActivityBuckets = new double[bucketCount];
         var cacheDeltaBuckets = new double[bucketCount];
         var transferBuckets = new double[bucketCount];
+        var transferDoneBuckets = new double[bucketCount];
         var windowStart = nowUnixMs - windowMs;
         var stepMs = (double)windowMs / bucketCount;
 
@@ -82,6 +119,11 @@ public static class DashboardChartSeries
 
             var idx = Math.Clamp((int)((item.CreatedMs - windowStart) / stepMs), 0, bucketCount - 1);
             activityBuckets[idx] += 1.0;
+            if (item.Kind != NativeCore.ItemKind.Text)
+            {
+                richActivityBuckets[idx] += 1.0;
+            }
+
             cacheDeltaBuckets[idx] += bytes;
         }
 
@@ -100,6 +142,7 @@ public static class DashboardChartSeries
                 ? 0
                 : Math.Clamp((int)((ts - windowStart) / stepMs), 0, bucketCount - 1);
             transferBuckets[idx] += (double)Math.Max(task.BytesDone, task.BytesTotal);
+            transferDoneBuckets[idx] += (double)task.BytesDone;
         }
 
         var cachePeak = cacheBuckets.Max();
@@ -113,6 +156,11 @@ public static class DashboardChartSeries
         var cacheLatest = cacheBuckets[^1];
         var activityLatest = activityBuckets[^1];
         var transferLatest = transferBuckets[^1];
+        var cacheDeltaLatest = cacheDeltaBuckets[^1];
+        var richActivityLatest = richActivityBuckets[^1];
+        var transferDoneLatest = transferDoneBuckets[^1];
+
+        var resourceSeries = BuildResourceSeries(resourceSamples);
 
         return new DashboardChartsSnapshot(
             CacheBytesSeries: new ChartSeriesSnapshot(
@@ -125,7 +173,12 @@ public static class DashboardChartSeries
                 cacheLatest,
                 DisplayFormatters.FormatBytes((ulong)Math.Max(0, Math.Round(cacheLatest))),
                 windowMs,
-                ChartValueKind.Bytes),
+                ChartValueKind.Bytes,
+                cacheDeltaBuckets,
+                NormalizeToUnitBox(cacheDeltaBuckets, cacheCeiling.Value),
+                "Total",
+                "Delta",
+                DisplayFormatters.FormatBytes((ulong)Math.Max(0, Math.Round(cacheDeltaLatest)))),
             ActivitySeries: new ChartSeriesSnapshot(
                 activityBuckets,
                 NormalizeToUnitBox(activityBuckets, activityCeiling.Value),
@@ -136,7 +189,12 @@ public static class DashboardChartSeries
                 activityLatest,
                 $"{(int)Math.Round(activityLatest)} / slot",
                 windowMs,
-                ChartValueKind.CountPerSlot),
+                ChartValueKind.CountPerSlot,
+                richActivityBuckets,
+                NormalizeToUnitBox(richActivityBuckets, activityCeiling.Value),
+                "All",
+                "Rich",
+                $"{(int)Math.Round(richActivityLatest)} / slot"),
             TransferSeries: new ChartSeriesSnapshot(
                 transferBuckets,
                 NormalizeToUnitBox(transferBuckets, transferCeiling.Value),
@@ -147,7 +205,88 @@ public static class DashboardChartSeries
                 transferLatest,
                 DisplayFormatters.FormatBytes((ulong)Math.Max(0, Math.Round(transferLatest))),
                 windowMs,
-                ChartValueKind.Bytes));
+                ChartValueKind.Bytes,
+                transferDoneBuckets,
+                NormalizeToUnitBox(transferDoneBuckets, transferCeiling.Value),
+                "Total",
+                "Done",
+                DisplayFormatters.FormatBytes((ulong)Math.Max(0, Math.Round(transferDoneLatest)))),
+            ResourceSeries: resourceSeries);
+    }
+
+    /// <summary>
+    /// Projects live Zero-PII process private memory (primary) and Rust Core
+    /// subsystem footprint (secondary) into a smooth telemetry chart series.
+    /// </summary>
+    public static ChartSeriesSnapshot BuildResourceSeries(IReadOnlyList<ResourceSamplePoint>? samples)
+    {
+        if (samples is null || samples.Count == 0)
+        {
+            var zeros = new double[] { 0.0, 0.0 };
+            var zeroCeil = ChartCurveMath.ComputeByteCeiling(0, minBytes: 64.0 * 1024.0 * 1024.0);
+            return new ChartSeriesSnapshot(
+                zeros,
+                NormalizeToUnitBox(zeros, zeroCeil.Value),
+                0.0,
+                "0 B",
+                zeroCeil.Value,
+                zeroCeil.Label,
+                0.0,
+                "0 B",
+                60_000L,
+                ChartValueKind.Bytes,
+                zeros,
+                NormalizeToUnitBox(zeros, zeroCeil.Value),
+                "Process",
+                "Core",
+                "0 B");
+        }
+
+        double[] processValues;
+        double[] coreValues;
+        long spanMs;
+        if (samples.Count == 1)
+        {
+            var p = Math.Max(0.0, samples[0].ProcessPrivateBytes);
+            var c = Math.Max(0.0, samples[0].CoreSubsystemsBytes);
+            processValues = new[] { p, p };
+            coreValues = new[] { c, c };
+            spanMs = 3_000L;
+        }
+        else
+        {
+            processValues = new double[samples.Count];
+            coreValues = new double[samples.Count];
+            for (var i = 0; i < samples.Count; i++)
+            {
+                processValues[i] = Math.Max(0.0, samples[i].ProcessPrivateBytes);
+                coreValues[i] = Math.Max(0.0, samples[i].CoreSubsystemsBytes);
+            }
+
+            spanMs = Math.Max(3_000L, samples[^1].TimestampMs - samples[0].TimestampMs);
+        }
+
+        var peak = Math.Max(processValues.Max(), coreValues.Max());
+        var ceiling = ChartCurveMath.ComputeByteCeiling(peak, minBytes: 64.0 * 1024.0 * 1024.0);
+        var latestProc = processValues[^1];
+        var latestCore = coreValues[^1];
+
+        return new ChartSeriesSnapshot(
+            processValues,
+            NormalizeToUnitBox(processValues, ceiling.Value),
+            peak,
+            DisplayFormatters.FormatBytes((ulong)Math.Max(0, Math.Round(peak))),
+            ceiling.Value,
+            ceiling.Label,
+            latestProc,
+            DisplayFormatters.FormatBytes((ulong)Math.Max(0, Math.Round(latestProc))),
+            spanMs,
+            ChartValueKind.Bytes,
+            coreValues,
+            NormalizeToUnitBox(coreValues, ceiling.Value),
+            "Process",
+            "Core",
+            DisplayFormatters.FormatBytes((ulong)Math.Max(0, Math.Round(latestCore))));
     }
 
     /// <summary>

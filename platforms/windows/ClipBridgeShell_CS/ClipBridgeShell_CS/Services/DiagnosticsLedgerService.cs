@@ -8,6 +8,16 @@ using ClipBridgeShell_CS.Core.ViewLogic;
 
 namespace ClipBridgeShell_CS.Services;
 
+public readonly record struct LiveHealthSample(
+    long TimestampMs,
+    long ProcessPrivateBytes,
+    int HandleCount,
+    bool CoreAvailable,
+    long CoreSubsystemsBytes,
+    int CoreSubsystemCount,
+    long CoreUptimeMs,
+    BoundedRunnerSnapshot BoundedOps);
+
 /// <summary>
 /// Aggregates Zero-PII numeric diagnostics from Rust Core (via lock-free
 /// <c>diagnostics_snapshot</c>), Shell <see cref="BoundedOperationRunner"/>,
@@ -23,6 +33,56 @@ public sealed class DiagnosticsLedgerService
     {
         _core = core;
         _boundedRunner = boundedRunner;
+    }
+
+    public LiveHealthSample CaptureLiveSample()
+    {
+        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        long privateBytes = 0;
+        var handleCount = 0;
+        try
+        {
+            using var proc = Process.GetCurrentProcess();
+            proc.Refresh();
+            privateBytes = Math.Max(0, proc.PrivateMemorySize64);
+            handleCount = Math.Max(0, proc.HandleCount);
+        }
+        catch (Exception)
+        {
+        }
+
+        var bounded = _boundedRunner.GetSnapshot();
+        var coreAvailable = false;
+        long coreBytes = 0;
+        var coreSubCount = 0;
+        long coreUptimeMs = 0;
+        if (_core.State == CoreState.Ready)
+        {
+            try
+            {
+                var diag = _core.GetDiagnosticsSnapshot();
+                coreAvailable = true;
+                coreUptimeMs = (long)diag.UptimeMs;
+                foreach (var sub in diag.Subsystems)
+                {
+                    coreSubCount++;
+                    coreBytes += (long)sub.Bytes;
+                }
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        return new LiveHealthSample(
+            nowMs,
+            privateBytes,
+            handleCount,
+            coreAvailable,
+            coreBytes,
+            coreSubCount,
+            coreUptimeMs,
+            bounded);
     }
 
     public string BuildHumanSummarySection()

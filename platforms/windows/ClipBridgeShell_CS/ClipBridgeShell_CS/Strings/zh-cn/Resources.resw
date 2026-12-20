@@ -1313,4 +1313,46 @@
   <data name="Settings_LocalMcpWrite_SettingsCard.Description" xml:space="preserve">
     <value>仅允许写入不超过 64 KiB 的纯文本（且不会通过配置导入自动开启）</value>
   </data>
+  <data name="HomePage_TelemetrySectionTitle.Text" xml:space="preserve">
+    <value>遥测与运行态势</value>
+  </data>
+  <data name="HomePage_HealthMemLabel.Text" xml:space="preserve">
+    <value>进程内存与句柄</value>
+  </data>
+  <data name="HomePage_HealthCoreLabel.Text" xml:space="preserve">
+    <value>Core 资源账本</value>
+  </data>
+  <data name="HomePage_HealthOpsLabel.Text" xml:space="preserve">
+    <value>有界工作器</value>
+  </data>
+  <data name="HomePage_HealthMcpLabel.Text" xml:space="preserve">
+    <value>本地 MCP 桥接</value>
+  </data>
+  <data name="HomePage_ChartResourceTitle.Text" xml:space="preserve">
+    <value>运行内存与内核占用</value>
+  </data>
+  <data name="HomePage_LegendCacheTotal.Text" xml:space="preserve">
+    <value>累计容量</value>
+  </data>
+  <data name="HomePage_LegendCacheDelta.Text" xml:space="preserve">
+    <value>时段新增</value>
+  </data>
+  <data name="HomePage_LegendActivityAll.Text" xml:space="preserve">
+    <value>全部条目</value>
+  </data>
+  <data name="HomePage_LegendActivityRich.Text" xml:space="preserve">
+    <value>图片与文件</value>
+  </data>
+  <data name="HomePage_LegendTransferTotal.Text" xml:space="preserve">
+    <value>总流量</value>
+  </data>
+  <data name="HomePage_LegendTransferDone.Text" xml:space="preserve">
+    <value>已完成</value>
+  </data>
+  <data name="HomePage_LegendResourceProc.Text" xml:space="preserve">
+    <value>进程私有内存</value>
+  </data>
+  <data name="HomePage_LegendResourceCore.Text" xml:space="preserve">
+    <value>Core 子系统</value>
+  </data>
 </root>

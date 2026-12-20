@@ -15,6 +15,8 @@
             <SolidColorBrush x:Key="ChartCacheAccentBrush" Color="#FF4BA3F5" />
             <SolidColorBrush x:Key="ChartActivityAccentBrush" Color="#FF3EC68A" />
             <SolidColorBrush x:Key="ChartTransferAccentBrush" Color="#FFB784F7" />
+            <SolidColorBrush x:Key="ChartResourceAccentBrush" Color="#FFF5A623" />
+            <SolidColorBrush x:Key="ChartSecondaryStrokeBrush" Color="#A6E2E8F0" />
         </ResourceDictionary>
 
         <ResourceDictionary x:Key="Dark">
@@ -28,6 +30,8 @@
             <SolidColorBrush x:Key="ChartCacheAccentBrush" Color="#FF4BA3F5" />
             <SolidColorBrush x:Key="ChartActivityAccentBrush" Color="#FF3EC68A" />
             <SolidColorBrush x:Key="ChartTransferAccentBrush" Color="#FFB784F7" />
+            <SolidColorBrush x:Key="ChartResourceAccentBrush" Color="#FFF5A623" />
+            <SolidColorBrush x:Key="ChartSecondaryStrokeBrush" Color="#A6E2E8F0" />
         </ResourceDictionary>
 
         <ResourceDictionary x:Key="Light">
@@ -42,6 +46,8 @@
             <SolidColorBrush x:Key="ChartCacheAccentBrush" Color="#FF0067C0" />
             <SolidColorBrush x:Key="ChartActivityAccentBrush" Color="#FF0F7B55" />
             <SolidColorBrush x:Key="ChartTransferAccentBrush" Color="#FF7A3CC9" />
+            <SolidColorBrush x:Key="ChartResourceAccentBrush" Color="#FFB76E00" />
+            <SolidColorBrush x:Key="ChartSecondaryStrokeBrush" Color="#99334155" />
         </ResourceDictionary>
     </ResourceDictionary.ThemeDictionaries>
 </ResourceDictionary>

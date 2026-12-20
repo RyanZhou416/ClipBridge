@@ -31,6 +31,13 @@ public sealed partial class TelemetryChart : UserControl
             typeof(TelemetryChart),
             new PropertyMetadata(null, OnBrushChanged));
 
+    public static readonly DependencyProperty SecondarySeriesBrushProperty =
+        DependencyProperty.Register(
+            nameof(SecondarySeriesBrush),
+            typeof(Brush),
+            typeof(TelemetryChart),
+            new PropertyMetadata(null, OnBrushChanged));
+
     private ChartSeriesSnapshot? _renderedSeries;
     private double _renderedWidth = -1;
     private double _renderedHeight = -1;
@@ -53,6 +60,12 @@ public sealed partial class TelemetryChart : UserControl
     {
         get => (Brush?)GetValue(SeriesBrushProperty);
         set => SetValue(SeriesBrushProperty, value);
+    }
+
+    public Brush? SecondarySeriesBrush
+    {
+        get => (Brush?)GetValue(SecondarySeriesBrushProperty);
+        set => SetValue(SecondarySeriesBrushProperty, value);
     }
 
     private static void OnVisualInputChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
@@ -107,6 +120,12 @@ public sealed partial class TelemetryChart : UserControl
 
     private void ApplyAccentBrush()
     {
+        if (SecondarySeriesBrush is not null)
+        {
+            SecondaryCurvePath.Stroke = SecondarySeriesBrush;
+            SecondaryHoverDot.Fill = SecondarySeriesBrush;
+        }
+
         var color = ResolveAccentColor();
         if (color == _renderedColor && CurvePath.Stroke is not null)
         {
@@ -153,6 +172,7 @@ public sealed partial class TelemetryChart : UserControl
         if (series is null || series.PolylinePoints.Count < 2)
         {
             CurvePath.Data = null;
+            SecondaryCurvePath.Data = null;
             AreaPath.Data = null;
             EndDot.Visibility = Visibility.Collapsed;
             CeilingLabelText.Text = string.Empty;
@@ -199,6 +219,37 @@ public sealed partial class TelemetryChart : UserControl
         var areaGeo = new PathGeometry();
         areaGeo.Figures.Add(areaFigure);
         AreaPath.Data = areaGeo;
+
+        if (series.SecondaryPolylinePoints is { Count: >= 2 } secondaryPoints)
+        {
+            var secSegments = ChartCurveMath.BuildCubicSegments(secondaryPoints);
+            if (secSegments.Count > 0)
+            {
+                var secFirst = MapPoint(secSegments[0].Start);
+                var secFigure = new PathFigure { StartPoint = secFirst, IsClosed = false, IsFilled = false };
+                foreach (var seg in secSegments)
+                {
+                    secFigure.Segments.Add(new BezierSegment
+                    {
+                        Point1 = MapPoint(seg.Control1),
+                        Point2 = MapPoint(seg.Control2),
+                        Point3 = MapPoint(seg.End),
+                    });
+                }
+
+                var secGeo = new PathGeometry();
+                secGeo.Figures.Add(secFigure);
+                SecondaryCurvePath.Data = secGeo;
+            }
+            else
+            {
+                SecondaryCurvePath.Data = null;
+            }
+        }
+        else
+        {
+            SecondaryCurvePath.Data = null;
+        }
 
         EndDotTransform.X = Math.Clamp(last.X - 3, 0, Math.Max(0, width - 6));
         EndDotTransform.Y = Math.Clamp(last.Y - 3, 0, Math.Max(0, height - 6));
@@ -254,23 +305,29 @@ public sealed partial class TelemetryChart : UserControl
         HoverDotTransform.Y = Math.Clamp(yPx - 4, 0, Math.Max(0, height - 8));
         HoverDot.Visibility = Visibility.Visible;
 
-        var buckets = series.RawBuckets;
-        var rawVal = 0.0;
-        if (buckets.Count >= 2)
+        var rawVal = InterpolateBucket(series.RawBuckets, normX);
+        var agoSeconds = (1.0 - normX) * (series.WindowMs / 1000.0);
+        var agoText = ChartCurveMath.FormatLookbackAgo(agoSeconds);
+        if (series.SecondaryPolylinePoints is { Count: >= 2 } secPts
+            && series.SecondaryRawBuckets is { Count: >= 1 } secRaw)
         {
-            var fIdx = normX * (buckets.Count - 1);
-            var i0 = Math.Clamp((int)Math.Floor(fIdx), 0, buckets.Count - 1);
-            var i1 = Math.Clamp(i0 + 1, 0, buckets.Count - 1);
-            var frac = fIdx - i0;
-            rawVal = buckets[i0] + ((buckets[i1] - buckets[i0]) * frac);
+            var secNormY = ChartCurveMath.EvaluateMonotoneAt(secPts, normX);
+            var secYPx = Math.Clamp(secNormY * height, 3, height - 3);
+            SecondaryHoverDotTransform.X = Math.Clamp(xPx - 3, 0, Math.Max(0, width - 6));
+            SecondaryHoverDotTransform.Y = Math.Clamp(secYPx - 3, 0, Math.Max(0, height - 6));
+            SecondaryHoverDot.Visibility = Visibility.Visible;
+
+            var secVal = InterpolateBucket(secRaw, normX);
+            var pTag = string.IsNullOrWhiteSpace(series.PrimarySeriesLabel) ? string.Empty : $"{series.PrimarySeriesLabel} ";
+            var sTag = string.IsNullOrWhiteSpace(series.SecondarySeriesLabel) ? string.Empty : $"{series.SecondarySeriesLabel} ";
+            HoverReadoutText.Text = $"{agoText} · {pTag}{series.FormatValue(rawVal)} | {sTag}{series.FormatValue(secVal)}";
         }
-        else if (buckets.Count == 1)
+        else
         {
-            rawVal = buckets[0];
+            SecondaryHoverDot.Visibility = Visibility.Collapsed;
+            HoverReadoutText.Text = $"{agoText} · {series.FormatValue(rawVal)}";
         }
 
-        var agoSeconds = (1.0 - normX) * (series.WindowMs / 1000.0);
-        HoverReadoutText.Text = $"{ChartCurveMath.FormatLookbackAgo(agoSeconds)} · {series.FormatValue(rawVal)}";
         HoverReadoutPill.Visibility = Visibility.Visible;
 
         var pillWidth = HoverReadoutPill.ActualWidth > 0 ? HoverReadoutPill.ActualWidth : 108;
@@ -285,6 +342,21 @@ public sealed partial class TelemetryChart : UserControl
     {
         HoverCrosshair.Visibility = Visibility.Collapsed;
         HoverDot.Visibility = Visibility.Collapsed;
+        SecondaryHoverDot.Visibility = Visibility.Collapsed;
         HoverReadoutPill.Visibility = Visibility.Collapsed;
+    }
+
+    private static double InterpolateBucket(IReadOnlyList<double> buckets, double normX)
+    {
+        if (buckets.Count >= 2)
+        {
+            var fIdx = normX * (buckets.Count - 1);
+            var i0 = Math.Clamp((int)Math.Floor(fIdx), 0, buckets.Count - 1);
+            var i1 = Math.Clamp(i0 + 1, 0, buckets.Count - 1);
+            var frac = fIdx - i0;
+            return buckets[i0] + ((buckets[i1] - buckets[i0]) * frac);
+        }
+
+        return buckets.Count == 1 ? buckets[0] : 0.0;
     }
 }

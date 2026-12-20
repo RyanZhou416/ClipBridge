@@ -333,89 +333,255 @@
                             </Border>
                         </Grid>
 
-                        <!-- Retained smooth Hermite telemetry charts (Cache / Activity / Transfers) -->
-                        <Grid ColumnDefinitions="*,*,*" ColumnSpacing="16" Padding="36,0,36,0">
+                        <!-- Interactive 2x2 Telemetry Dashboard + Zero-PII Infrastructure Status Strip -->
+                        <StackPanel Padding="36,0,36,0" Spacing="12">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                <TextBlock
+                                    l:Uids.Uid="HomePage_TelemetrySectionTitle"
+                                    VerticalAlignment="Center"
+                                    FontWeight="SemiBold"
+                                    Style="{ThemeResource SubtitleTextBlockStyle}"
+                                    TextTrimming="CharacterEllipsis" />
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                                    <ToggleButton
+                                        Content="1h"
+                                        Padding="10,4"
+                                        FontSize="12"
+                                        IsChecked="{x:Bind ViewModel.IsWindow1h, Mode=OneWay}"
+                                        Click="OnTimeWindow1hClick" />
+                                    <ToggleButton
+                                        Content="24h"
+                                        Padding="10,4"
+                                        FontSize="12"
+                                        IsChecked="{x:Bind ViewModel.IsWindow24h, Mode=OneWay}"
+                                        Click="OnTimeWindow24hClick" />
+                                    <ToggleButton
+                                        Content="7d"
+                                        Padding="10,4"
+                                        FontSize="12"
+                                        IsChecked="{x:Bind ViewModel.IsWindow7d, Mode=OneWay}"
+                                        Click="OnTimeWindow7dClick" />
+                                </StackPanel>
+                            </Grid>
+
+                            <!-- Zero-PII live infrastructure ledger strip -->
                             <Border
-                                Grid.Column="0"
                                 Background="{x:Bind ViewModel.DisableAcrylicOnStatsCards, Mode=OneWay, Converter={StaticResource AcrylicBrushConverter}}"
-                                Style="{StaticResource ChartContainerStyle}">
-                                <Grid RowDefinitions="Auto,98" RowSpacing="8">
-                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="14,10">
+                                <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="12">
+                                    <StackPanel Grid.Column="0" Spacing="2">
                                         <TextBlock
-                                            l:Uids.Uid="HomePage_ChartCacheTitle.Text"
-                                            FontWeight="SemiBold"
-                                            Style="{ThemeResource BodyStrongTextBlockStyle}"
-                                            TextTrimming="CharacterEllipsis" />
-                                        <TextBlock
-                                            Grid.Column="1"
+                                            l:Uids.Uid="HomePage_HealthMemLabel"
                                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                             Style="{ThemeResource CaptionTextBlockStyle}"
+                                            TextTrimming="CharacterEllipsis" />
+                                        <TextBlock
+                                            FontWeight="SemiBold"
+                                            Style="{ThemeResource BodyTextBlockStyle}"
                                             Typography.NumeralAlignment="Tabular"
-                                            Text="{x:Bind ViewModel.CacheChartPeakText, Mode=OneWay}" />
-                                    </Grid>
-                                    <controls:TelemetryChart
-                                        x:Name="CacheTelemetryChart"
-                                        Grid.Row="1"
-                                        Height="98"
-                                        Series="{x:Bind ViewModel.ChartsSnapshot.CacheBytesSeries, Mode=OneWay}"
-                                        SeriesBrush="{ThemeResource ChartCacheAccentBrush}" />
+                                            TextTrimming="CharacterEllipsis"
+                                            Text="{x:Bind ViewModel.LiveMemoryChipText, Mode=OneWay}" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Spacing="2">
+                                        <TextBlock
+                                            l:Uids.Uid="HomePage_HealthCoreLabel"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Style="{ThemeResource CaptionTextBlockStyle}"
+                                            TextTrimming="CharacterEllipsis" />
+                                        <TextBlock
+                                            FontWeight="SemiBold"
+                                            Style="{ThemeResource BodyTextBlockStyle}"
+                                            Typography.NumeralAlignment="Tabular"
+                                            TextTrimming="CharacterEllipsis"
+                                            Text="{x:Bind ViewModel.LiveCoreLedgerChipText, Mode=OneWay}" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Spacing="2">
+                                        <TextBlock
+                                            l:Uids.Uid="HomePage_HealthOpsLabel"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Style="{ThemeResource CaptionTextBlockStyle}"
+                                            TextTrimming="CharacterEllipsis" />
+                                        <TextBlock
+                                            FontWeight="SemiBold"
+                                            Style="{ThemeResource BodyTextBlockStyle}"
+                                            Typography.NumeralAlignment="Tabular"
+                                            TextTrimming="CharacterEllipsis"
+                                            Text="{x:Bind ViewModel.LiveBoundedOpsChipText, Mode=OneWay}" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="3" Spacing="2">
+                                        <TextBlock
+                                            l:Uids.Uid="HomePage_HealthMcpLabel"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Style="{ThemeResource CaptionTextBlockStyle}"
+                                            TextTrimming="CharacterEllipsis" />
+                                        <TextBlock
+                                            FontWeight="SemiBold"
+                                            Style="{ThemeResource BodyTextBlockStyle}"
+                                            Typography.NumeralAlignment="Tabular"
+                                            TextTrimming="CharacterEllipsis"
+                                            Text="{x:Bind ViewModel.LiveMcpStatusChipText, Mode=OneWay}" />
+                                    </StackPanel>
                                 </Grid>
                             </Border>
 
-                            <Border
-                                Grid.Column="1"
-                                Background="{x:Bind ViewModel.DisableAcrylicOnStatsCards, Mode=OneWay, Converter={StaticResource AcrylicBrushConverter}}"
-                                Style="{StaticResource ChartContainerStyle}">
-                                <Grid RowDefinitions="Auto,98" RowSpacing="8">
-                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                                        <TextBlock
-                                            l:Uids.Uid="HomePage_ChartActivityTitle.Text"
-                                            FontWeight="SemiBold"
-                                            Style="{ThemeResource BodyStrongTextBlockStyle}"
-                                            TextTrimming="CharacterEllipsis" />
-                                        <TextBlock
-                                            Grid.Column="1"
-                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                            Style="{ThemeResource CaptionTextBlockStyle}"
-                                            Typography.NumeralAlignment="Tabular"
-                                            Text="{x:Bind ViewModel.ActivityChartPeakText, Mode=OneWay}" />
+                            <!-- 2x2 Retained Dual-Series Smooth Hermite Charts -->
+                            <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="16" RowSpacing="16">
+                                <Border
+                                    Grid.Row="0"
+                                    Grid.Column="0"
+                                    Background="{x:Bind ViewModel.DisableAcrylicOnStatsCards, Mode=OneWay, Converter={StaticResource AcrylicBrushConverter}}"
+                                    Style="{StaticResource ChartContainerStyle}">
+                                    <Grid RowDefinitions="Auto,Auto,116" RowSpacing="6">
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                            <TextBlock
+                                                l:Uids.Uid="HomePage_ChartCacheTitle"
+                                                FontWeight="SemiBold"
+                                                Style="{ThemeResource BodyStrongTextBlockStyle}"
+                                                TextTrimming="CharacterEllipsis" />
+                                            <TextBlock
+                                                Grid.Column="1"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Style="{ThemeResource CaptionTextBlockStyle}"
+                                                Typography.NumeralAlignment="Tabular"
+                                                Text="{x:Bind ViewModel.CacheChartPeakText, Mode=OneWay}" />
+                                        </Grid>
+                                        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="12">
+                                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                                <Rectangle Width="10" Height="2" VerticalAlignment="Center" Fill="{ThemeResource ChartCacheAccentBrush}" />
+                                                <TextBlock l:Uids.Uid="HomePage_LegendCacheTotal" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            </StackPanel>
+                                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                                <Line X1="0" X2="10" Y1="1" Y2="1" VerticalAlignment="Center" Stroke="{ThemeResource ChartSecondaryStrokeBrush}" StrokeThickness="1.5" StrokeDashArray="2,1.5" />
+                                                <TextBlock l:Uids.Uid="HomePage_LegendCacheDelta" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                        <controls:TelemetryChart
+                                            x:Name="CacheTelemetryChart"
+                                            Grid.Row="2"
+                                            Height="116"
+                                            Series="{x:Bind ViewModel.ChartsSnapshot.CacheBytesSeries, Mode=OneWay}"
+                                            SeriesBrush="{ThemeResource ChartCacheAccentBrush}" />
                                     </Grid>
-                                    <controls:TelemetryChart
-                                        x:Name="ActivityTelemetryChart"
-                                        Grid.Row="1"
-                                        Height="98"
-                                        Series="{x:Bind ViewModel.ChartsSnapshot.ActivitySeries, Mode=OneWay}"
-                                        SeriesBrush="{ThemeResource ChartActivityAccentBrush}" />
-                                </Grid>
-                            </Border>
+                                </Border>
 
-                            <Border
-                                Grid.Column="2"
-                                Background="{x:Bind ViewModel.DisableAcrylicOnStatsCards, Mode=OneWay, Converter={StaticResource AcrylicBrushConverter}}"
-                                Style="{StaticResource ChartContainerStyle}">
-                                <Grid RowDefinitions="Auto,98" RowSpacing="8">
-                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                                        <TextBlock
-                                            l:Uids.Uid="HomePage_ChartTransferTitle.Text"
-                                            FontWeight="SemiBold"
-                                            Style="{ThemeResource BodyStrongTextBlockStyle}"
-                                            TextTrimming="CharacterEllipsis" />
-                                        <TextBlock
-                                            Grid.Column="1"
-                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                            Style="{ThemeResource CaptionTextBlockStyle}"
-                                            Typography.NumeralAlignment="Tabular"
-                                            Text="{x:Bind ViewModel.TransferChartPeakText, Mode=OneWay}" />
+                                <Border
+                                    Grid.Row="0"
+                                    Grid.Column="1"
+                                    Background="{x:Bind ViewModel.DisableAcrylicOnStatsCards, Mode=OneWay, Converter={StaticResource AcrylicBrushConverter}}"
+                                    Style="{StaticResource ChartContainerStyle}">
+                                    <Grid RowDefinitions="Auto,Auto,116" RowSpacing="6">
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                            <TextBlock
+                                                l:Uids.Uid="HomePage_ChartActivityTitle"
+                                                FontWeight="SemiBold"
+                                                Style="{ThemeResource BodyStrongTextBlockStyle}"
+                                                TextTrimming="CharacterEllipsis" />
+                                            <TextBlock
+                                                Grid.Column="1"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Style="{ThemeResource CaptionTextBlockStyle}"
+                                                Typography.NumeralAlignment="Tabular"
+                                                Text="{x:Bind ViewModel.ActivityChartPeakText, Mode=OneWay}" />
+                                        </Grid>
+                                        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="12">
+                                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                                <Rectangle Width="10" Height="2" VerticalAlignment="Center" Fill="{ThemeResource ChartActivityAccentBrush}" />
+                                                <TextBlock l:Uids.Uid="HomePage_LegendActivityAll" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            </StackPanel>
+                                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                                <Line X1="0" X2="10" Y1="1" Y2="1" VerticalAlignment="Center" Stroke="{ThemeResource ChartSecondaryStrokeBrush}" StrokeThickness="1.5" StrokeDashArray="2,1.5" />
+                                                <TextBlock l:Uids.Uid="HomePage_LegendActivityRich" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                        <controls:TelemetryChart
+                                            x:Name="ActivityTelemetryChart"
+                                            Grid.Row="2"
+                                            Height="116"
+                                            Series="{x:Bind ViewModel.ChartsSnapshot.ActivitySeries, Mode=OneWay}"
+                                            SeriesBrush="{ThemeResource ChartActivityAccentBrush}" />
                                     </Grid>
-                                    <controls:TelemetryChart
-                                        x:Name="TransferTelemetryChart"
-                                        Grid.Row="1"
-                                        Height="98"
-                                        Series="{x:Bind ViewModel.ChartsSnapshot.TransferSeries, Mode=OneWay}"
-                                        SeriesBrush="{ThemeResource ChartTransferAccentBrush}" />
-                                </Grid>
-                            </Border>
-                        </Grid>
+                                </Border>
+
+                                <Border
+                                    Grid.Row="1"
+                                    Grid.Column="0"
+                                    Background="{x:Bind ViewModel.DisableAcrylicOnStatsCards, Mode=OneWay, Converter={StaticResource AcrylicBrushConverter}}"
+                                    Style="{StaticResource ChartContainerStyle}">
+                                    <Grid RowDefinitions="Auto,Auto,116" RowSpacing="6">
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                            <TextBlock
+                                                l:Uids.Uid="HomePage_ChartTransferTitle"
+                                                FontWeight="SemiBold"
+                                                Style="{ThemeResource BodyStrongTextBlockStyle}"
+                                                TextTrimming="CharacterEllipsis" />
+                                            <TextBlock
+                                                Grid.Column="1"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Style="{ThemeResource CaptionTextBlockStyle}"
+                                                Typography.NumeralAlignment="Tabular"
+                                                Text="{x:Bind ViewModel.TransferChartPeakText, Mode=OneWay}" />
+                                        </Grid>
+                                        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="12">
+                                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                                <Rectangle Width="10" Height="2" VerticalAlignment="Center" Fill="{ThemeResource ChartTransferAccentBrush}" />
+                                                <TextBlock l:Uids.Uid="HomePage_LegendTransferTotal" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            </StackPanel>
+                                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                                <Line X1="0" X2="10" Y1="1" Y2="1" VerticalAlignment="Center" Stroke="{ThemeResource ChartSecondaryStrokeBrush}" StrokeThickness="1.5" StrokeDashArray="2,1.5" />
+                                                <TextBlock l:Uids.Uid="HomePage_LegendTransferDone" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                        <controls:TelemetryChart
+                                            x:Name="TransferTelemetryChart"
+                                            Grid.Row="2"
+                                            Height="116"
+                                            Series="{x:Bind ViewModel.ChartsSnapshot.TransferSeries, Mode=OneWay}"
+                                            SeriesBrush="{ThemeResource ChartTransferAccentBrush}" />
+                                    </Grid>
+                                </Border>
+
+                                <Border
+                                    Grid.Row="1"
+                                    Grid.Column="1"
+                                    Background="{x:Bind ViewModel.DisableAcrylicOnStatsCards, Mode=OneWay, Converter={StaticResource AcrylicBrushConverter}}"
+                                    Style="{StaticResource ChartContainerStyle}">
+                                    <Grid RowDefinitions="Auto,Auto,116" RowSpacing="6">
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                            <TextBlock
+                                                l:Uids.Uid="HomePage_ChartResourceTitle"
+                                                FontWeight="SemiBold"
+                                                Style="{ThemeResource BodyStrongTextBlockStyle}"
+                                                TextTrimming="CharacterEllipsis" />
+                                            <TextBlock
+                                                Grid.Column="1"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Style="{ThemeResource CaptionTextBlockStyle}"
+                                                Typography.NumeralAlignment="Tabular"
+                                                Text="{x:Bind ViewModel.ResourceChartPeakText, Mode=OneWay}" />
+                                        </Grid>
+                                        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="12">
+                                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                                <Rectangle Width="10" Height="2" VerticalAlignment="Center" Fill="{ThemeResource ChartResourceAccentBrush}" />
+                                                <TextBlock l:Uids.Uid="HomePage_LegendResourceProc" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            </StackPanel>
+                                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                                <Line X1="0" X2="10" Y1="1" Y2="1" VerticalAlignment="Center" Stroke="{ThemeResource ChartSecondaryStrokeBrush}" StrokeThickness="1.5" StrokeDashArray="2,1.5" />
+                                                <TextBlock l:Uids.Uid="HomePage_LegendResourceCore" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                        <controls:TelemetryChart
+                                            x:Name="ResourceTelemetryChart"
+                                            Grid.Row="2"
+                                            Height="116"
+                                            Series="{x:Bind ViewModel.ChartsSnapshot.ResourceSeries, Mode=OneWay}"
+                                            SeriesBrush="{ThemeResource ChartResourceAccentBrush}" />
+                                    </Grid>
+                                </Border>
+                            </Grid>
+                        </StackPanel>
 
                         <!-- Connected devices -->
                         <StackPanel Padding="36,0,36,36" Spacing="16">

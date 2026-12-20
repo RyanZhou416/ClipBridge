@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Numerics;
 
+using ClipBridgeShell_CS.Core.ViewLogic;
 using ClipBridgeShell_CS.ViewModels;
 
 using Microsoft.UI.Composition;
@@ -25,6 +26,7 @@ public sealed partial class HomePage : Page
 
     private Visual? _heroParallaxVisual;
     private DispatcherTimer? _toastTimer;
+    private DispatcherTimer? _telemetryTimer;
     private int _backgroundGeneration;
     private bool _subscribed;
 
@@ -60,6 +62,14 @@ public sealed partial class HomePage : Page
         UpdateCardBackgrounds();
         _ = ViewModel.RefreshAsync();
         _ = LoadBackgroundImageAsync();
+
+        if (_telemetryTimer is null)
+        {
+            _telemetryTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+            _telemetryTimer.Tick += OnTelemetryTimerTick;
+        }
+
+        _telemetryTimer.Start();
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -74,9 +84,26 @@ public sealed partial class HomePage : Page
 
         _toastTimer?.Stop();
         _toastTimer = null;
+        if (_telemetryTimer is not null)
+        {
+            _telemetryTimer.Stop();
+            _telemetryTimer.Tick -= OnTelemetryTimerTick;
+            _telemetryTimer = null;
+        }
         _heroParallaxVisual = null;
         ViewModel.Dispose();
     }
+
+    private void OnTelemetryTimerTick(object? sender, object e) => ViewModel.SampleLiveTelemetry();
+
+    private void OnTimeWindow1hClick(object sender, RoutedEventArgs e) =>
+        ViewModel.SelectTimeWindow(DashboardTimeWindow.OneHour);
+
+    private void OnTimeWindow24hClick(object sender, RoutedEventArgs e) =>
+        ViewModel.SelectTimeWindow(DashboardTimeWindow.TwentyFourHours);
+
+    private void OnTimeWindow7dClick(object sender, RoutedEventArgs e) =>
+        ViewModel.SelectTimeWindow(DashboardTimeWindow.SevenDays);
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {

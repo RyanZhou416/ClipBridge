@@ -18,7 +18,7 @@ namespace ClipBridgeShell_CS.ViewModels;
 /// control overview, peers and copy toast. Core data is read only from the stores;
 /// policy is written only through <c>update_policy</c>.
 /// </summary>
-public sealed class HomeViewModel : CoreAwareViewModel
+public sealed partial class HomeViewModel : CoreAwareViewModel
 {
     private const int RecentLimit = 12;
     private readonly HistoryStore _history;
@@ -29,6 +29,7 @@ public sealed class HomeViewModel : CoreAwareViewModel
     private readonly ClipboardAdapter _adapter;
     private readonly LocalSettingsService _settings;
     private readonly NavigationService _navigation;
+    private readonly DiagnosticsLedgerService _diagnostics;
     private string _copyStatusMessage = string.Empty;
     private string _accountSummaryText = string.Empty;
     private string _currentCacheBytesFormatted = "0 B";
@@ -36,7 +37,6 @@ public sealed class HomeViewModel : CoreAwareViewModel
     private int _inboundPeerCount;
     private int _onlinePeerCount;
     private int _activeTransfersCount;
-    private DashboardChartsSnapshot _chartsSnapshot;
 
     public HomeViewModel(
         CoreLifecycleHost core,
@@ -47,7 +47,8 @@ public sealed class HomeViewModel : CoreAwareViewModel
         TransferStore transfers,
         ClipboardAdapter adapter,
         LocalSettingsService settings,
-        NavigationService navigation)
+        NavigationService navigation,
+        DiagnosticsLedgerService diagnostics)
         : base(core)
     {
         _history = history ?? throw new ArgumentNullException(nameof(history));
@@ -58,6 +59,7 @@ public sealed class HomeViewModel : CoreAwareViewModel
         _adapter = adapter ?? throw new ArgumentNullException(nameof(adapter));
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _navigation = navigation ?? throw new ArgumentNullException(nameof(navigation));
+        _diagnostics = diagnostics ?? throw new ArgumentNullException(nameof(diagnostics));
         _history.Changed += OnHistoryChanged;
         _peers.Changed += OnPeersChanged;
         _policy.Changed += OnPolicyChanged;
@@ -70,7 +72,7 @@ public sealed class HomeViewModel : CoreAwareViewModel
         RefreshCache();
         RefreshPreferences();
         RefreshAccountSummary();
-        _chartsSnapshot = BuildCharts();
+        InitializeTelemetry();
     }
 
     public string Title => "Home";
@@ -78,10 +80,6 @@ public sealed class HomeViewModel : CoreAwareViewModel
     public ObservableCollection<PeerItemView> Peers { get; } = new();
     public event EventHandler<bool>? CopyToastRequested;
     public event EventHandler? ChartsUpdated;
-    public DashboardChartsSnapshot ChartsSnapshot => _chartsSnapshot;
-    public string CacheChartPeakText => _chartsSnapshot.CacheBytesSeries.PeakLabel;
-    public string ActivityChartPeakText => _chartsSnapshot.ActivitySeries.PeakLabel;
-    public string TransferChartPeakText => _chartsSnapshot.TransferSeries.PeakLabel;
     public int OutboundPeerCount
     {
         get => _outboundPeerCount; private set => SetProperty(ref _outboundPeerCount, value);
@@ -184,7 +182,7 @@ public sealed class HomeViewModel : CoreAwareViewModel
         RefreshCache();
         RefreshAccountSummary();
         RefreshPreferences();
-        RefreshCharts();
+        SampleLiveTelemetry();
         return Task.CompletedTask;
     }
 
@@ -350,6 +348,7 @@ public sealed class HomeViewModel : CoreAwareViewModel
     {
         OnPropertyChanged(nameof(DisableAcrylicOnStatsCards));
         OnPropertyChanged(nameof(BackgroundImagePath));
+        RefreshMcpStatusChip();
     }
 
     private void NotifyPolicy()
@@ -370,23 +369,8 @@ public sealed class HomeViewModel : CoreAwareViewModel
         NotifyPolicy();
         RefreshCache();
         RefreshAccountSummary();
+        SampleLiveTelemetry();
     });
-
-    private DashboardChartsSnapshot BuildCharts() =>
-        DashboardChartSeries.Build(
-            _history.GetSnapshot(),
-            _transfers.GetSnapshot(),
-            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-
-    private void RefreshCharts()
-    {
-        _chartsSnapshot = BuildCharts();
-        OnPropertyChanged(nameof(ChartsSnapshot));
-        OnPropertyChanged(nameof(CacheChartPeakText));
-        OnPropertyChanged(nameof(ActivityChartPeakText));
-        OnPropertyChanged(nameof(TransferChartPeakText));
-        ChartsUpdated?.Invoke(this, EventArgs.Empty);
-    }
 
     private static string FormatBytes(ulong bytes) => DisplayFormatters.FormatBytes(bytes);
 }

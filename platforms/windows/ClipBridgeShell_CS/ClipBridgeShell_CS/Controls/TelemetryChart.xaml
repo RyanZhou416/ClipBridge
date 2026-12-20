@@ -44,6 +44,17 @@
                     StrokeStartLineCap="Round"
                     StrokeEndLineCap="Round" />
 
+                <!-- Optional secondary dashed monotone curve (e.g. delta / rich / done / Core memory) -->
+                <Path
+                    x:Name="SecondaryCurvePath"
+                    Stroke="{ThemeResource ChartSecondaryStrokeBrush}"
+                    IsHitTestVisible="False"
+                    StrokeThickness="1.5"
+                    StrokeDashArray="4,3"
+                    StrokeLineJoin="Round"
+                    StrokeStartLineCap="Round"
+                    StrokeEndLineCap="Round" />
+
                 <!-- Latest-value endpoint dot -->
                 <Ellipse
                     x:Name="EndDot"
@@ -82,6 +93,20 @@
                     Visibility="Collapsed">
                     <Ellipse.RenderTransform>
                         <TranslateTransform x:Name="HoverDotTransform" />
+                    </Ellipse.RenderTransform>
+                </Ellipse>
+
+                <Ellipse
+                    x:Name="SecondaryHoverDot"
+                    Width="6"
+                    Height="6"
+                    Fill="{ThemeResource ChartSecondaryStrokeBrush}"
+                    Stroke="{ThemeResource ChartDotStrokeBrush}"
+                    StrokeThickness="1.25"
+                    IsHitTestVisible="False"
+                    Visibility="Collapsed">
+                    <Ellipse.RenderTransform>
+                        <TranslateTransform x:Name="SecondaryHoverDotTransform" />
                     </Ellipse.RenderTransform>
                 </Ellipse>
             </Canvas>
