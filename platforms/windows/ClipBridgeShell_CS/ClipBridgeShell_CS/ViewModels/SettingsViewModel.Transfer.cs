@@ -9,6 +9,44 @@ namespace ClipBridgeShell_CS.ViewModels;
 
 public sealed partial class SettingsViewModel
 {
+    public bool EnableLocalMcp
+    {
+        get => _settings.Current.EnableLocalMcp;
+        set
+        {
+            if (value == _settings.Current.EnableLocalMcp) return;
+            var updated = value
+                ? _settings.Current with
+                {
+                    EnableLocalMcp = true
+                }
+                : _settings.Current with
+                {
+                    EnableLocalMcp = false,
+                    LocalMcpAllowWrite = false
+                };
+            _ = SaveLocalMcpPreferencesAsync(updated);
+        }
+    }
+
+    public bool LocalMcpAllowWrite
+    {
+        get => _settings.Current.EnableLocalMcp && _settings.Current.LocalMcpAllowWrite;
+        set
+        {
+            var effective = _settings.Current.EnableLocalMcp && value;
+            if (effective == _settings.Current.LocalMcpAllowWrite) return;
+            _ = SaveLocalMcpPreferencesAsync(_settings.Current with { LocalMcpAllowWrite = effective });
+        }
+    }
+
+    private async Task SaveLocalMcpPreferencesAsync(HostPreferences updated)
+    {
+        await _settings.SaveAsync(updated).ConfigureAwait(true);
+        OnPropertyChanged(nameof(EnableLocalMcp));
+        OnPropertyChanged(nameof(LocalMcpAllowWrite));
+    }
+
     public async Task ExportPreferencesToFileAsync(string filePath)
     {
         if (string.IsNullOrWhiteSpace(filePath))

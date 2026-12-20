@@ -1301,4 +1301,16 @@
   <data name="Settings_ImportPrefs_Button.Content" xml:space="preserve">
     <value>Import</value>
   </data>
+  <data name="Settings_LocalMcp_SettingsExpander.Header" xml:space="preserve">
+    <value>Local MCP bridge (AI assistant access)</value>
+  </data>
+  <data name="Settings_LocalMcp_SettingsExpander.Description" xml:space="preserve">
+    <value>Off by default; when enabled, allows current-user local AI tools to query unlocked clipboard metadata over a restricted named pipe</value>
+  </data>
+  <data name="Settings_LocalMcpWrite_SettingsCard.Header" xml:space="preserve">
+    <value>Allow MCP clients to write clipboard</value>
+  </data>
+  <data name="Settings_LocalMcpWrite_SettingsCard.Description" xml:space="preserve">
+    <value>Limits writes to plain UTF-8 text (&lt;= 64 KiB) and is never enabled by imported preference files</value>
+  </data>
 </root>

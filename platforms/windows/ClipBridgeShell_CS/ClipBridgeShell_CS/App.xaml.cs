@@ -156,6 +156,7 @@ public partial class App : Application
             if (!launchOptions.TestMode)
             {
                 tray.Attach(WinRT.Interop.WindowNative.GetWindowHandle(window));
+                GetService<LocalMcpPipeHost>().SyncState();
                 tray.OpenMainWindowRequested += (_, _) => ShowAndActivateMainWindow();
                 tray.QuickPasteRequested += (_, _) => GetService<QuickPasteCoordinator>().Toggle();
                 tray.ToggleCaptureRequested += (_, _) => _ = ToggleCaptureAsync();
@@ -354,6 +355,7 @@ public partial class App : Application
     {
         if (Interlocked.Exchange(ref _shutdownStarted, 1) != 0) return;
         GetService<TestControlService>().Dispose();
+        GetService<LocalMcpPipeHost>().Dispose();
         GetService<TrayService>().DisableActions();
 
         // Stop order: QuickPaste -> ClipboardAdapter -> SystemPowerSignalBridge ->
@@ -417,6 +419,7 @@ public partial class App : Application
         services.AddSingleton<LogWebViewHost>();
         services.AddSingleton<ShellClipboardRuntime>();
         services.AddSingleton<TestControlService>();
+        services.AddSingleton<LocalMcpPipeHost>();
         services.AddSingleton(_ => new SingleInstanceService());
         services.AddSingleton<TrayService>();
         services.AddSingleton(_ => new StartupService());

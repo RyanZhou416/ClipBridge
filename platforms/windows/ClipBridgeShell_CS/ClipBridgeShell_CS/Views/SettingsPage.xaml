@@ -415,6 +415,21 @@
                         </StackPanel>
                     </ctk:SettingsCard>
 
+                    <ctk:SettingsExpander
+                        l:Uids.Uid="Settings_LocalMcp_SettingsExpander"
+                        HeaderIcon="{ui:FontIcon Glyph=&#xE99A;}"
+                        HorizontalAlignment="Stretch">
+                        <ToggleSwitch
+                            IsOn="{x:Bind ViewModel.EnableLocalMcp, Mode=TwoWay}" />
+                        <ctk:SettingsExpander.Items>
+                            <ctk:SettingsCard l:Uids.Uid="Settings_LocalMcpWrite_SettingsCard">
+                                <ToggleSwitch
+                                    IsEnabled="{x:Bind ViewModel.EnableLocalMcp, Mode=OneWay}"
+                                    IsOn="{x:Bind ViewModel.LocalMcpAllowWrite, Mode=TwoWay}" />
+                            </ctk:SettingsCard>
+                        </ctk:SettingsExpander.Items>
+                    </ctk:SettingsExpander>
+
                     <TextBlock
                         IsTextSelectionEnabled="True"
                         Opacity="0.85"

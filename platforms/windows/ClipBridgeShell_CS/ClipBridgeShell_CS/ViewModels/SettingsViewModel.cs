@@ -393,6 +393,8 @@ public sealed partial class SettingsViewModel : CoreAwareViewModel
     {
         _hotkeyInput = _settings.Current.HotkeyToggleQuickPaste;
         OnPropertyChanged(nameof(HotkeyInput));
+        OnPropertyChanged(nameof(EnableLocalMcp));
+        OnPropertyChanged(nameof(LocalMcpAllowWrite));
         RefreshSystemProperties();
     }
     private void RefreshNetworkPolicyProperties(NativeCore.ProfilePolicy? policy)

@@ -230,6 +230,7 @@ try {
         'scripts/ci/check-pe-imports.ps1',
         'scripts/ci/test-verify.ps1',
         'scripts/ci/sign-windows.ps1',
+        'scripts/release/sign-update-manifest.ps1',
         'scripts/ci/android.sh',
         'scripts/ci/macos.sh',
         'scripts/ci/android/tests/run-tests.sh',

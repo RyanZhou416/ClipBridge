@@ -1301,4 +1301,16 @@
   <data name="Settings_ImportPrefs_Button.Content" xml:space="preserve">
     <value>导入</value>
   </data>
+  <data name="Settings_LocalMcp_SettingsExpander.Header" xml:space="preserve">
+    <value>本地 MCP 桥接（AI 助手接入）</value>
+  </data>
+  <data name="Settings_LocalMcp_SettingsExpander.Description" xml:space="preserve">
+    <value>默认关闭；开启后仅允许当前用户的本地 AI 工具通过受控命名管道读取已解锁的剪贴板元数据</value>
+  </data>
+  <data name="Settings_LocalMcpWrite_SettingsCard.Header" xml:space="preserve">
+    <value>允许 MCP 客户端写入剪贴板</value>
+  </data>
+  <data name="Settings_LocalMcpWrite_SettingsCard.Description" xml:space="preserve">
+    <value>仅允许写入不超过 64 KiB 的纯文本（且不会通过配置导入自动开启）</value>
+  </data>
 </root>

@@ -1,4 +1,6 @@
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Nodes;
 
 using ClipBridgeShell_CS.Core.Services;
 
@@ -117,5 +119,128 @@ public sealed class InfrastructureTests
 
         Assert.ThrowsExactly<InvalidDataException>(() =>
             SettingsTransfer.DeserializeImport("{\"schemaVersion\":99,\"preferences\":{}}", machineB));
+    }
+
+    [TestMethod]
+    public async Task LocalMcpDispatcher_EnforcesOptInPromptInjectionGuardAndWriteTier()
+    {
+        var backend = new FakeMcpBackend();
+        var dispatcher = new LocalMcpDispatcher(backend, "0.1.0");
+
+        var initRaw = await dispatcher.HandleLineAsync(
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\"}}");
+        var initObj = JsonNode.Parse(initRaw!)!.AsObject();
+        var instructions = initObj["result"]!["instructions"]!.GetValue<string>();
+        Assert.IsTrue(instructions.Contains("untrusted DATA", StringComparison.Ordinal));
+        Assert.AreEqual("2025-11-25", initObj["result"]!["protocolVersion"]!.GetValue<string>());
+
+        Assert.IsNull(await dispatcher.HandleLineAsync("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"));
+
+        var disabledRaw = await dispatcher.HandleLineAsync(
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"list_recent_clipboard\",\"arguments\":{}}}");
+        Assert.IsTrue(JsonNode.Parse(disabledRaw!)!["result"]!["isError"]!.GetValue<bool>());
+
+        backend.IsEnabled = true;
+        backend.IsUnlocked = false;
+        var lockedRaw = await dispatcher.HandleLineAsync(
+            "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"list_recent_clipboard\",\"arguments\":{}}}");
+        Assert.IsTrue(JsonNode.Parse(lockedRaw!)!["result"]!["isError"]!.GetValue<bool>());
+
+        backend.IsUnlocked = true;
+        var toolsRo = JsonNode.Parse((await dispatcher.HandleLineAsync("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/list\"}"))!)!;
+        Assert.AreEqual(4, toolsRo["result"]!["tools"]!.AsArray().Count);
+        var deniedWrite = await dispatcher.HandleLineAsync(
+            "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"write_clipboard_text\",\"arguments\":{\"text\":\"hello\"}}}");
+        Assert.IsTrue(JsonNode.Parse(deniedWrite!)!["result"]!["isError"]!.GetValue<bool>());
+
+        backend.AllowWrite = true;
+        var okWrite = await dispatcher.HandleLineAsync(
+            "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"write_clipboard_text\",\"arguments\":{\"text\":\"hello\"}}}");
+        Assert.IsFalse(JsonNode.Parse(okWrite!)!["result"]!["isError"]!.GetValue<bool>());
+        Assert.AreEqual("hello", backend.LastWrittenText);
+
+        var huge = new string('x', LocalMcpDispatcher.MaxWriteTextBytes + 16);
+        var tooBig = await dispatcher.HandleLineAsync(
+            $"{{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{{\"name\":\"write_clipboard_text\",\"arguments\":{{\"text\":\"{huge}\"}}}}}}");
+        Assert.IsTrue(JsonNode.Parse(tooBig!)!["result"]!["isError"]!.GetValue<bool>());
+    }
+
+    [TestMethod]
+    public void UpdateManifestVerifier_VerifiesValidES256RejectsTamperAndBlocksDowngrade()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var pubPem = key.ExportSubjectPublicKeyInfoPem();
+
+        var fakeSha = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("installer-bytes"))).ToLowerInvariant();
+        var payload = new UpdateManifestPayload(
+            SchemaVersion: 1,
+            Channel: "stable",
+            Version: "0.2.0",
+            PublishedAtUtc: "2026-12-20T00:00:00Z",
+            ReleaseNotesUrl: "https://github.com/RyanZhou416/ClipBridge/releases/tag/v0.2.0",
+            Artifacts: new[]
+            {
+                new UpdateArtifact("msi", "ClipBridge-0.2.0-x64.msi", "https://github.com/RyanZhou416/ClipBridge/releases/download/v0.2.0/ClipBridge-0.2.0-x64.msi", 102400, fakeSha),
+            });
+
+        var signedJson = UpdateManifestVerifier.SignManifestJson(payload, key, "test-key-1");
+
+        var ok = UpdateManifestVerifier.VerifyManifestJson(signedJson, pubPem, "0.1.0");
+        Assert.IsTrue(ok.Valid, ok.Error);
+        Assert.IsTrue(ok.IsNewerThanCurrent);
+        Assert.AreEqual("0.2.0", ok.Payload!.Version);
+
+        var same = UpdateManifestVerifier.VerifyManifestJson(signedJson, pubPem, "0.2.0");
+        Assert.IsTrue(same.Valid);
+        Assert.IsFalse(same.IsNewerThanCurrent);
+        var older = UpdateManifestVerifier.VerifyManifestJson(signedJson, pubPem, "0.3.0");
+        Assert.IsTrue(older.Valid);
+        Assert.IsFalse(older.IsNewerThanCurrent);
+
+        var tampered = signedJson.Replace("ClipBridge-0.2.0-x64.msi", "ClipBridge-evil-x64.msi", StringComparison.Ordinal);
+        var bad = UpdateManifestVerifier.VerifyManifestJson(tampered, pubPem, "0.1.0");
+        Assert.IsFalse(bad.Valid);
+
+        var tmpFile = Path.Combine(Path.GetTempPath(), "cb-art-" + Guid.NewGuid().ToString("N")[..8] + ".bin");
+        try
+        {
+            File.WriteAllBytes(tmpFile, Encoding.UTF8.GetBytes("installer-bytes"));
+            Assert.IsTrue(UpdateManifestVerifier.VerifyArtifactSha256(tmpFile, fakeSha));
+            Assert.IsFalse(UpdateManifestVerifier.VerifyArtifactSha256(tmpFile, new string('0', 64)));
+        }
+        finally
+        {
+            try { File.Delete(tmpFile); } catch (IOException) { }
+        }
+    }
+
+    private sealed class FakeMcpBackend : ILocalMcpBackend
+    {
+        public bool IsEnabled
+        {
+            get; set;
+        }
+        public bool AllowWrite
+        {
+            get; set;
+        }
+        public bool IsUnlocked
+        {
+            get; set;
+        }
+        public string? LastWrittenText
+        {
+            get; private set;
+        }
+
+        public JsonObject GetStatus() => new() { ["unlocked"] = IsUnlocked };
+        public JsonArray ListRecentClipboard(int limit) => new() { new JsonObject { ["previewText"] = "sample" } };
+        public JsonArray SearchClipboard(string query, int limit) => new();
+        public JsonArray ListPeers() => new();
+        public Task<JsonObject> WriteClipboardTextAsync(string text, CancellationToken cancellationToken)
+        {
+            LastWrittenText = text;
+            return Task.FromResult(new JsonObject { ["ok"] = true });
+        }
     }
 }
