@@ -333,13 +333,13 @@
                             </Border>
                         </Grid>
 
-                        <!-- Telemetry sparkline charts (Cache / Activity / Transfers) -->
+                        <!-- Retained smooth Hermite telemetry charts (Cache / Activity / Transfers) -->
                         <Grid ColumnDefinitions="*,*,*" ColumnSpacing="16" Padding="36,0,36,0">
                             <Border
                                 Grid.Column="0"
                                 Background="{x:Bind ViewModel.DisableAcrylicOnStatsCards, Mode=OneWay, Converter={StaticResource AcrylicBrushConverter}}"
                                 Style="{StaticResource ChartContainerStyle}">
-                                <Grid RowDefinitions="Auto,92" RowSpacing="8">
+                                <Grid RowDefinitions="Auto,98" RowSpacing="8">
                                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                         <TextBlock
                                             l:Uids.Uid="HomePage_ChartCacheTitle.Text"
@@ -350,13 +350,15 @@
                                             Grid.Column="1"
                                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                             Style="{ThemeResource CaptionTextBlockStyle}"
+                                            Typography.NumeralAlignment="Tabular"
                                             Text="{x:Bind ViewModel.CacheChartPeakText, Mode=OneWay}" />
                                     </Grid>
-                                    <Canvas
-                                        x:Name="CacheChartCanvas"
+                                    <controls:TelemetryChart
+                                        x:Name="CacheTelemetryChart"
                                         Grid.Row="1"
-                                        Height="92"
-                                        SizeChanged="OnChartCanvasSizeChanged" />
+                                        Height="98"
+                                        Series="{x:Bind ViewModel.ChartsSnapshot.CacheBytesSeries, Mode=OneWay}"
+                                        SeriesBrush="{ThemeResource ChartCacheAccentBrush}" />
                                 </Grid>
                             </Border>
 
@@ -364,7 +366,7 @@
                                 Grid.Column="1"
                                 Background="{x:Bind ViewModel.DisableAcrylicOnStatsCards, Mode=OneWay, Converter={StaticResource AcrylicBrushConverter}}"
                                 Style="{StaticResource ChartContainerStyle}">
-                                <Grid RowDefinitions="Auto,92" RowSpacing="8">
+                                <Grid RowDefinitions="Auto,98" RowSpacing="8">
                                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                         <TextBlock
                                             l:Uids.Uid="HomePage_ChartActivityTitle.Text"
@@ -375,13 +377,15 @@
                                             Grid.Column="1"
                                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                             Style="{ThemeResource CaptionTextBlockStyle}"
+                                            Typography.NumeralAlignment="Tabular"
                                             Text="{x:Bind ViewModel.ActivityChartPeakText, Mode=OneWay}" />
                                     </Grid>
-                                    <Canvas
-                                        x:Name="ActivityChartCanvas"
+                                    <controls:TelemetryChart
+                                        x:Name="ActivityTelemetryChart"
                                         Grid.Row="1"
-                                        Height="92"
-                                        SizeChanged="OnChartCanvasSizeChanged" />
+                                        Height="98"
+                                        Series="{x:Bind ViewModel.ChartsSnapshot.ActivitySeries, Mode=OneWay}"
+                                        SeriesBrush="{ThemeResource ChartActivityAccentBrush}" />
                                 </Grid>
                             </Border>
 
@@ -389,7 +393,7 @@
                                 Grid.Column="2"
                                 Background="{x:Bind ViewModel.DisableAcrylicOnStatsCards, Mode=OneWay, Converter={StaticResource AcrylicBrushConverter}}"
                                 Style="{StaticResource ChartContainerStyle}">
-                                <Grid RowDefinitions="Auto,92" RowSpacing="8">
+                                <Grid RowDefinitions="Auto,98" RowSpacing="8">
                                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                         <TextBlock
                                             l:Uids.Uid="HomePage_ChartTransferTitle.Text"
@@ -400,13 +404,15 @@
                                             Grid.Column="1"
                                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                             Style="{ThemeResource CaptionTextBlockStyle}"
+                                            Typography.NumeralAlignment="Tabular"
                                             Text="{x:Bind ViewModel.TransferChartPeakText, Mode=OneWay}" />
                                     </Grid>
-                                    <Canvas
-                                        x:Name="TransferChartCanvas"
+                                    <controls:TelemetryChart
+                                        x:Name="TransferTelemetryChart"
                                         Grid.Row="1"
-                                        Height="92"
-                                        SizeChanged="OnChartCanvasSizeChanged" />
+                                        Height="98"
+                                        Series="{x:Bind ViewModel.ChartsSnapshot.TransferSeries, Mode=OneWay}"
+                                        SeriesBrush="{ThemeResource ChartTransferAccentBrush}" />
                                 </Grid>
                             </Border>
                         </Grid>

@@ -454,6 +454,16 @@ try {
     Assert-NativeSuccess $shellBuild
     $summary.nativeEvidence.buildExitCode = $shellBuild.ExitCode
 
+    # 5b) Verify PE import-table hygiene on both cb_core_ffi.dll and ClipBridgeShell_CS.exe.
+    $currentStep = 'pe-imports'
+    $shellExe = Join-Path $repo 'platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS/bin/x64/Release/net10.0-windows10.0.26100.0/win-x64/ClipBridgeShell_CS.exe'
+    $peImports = Invoke-Native -Name 'pe-imports' -FilePath 'pwsh' -Arguments @(
+        '-NoProfile', '-File', (Join-Path $repo 'scripts/ci/check-pe-imports.ps1'),
+        '-CoreDll', $coreDll,
+        '-ShellExe', $shellExe
+    )
+    Assert-NativeSuccess $peImports
+
     $testBuild = Invoke-Native -Name 'build-tests' -FilePath 'dotnet' -Arguments (@(
         'build', $testProject, '--no-restore'
     ) + $configProps + $strictNativeProps + $noPackagingProps)

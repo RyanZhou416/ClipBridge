@@ -96,6 +96,7 @@ $script:CiRules = @(
     @{ Name = 'windows-ci-entry'; Pattern = '^scripts/ci/(?:windows\.ps1|windows-report\.psm1)$'; Tasks = @('windows'); Reason = 'Windows CI entry/report producer is validated by the windows job' }
     @{ Name = 'windows-i18n-gate'; Pattern = '^scripts/ci/check-i18n\.ps1$'; Tasks = @('windows'); Reason = 'Windows localization gate is executed by the windows job' }
     @{ Name = 'notices-gate'; Pattern = '^(?:THIRD-PARTY-NOTICES\.txt|scripts/ci/check-notices\.ps1)$'; Tasks = @('windows'); Reason = 'third-party notice manifest/check is executed by the windows job' }
+    @{ Name = 'pe-imports-gate'; Pattern = '^scripts/ci/check-pe-imports\.ps1$'; Tasks = @('windows'); Reason = 'Windows PE import-table hygiene gate is executed by the windows job' }
     @{ Name = 'windows-bindings-script'; Pattern = '^scripts/generate-bindings\.ps1$'; Tasks = @('windows'); Reason = 'UniFFI C# binding generator/zero-diff gate is executed by the windows job' }
     @{ Name = 'windows-window-probe'; Pattern = '^tools/window-probe/'; Tasks = @('windows'); Reason = 'Windows UI window-probe helper targets Windows UI verification' }
     @{ Name = 'windows-verify-scripts'; Pattern = '^scripts/(?:verify|ui-verify|compare-shots|perf-ab|leak-soak|nightly-install-smoke)\.ps1$'; Tasks = @(); Reason = 'Windows verification/soak/nightly helper script only'; Context = 'Windows verification/soak/nightly helper script syntax is checked by ci-config; no daily platform rebuild is required' }

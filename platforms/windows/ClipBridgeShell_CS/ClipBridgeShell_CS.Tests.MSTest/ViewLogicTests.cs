@@ -74,12 +74,66 @@ public sealed class ViewLogicTests
         Assert.AreEqual(1024.0 + 2048.0 + 512.0 + 4096.0, snapshot.CacheBytesSeries.RawBuckets[7], 0.001);
         Assert.AreEqual(2.0, snapshot.ActivitySeries.PeakValue, 0.001);
         Assert.AreEqual(8192.0, snapshot.TransferSeries.PeakValue, 0.001);
+        Assert.IsTrue(snapshot.CacheBytesSeries.CeilingValue >= snapshot.CacheBytesSeries.PeakValue);
+        Assert.IsTrue(snapshot.ActivitySeries.CeilingValue >= snapshot.ActivitySeries.PeakValue);
+        Assert.IsTrue(snapshot.TransferSeries.CeilingValue >= snapshot.TransferSeries.PeakValue);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(snapshot.CacheBytesSeries.CeilingLabel));
         Assert.AreEqual(0.0, snapshot.CacheBytesSeries.PolylinePoints[0].X, 0.001);
         Assert.AreEqual(1.0, snapshot.CacheBytesSeries.PolylinePoints[7].X, 0.001);
         foreach (var pt in snapshot.ActivitySeries.PolylinePoints)
         {
             Assert.IsTrue(pt.Y >= 0.10 && pt.Y <= 0.92, $"Normalized Y out of bounds: {pt.Y}");
         }
+    }
+
+    [TestMethod]
+    public void ChartCurveMath_MonotoneHermiteNeverOvershootsAndSplitsGaps()
+    {
+        var pts = new[]
+        {
+            new NormalizedPoint(0.0, 0.9),
+            new NormalizedPoint(0.25, 0.9),
+            new NormalizedPoint(0.5, 0.15),
+            new NormalizedPoint(0.75, 0.9),
+            new NormalizedPoint(1.0, 0.9),
+        };
+
+        var segments = ChartCurveMath.BuildCubicSegments(pts);
+        Assert.AreEqual(4, segments.Count);
+        foreach (var seg in segments)
+        {
+            var minY = Math.Min(seg.Start.Y, seg.End.Y);
+            var maxY = Math.Max(seg.Start.Y, seg.End.Y);
+            Assert.IsTrue(seg.Control1.Y >= minY - 1e-9 && seg.Control1.Y <= maxY + 1e-9, "C1 overshot");
+            Assert.IsTrue(seg.Control2.Y >= minY - 1e-9 && seg.Control2.Y <= maxY + 1e-9, "C2 overshot");
+        }
+
+        for (var i = 0; i <= 100; i++)
+        {
+            var x = i / 100.0;
+            var y = ChartCurveMath.EvaluateMonotoneAt(pts, x);
+            Assert.IsTrue(y >= 0.15 - 1e-9 && y <= 0.9 + 1e-9, $"EvaluateMonotoneAt({x})={y} overshot bounds");
+        }
+
+        Assert.AreEqual(0.15, ChartCurveMath.EvaluateMonotoneAt(pts, 0.5), 1e-6);
+
+        var runs = ChartCurveMath.SplitRuns(new double?[] { 1.0, 2.0, null, null, 5.0 });
+        Assert.AreEqual(2, runs.Count);
+        Assert.AreEqual(2, runs[0].Count);
+        Assert.AreEqual(1, runs[1].Count);
+
+        var byteCeil = ChartCurveMath.ComputeByteCeiling(1500);
+        Assert.AreEqual(2048.0, byteCeil.Value, 1e-6);
+        Assert.AreEqual("2 KB", byteCeil.Label);
+
+        var cntCeil = ChartCurveMath.ComputeCountCeiling(12);
+        Assert.AreEqual(20.0, cntCeil.Value, 1e-6);
+        Assert.AreEqual("20 / slot", cntCeil.Label);
+
+        Assert.AreEqual("Now", ChartCurveMath.FormatLookbackAgo(0));
+        Assert.AreEqual("-45s", ChartCurveMath.FormatLookbackAgo(45));
+        Assert.AreEqual("-3.5m", ChartCurveMath.FormatLookbackAgo(210));
+        Assert.AreEqual("-60m", ChartCurveMath.FormatLookbackAgo(3600));
     }
 
     private static NativeCore.HistoryItem MakeHistory(string id, long createdAtMs, ulong totalBytes) =>

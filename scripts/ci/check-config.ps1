@@ -227,6 +227,7 @@ try {
         'scripts/ci/windows.ps1',
         'scripts/ci/check-i18n.ps1',
         'scripts/ci/check-notices.ps1',
+        'scripts/ci/check-pe-imports.ps1',
         'scripts/ci/test-verify.ps1',
         'scripts/ci/sign-windows.ps1',
         'scripts/ci/android.sh',

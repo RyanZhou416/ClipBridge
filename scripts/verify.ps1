@@ -100,8 +100,8 @@ foreach ($f in $Files) {
     if ($f -match '^(?:platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS/(?:Strings/|Views/|Themes/|Styles/|MainWindow\.|App\.xaml)|scripts/ci/check-i18n\.ps1$)') {
         $needI18n = $true
     }
-    if ($f -match '^(?:platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS/(?:Strings/|Views/|Themes/|Styles/|MainWindow\.|App\.xaml|Services/Test|Helpers/Sparkline)|tools/window-probe/|scripts/ui-verify\.ps1$)') {
-        if ($f -match '(?:MainWindow\.|App\.xaml|Strings/|Styles/|Themes/|SettingsPage|HomePage|HistoryPage|DevicesPage|tools/window-probe/|scripts/ui-verify\.ps1$)') {
+    if ($f -match '^(?:platforms/windows/ClipBridgeShell_CS/ClipBridgeShell_CS/(?:Strings/|Views/|Themes/|Styles/|Controls/|MainWindow\.|App\.xaml|Services/Test)|tools/window-probe/|scripts/ui-verify\.ps1$)') {
+        if ($f -match '(?:MainWindow\.|App\.xaml|Strings/|Styles/|Themes/|Controls/|SettingsPage|HomePage|HistoryPage|DevicesPage|tools/window-probe/|scripts/ui-verify\.ps1$)') {
             $uiSuite = 'full'
         } elseif ($uiSuite -ne 'full') {
             $uiSuite = 'smoke'

@@ -1,0 +1,149 @@
+<UserControl
+    x:Class="ClipBridgeShell_CS.Controls.TelemetryChart"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Border
+        x:Name="ChartFrame"
+        Background="{ThemeResource ChartSurfaceBrush}"
+        BorderBrush="{ThemeResource ChartFrameBorderBrush}"
+        BorderThickness="1"
+        CornerRadius="6"
+        SizeChanged="OnChartFrameSizeChanged">
+        <Grid>
+            <!-- Retained GPU-friendly plot layer: updated in-place, never Children.Clear() -->
+            <Canvas
+                x:Name="PlotCanvas"
+                Background="Transparent"
+                PointerMoved="OnPlotPointerMoved"
+                PointerExited="OnPlotPointerExited">
+
+                <!-- Subtle horizontal & vertical grid lines -->
+                <Line x:Name="HGrid1" Stroke="{ThemeResource ChartGridStrokeBrush}" StrokeThickness="1" IsHitTestVisible="False" />
+                <Line x:Name="HGrid2" Stroke="{ThemeResource ChartGridStrokeBrush}" StrokeThickness="1" IsHitTestVisible="False" />
+                <Line x:Name="HGrid3" Stroke="{ThemeResource ChartGridStrokeBrush}" StrokeThickness="1" IsHitTestVisible="False" />
+                <Line x:Name="VGrid1" Stroke="{ThemeResource ChartGridStrokeBrush}" StrokeThickness="1" IsHitTestVisible="False" />
+                <Line x:Name="VGrid2" Stroke="{ThemeResource ChartGridStrokeBrush}" StrokeThickness="1" IsHitTestVisible="False" />
+                <Line x:Name="VGrid3" Stroke="{ThemeResource ChartGridStrokeBrush}" StrokeThickness="1" IsHitTestVisible="False" />
+
+                <!-- Area gradient fill + monotone cubic Hermite curve -->
+                <Path x:Name="AreaPath" IsHitTestVisible="False">
+                    <Path.Fill>
+                        <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
+                            <GradientStop x:Name="AreaStopTop" Offset="0" Color="#4D4BA3F5" />
+                            <GradientStop x:Name="AreaStopBottom" Offset="1" Color="#034BA3F5" />
+                        </LinearGradientBrush>
+                    </Path.Fill>
+                </Path>
+
+                <Path
+                    x:Name="CurvePath"
+                    IsHitTestVisible="False"
+                    StrokeThickness="2"
+                    StrokeLineJoin="Round"
+                    StrokeStartLineCap="Round"
+                    StrokeEndLineCap="Round" />
+
+                <!-- Latest-value endpoint dot -->
+                <Ellipse
+                    x:Name="EndDot"
+                    Width="6"
+                    Height="6"
+                    Stroke="{ThemeResource ChartDotStrokeBrush}"
+                    StrokeThickness="1.5"
+                    IsHitTestVisible="False"
+                    Visibility="Collapsed">
+                    <Ellipse.RenderTransform>
+                        <TranslateTransform x:Name="EndDotTransform" />
+                    </Ellipse.RenderTransform>
+                </Ellipse>
+
+                <!-- Interactive hover crosshair + curve-snapping dot (zero-layout Transform updates) -->
+                <Line
+                    x:Name="HoverCrosshair"
+                    Y1="0"
+                    Stroke="{ThemeResource ChartCrosshairBrush}"
+                    StrokeThickness="1"
+                    StrokeDashArray="2,2"
+                    IsHitTestVisible="False"
+                    Visibility="Collapsed">
+                    <Line.RenderTransform>
+                        <TranslateTransform x:Name="HoverCrosshairTransform" />
+                    </Line.RenderTransform>
+                </Line>
+
+                <Ellipse
+                    x:Name="HoverDot"
+                    Width="8"
+                    Height="8"
+                    Stroke="{ThemeResource ChartDotStrokeBrush}"
+                    StrokeThickness="1.75"
+                    IsHitTestVisible="False"
+                    Visibility="Collapsed">
+                    <Ellipse.RenderTransform>
+                        <TranslateTransform x:Name="HoverDotTransform" />
+                    </Ellipse.RenderTransform>
+                </Ellipse>
+            </Canvas>
+
+            <!-- In-frame corner scale & time-window annotations -->
+            <TextBlock
+                x:Name="CeilingLabelText"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Top"
+                Margin="0,3,6,0"
+                FontSize="10"
+                Opacity="0.72"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Typography.NumeralAlignment="Tabular"
+                IsHitTestVisible="False" />
+
+            <TextBlock
+                x:Name="WindowStartText"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Bottom"
+                Margin="6,0,0,2"
+                FontSize="10"
+                Opacity="0.6"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Typography.NumeralAlignment="Tabular"
+                Text="-60m"
+                IsHitTestVisible="False" />
+
+            <TextBlock
+                x:Name="WindowEndText"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Bottom"
+                Margin="0,0,6,2"
+                FontSize="10"
+                Opacity="0.6"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Typography.NumeralAlignment="Tabular"
+                Text="Now"
+                IsHitTestVisible="False" />
+
+            <!-- Floating hover readout pill -->
+            <Border
+                x:Name="HoverReadoutPill"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Top"
+                Padding="6,2"
+                CornerRadius="4"
+                BorderThickness="1"
+                Background="{ThemeResource ChartTooltipBackgroundBrush}"
+                BorderBrush="{ThemeResource ChartTooltipBorderBrush}"
+                IsHitTestVisible="False"
+                Visibility="Collapsed">
+                <Border.RenderTransform>
+                    <TranslateTransform x:Name="HoverPillTransform" />
+                </Border.RenderTransform>
+                <TextBlock
+                    x:Name="HoverReadoutText"
+                    FontSize="11"
+                    FontWeight="SemiBold"
+                    Typography.NumeralAlignment="Tabular"
+                    Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+            </Border>
+        </Grid>
+    </Border>
+</UserControl>

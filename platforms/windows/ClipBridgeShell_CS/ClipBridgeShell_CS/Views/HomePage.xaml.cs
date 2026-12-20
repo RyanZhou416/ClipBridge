@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Numerics;
 
-using ClipBridgeShell_CS.Helpers;
 using ClipBridgeShell_CS.ViewModels;
 
 using Microsoft.UI.Composition;
@@ -15,7 +14,6 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
 
 using Windows.Storage;
-using Windows.UI;
 
 namespace ClipBridgeShell_CS.Views;
 
@@ -50,9 +48,7 @@ public sealed partial class HomePage : Page
             _subscribed = true;
             ViewModel.PropertyChanged += OnViewModelPropertyChanged;
             ViewModel.CopyToastRequested += OnCopyToastRequested;
-            ViewModel.ChartsUpdated += OnChartsUpdated;
             ContentScrollViewer.ViewChanged += OnScrollViewChanged;
-            ActualThemeChanged += OnActualThemeChanged;
         }
 
         if (ImageGrid is not null)
@@ -62,7 +58,6 @@ public sealed partial class HomePage : Page
         }
 
         UpdateCardBackgrounds();
-        RenderAllCharts();
         _ = ViewModel.RefreshAsync();
         _ = LoadBackgroundImageAsync();
     }
@@ -74,9 +69,7 @@ public sealed partial class HomePage : Page
             _subscribed = false;
             ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
             ViewModel.CopyToastRequested -= OnCopyToastRequested;
-            ViewModel.ChartsUpdated -= OnChartsUpdated;
             ContentScrollViewer.ViewChanged -= OnScrollViewChanged;
-            ActualThemeChanged -= OnActualThemeChanged;
         }
 
         _toastTimer?.Stop();
@@ -261,42 +254,4 @@ public sealed partial class HomePage : Page
 
     private async void OnClearCacheClick(object sender, RoutedEventArgs e) =>
         await ViewModel.ClearCacheAsync();
-
-    private void OnChartsUpdated(object? sender, EventArgs e) => RenderAllCharts();
-
-    private void OnActualThemeChanged(FrameworkElement sender, object args) => RenderAllCharts();
-
-    private void OnChartCanvasSizeChanged(object sender, SizeChangedEventArgs e) => RenderAllCharts();
-
-    private void RenderAllCharts()
-    {
-        var snapshot = ViewModel.ChartsSnapshot;
-        var theme = ActualTheme;
-        if (CacheChartCanvas is not null)
-        {
-            SparklineCanvasRenderer.Render(
-                CacheChartCanvas,
-                snapshot.CacheBytesSeries,
-                Color.FromArgb(255, 56, 152, 236),
-                theme);
-        }
-
-        if (ActivityChartCanvas is not null)
-        {
-            SparklineCanvasRenderer.Render(
-                ActivityChartCanvas,
-                snapshot.ActivitySeries,
-                Color.FromArgb(255, 62, 198, 138),
-                theme);
-        }
-
-        if (TransferChartCanvas is not null)
-        {
-            SparklineCanvasRenderer.Render(
-                TransferChartCanvas,
-                snapshot.TransferSeries,
-                Color.FromArgb(255, 180, 114, 245),
-                theme);
-        }
-    }
 }

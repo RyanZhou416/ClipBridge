@@ -4,11 +4,32 @@ namespace ClipBridgeShell_CS.Core.ViewLogic;
 
 public readonly record struct NormalizedPoint(double X, double Y);
 
+public enum ChartValueKind
+{
+    Bytes,
+    CountPerSlot,
+}
+
 public sealed record ChartSeriesSnapshot(
     IReadOnlyList<double> RawBuckets,
     IReadOnlyList<NormalizedPoint> PolylinePoints,
     double PeakValue,
-    string PeakLabel);
+    string PeakLabel,
+    double CeilingValue = 0,
+    string CeilingLabel = "",
+    double LatestValue = 0,
+    string LatestLabel = "",
+    long WindowMs = 60L * 60L * 1000L,
+    ChartValueKind ValueKind = ChartValueKind.Bytes)
+{
+    public string FormatValue(double rawValue)
+    {
+        var clamped = Math.Max(0.0, rawValue);
+        return ValueKind == ChartValueKind.Bytes
+            ? DisplayFormatters.FormatBytes((ulong)Math.Round(clamped))
+            : $"{(int)Math.Round(clamped)} / slot";
+    }
+}
 
 public sealed record DashboardChartsSnapshot(
     ChartSeriesSnapshot CacheBytesSeries,
@@ -85,29 +106,55 @@ public static class DashboardChartSeries
         var activityPeak = activityBuckets.Max();
         var transferPeak = transferBuckets.Max();
 
+        var cacheCeiling = ChartCurveMath.ComputeByteCeiling(cachePeak);
+        var activityCeiling = ChartCurveMath.ComputeCountCeiling(activityPeak);
+        var transferCeiling = ChartCurveMath.ComputeByteCeiling(transferPeak);
+
+        var cacheLatest = cacheBuckets[^1];
+        var activityLatest = activityBuckets[^1];
+        var transferLatest = transferBuckets[^1];
+
         return new DashboardChartsSnapshot(
             CacheBytesSeries: new ChartSeriesSnapshot(
                 cacheBuckets,
-                NormalizeToUnitBox(cacheBuckets),
+                NormalizeToUnitBox(cacheBuckets, cacheCeiling.Value),
                 cachePeak,
-                DisplayFormatters.FormatBytes((ulong)Math.Max(0, Math.Round(cachePeak)))),
+                DisplayFormatters.FormatBytes((ulong)Math.Max(0, Math.Round(cachePeak))),
+                cacheCeiling.Value,
+                cacheCeiling.Label,
+                cacheLatest,
+                DisplayFormatters.FormatBytes((ulong)Math.Max(0, Math.Round(cacheLatest))),
+                windowMs,
+                ChartValueKind.Bytes),
             ActivitySeries: new ChartSeriesSnapshot(
                 activityBuckets,
-                NormalizeToUnitBox(activityBuckets),
+                NormalizeToUnitBox(activityBuckets, activityCeiling.Value),
                 activityPeak,
-                $"{(int)Math.Round(activityPeak)} / slot"),
+                $"{(int)Math.Round(activityPeak)} / slot",
+                activityCeiling.Value,
+                activityCeiling.Label,
+                activityLatest,
+                $"{(int)Math.Round(activityLatest)} / slot",
+                windowMs,
+                ChartValueKind.CountPerSlot),
             TransferSeries: new ChartSeriesSnapshot(
                 transferBuckets,
-                NormalizeToUnitBox(transferBuckets),
+                NormalizeToUnitBox(transferBuckets, transferCeiling.Value),
                 transferPeak,
-                DisplayFormatters.FormatBytes((ulong)Math.Max(0, Math.Round(transferPeak)))));
+                DisplayFormatters.FormatBytes((ulong)Math.Max(0, Math.Round(transferPeak))),
+                transferCeiling.Value,
+                transferCeiling.Label,
+                transferLatest,
+                DisplayFormatters.FormatBytes((ulong)Math.Max(0, Math.Round(transferLatest))),
+                windowMs,
+                ChartValueKind.Bytes));
     }
 
     /// <summary>
     /// Projects bucket values into normalized [0,1]x[0,1] canvas coordinates where
     /// Y=0 is the top and Y=1 is the bottom baseline.
     /// </summary>
-    public static IReadOnlyList<NormalizedPoint> NormalizeToUnitBox(IReadOnlyList<double> values)
+    public static IReadOnlyList<NormalizedPoint> NormalizeToUnitBox(IReadOnlyList<double> values, double? explicitCeiling = null)
     {
         ArgumentNullException.ThrowIfNull(values);
         if (values.Count == 0)
@@ -120,7 +167,7 @@ public static class DashboardChartSeries
             return new[] { new NormalizedPoint(0.0, 0.85), new NormalizedPoint(1.0, 0.85) };
         }
 
-        var max = values.Max();
+        var max = explicitCeiling is > 0 ? explicitCeiling.Value : values.Max();
         var points = new NormalizedPoint[values.Count];
         for (var i = 0; i < values.Count; i++)
         {
