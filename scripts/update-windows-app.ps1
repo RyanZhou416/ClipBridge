@@ -448,7 +448,7 @@ try {
         throw [System.InvalidOperationException]::new("dotnet publish 失败（exit $publishExit）")
     }
 
-    foreach ($relative in @('ClipBridgeShell_CS.exe', 'cb_core_ffi.dll', 'Assets\LogDocument\index.html')) {
+    foreach ($relative in @('ClipBridgeShell_CS.exe', 'cb_core_ffi.dll', 'App.xbf', 'MainWindow.xbf', 'Views\HomePage.xbf', 'ClipBridgeShell_CS.pri', 'Assets\LogDocument\index.html')) {
         $required = Join-Path $stageDir $relative
         if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
             throw [System.IO.FileNotFoundException]::new("publish 后 stage 缺少必需载荷：$relative（$stageDir）")

@@ -76,7 +76,7 @@
       - 移除除保留语言外的 WinUI 运行时 MUI 目录。
     -->
     <TrimPublishOutput Condition="'$(TrimPublishOutput)' == ''">true</TrimPublishOutput>
-    <TrimKeepPublishDirs Condition="'$(TrimKeepPublishDirs)' == ''">Assets;Strings;Microsoft.UI.Xaml;zh-CN;zh-TW;en-us;en-US</TrimKeepPublishDirs>
+    <TrimKeepPublishDirs Condition="'$(TrimKeepPublishDirs)' == ''">Assets;Strings;Controls;Styles;Views;Microsoft.UI.Xaml;zh-CN;zh-TW;en-us;en-US</TrimKeepPublishDirs>
   </PropertyGroup>
 
   <Target Name="BuildCoreFfi" BeforeTargets="BeforeBuild" Condition="'$(SkipRustBuild)' != 'true'">
@@ -110,6 +110,30 @@
       <Link>cb_core_ffi.dll</Link>
     </Content>
   </ItemGroup>
+
+  <!--
+    Unpackaged WinAppSDK 2.0 (WindowsPackageType=None) generates App.xbf, Views/Styles/Controls/*.xbf,
+    and $(AssemblyName).pri into $(OutDir), but `dotnet publish` does not copy them into $(PublishDir).
+    Mirror them explicitly before TrimPublishOutputs so published / installed / portable builds launch.
+  -->
+  <Target Name="CopyWinUiXbfAndPriToPublish"
+          AfterTargets="CopyFilesToPublishDirectory"
+          BeforeTargets="TrimPublishOutputs">
+    <ItemGroup>
+      <_WinUiPublishXbf Include="$(OutDir)**\*.xbf" Exclude="$(OutDir)AppX\**\*" />
+      <_WinUiPublishPri Include="$(OutDir)$(AssemblyName).pri" Condition="Exists('$(OutDir)$(AssemblyName).pri')" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_WinUiPublishXbf)"
+          DestinationFiles="@(_WinUiPublishXbf->'$(PublishDir)%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(_WinUiPublishPri)"
+          DestinationFolder="$(PublishDir)"
+          SkipUnchangedFiles="true" />
+    <Error Condition="!Exists('$(PublishDir)App.xbf')"
+           Text="[publish] Missing App.xbf in $(PublishDir). Unpackaged WinUI 3 publish cannot start without compiled XBF files." />
+    <Error Condition="!Exists('$(PublishDir)$(AssemblyName).pri')"
+           Text="[publish] Missing $(AssemblyName).pri in $(PublishDir). Unpackaged WinUI 3 publish cannot resolve resources without PRI." />
+  </Target>
 
   <!--
     发布瘦身（见上面的 TrimPublishOutput 注释）：只作用于 publish 产物，不影响

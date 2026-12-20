@@ -236,7 +236,7 @@ function Invoke-AppPublish {
         Remove-ItemSafely -Path $file.FullName -AllowedRoot $StageDir
     }
 
-    foreach ($required in @('ClipBridgeShell_CS.exe', 'cb_core_ffi.dll')) {
+    foreach ($required in @('ClipBridgeShell_CS.exe', 'cb_core_ffi.dll', 'App.xbf', 'MainWindow.xbf', 'Views\HomePage.xbf', 'ClipBridgeShell_CS.pri')) {
         if (-not (Test-Path -LiteralPath (Join-Path $StageDir $required) -PathType Leaf)) {
             throw [System.IO.FileNotFoundException]::new("publish 后 stage 缺少必需载荷：$required（$StageDir）")
         }
